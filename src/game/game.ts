@@ -296,6 +296,14 @@ export class Game {
     this.root.querySelector('#uv-close')!.addEventListener('click', () => this.root.querySelector('#uv-report')?.remove());
   }
 
+  /** e2e on slow software GL: finish the current item through the normal path (mask full → progress → finish). */
+  debugCleanAll() {
+    if (this.phase !== 'clean') return;
+    this.cleaner.fillAll(1);
+    this.painted = true;
+    this.progressTimer = 1;
+  }
+
   /** All catalog item ids (e2e walks every item). */
   debugItemIds() {
     return ITEMS.map((i) => i.id);

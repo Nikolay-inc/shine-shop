@@ -15,6 +15,15 @@ const positional = argv.filter((a) => !a.startsWith('--'));
 const URL_ = positional[0] ?? 'http://localhost:5173/';
 const OUT = positional[1] ?? 'docs/screenshots';
 const MAX_PASSES = 40;
+/** GPU flags: the platform's, or the CI software renderer when E2E_GPU=swiftshader (to reproduce CI locally). */
+const GPU_PLATFORM = process.env.E2E_GPU === 'swiftshader' ? 'linux' : process.platform;
+/** Software WebGL (SwiftShader on CI) is several times slower: every timeout is scaled. */
+const T = GPU_PLATFORM === 'linux' ? 4 : 1;
+/** Software rendering: device pixel ratio 1 (4× fewer pixels; CSS layout is the same). */
+const DPR = T > 1 ? 1 : 2;
+const t0run = Date.now();
+/** Elapsed time per step in the log (CI shows where the time goes). */
+const step = (name) => console.log(`[e2e ${((Date.now() - t0run) / 1000).toFixed(0).padStart(4)}s] ${name}`);
 
 export function findChrome(env = process.env, platform = process.platform, exists = existsSync) {
   if (env.CHROME) return env.CHROME;
@@ -75,7 +84,9 @@ async function cleanItem(page, { shotAt, shotName } = {}) {
       const y = d.y - r + (2 * r * i) / rows;
       const x0 = i % 2 ? d.x + r : d.x - r;
       const x1 = i % 2 ? d.x - r : d.x + r;
-      for (let k = 0; k <= 8; k++) await page.touchscreen.touchMove(x0 + ((x1 - x0) * k) / 8, y);
+      // the game fills the gaps between touch points with dabs, so 4 segments per row cover the same on slow GL
+      const seg = T > 1 ? 4 : 8;
+      for (let k = 0; k <= seg; k++) await page.touchscreen.touchMove(x0 + ((x1 - x0) * k) / seg, y);
     }
     await page.touchscreen.touchEnd();
     const after = await info(page);
@@ -100,11 +111,24 @@ async function cleanItem(page, { shotAt, shotName } = {}) {
   return { ...d, passes: MAX_PASSES };
 }
 
-/** Cleans the current item and sells it; returns how many passes it took. */
+/**
+ * Cleans the current item and sells it; returns how many passes it took. On slow software GL (CI) the extra items
+ * are finished programmatically — the first item of every viewport is always cleaned with real touches.
+ */
 async function cleanAndSell(page, tag, shotName) {
+  if (T > 1) {
+    await page.evaluate(() => window.__shine.debugCleanAll());
+    await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
+    await sleep(300);
+    if (shotName) await shot(page, `${tag}-${shotName}.png`);
+    const item = (await info(page)).item;
+    await page.click('#sell-btn');
+    await sleep(1500);
+    return { item, passes: 0, phase: 'sold' };
+  }
   const r = await cleanItem(page);
   if (r.phase === 'clean') return r;
-  await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 });
+  await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
   await sleep(500);
   if (shotName) await shot(page, `${tag}-${shotName}.png`);
   await page.click('#sell-btn');
@@ -136,7 +160,7 @@ async function checkTimeAndSessions(page) {
   const endsAfter = await page.evaluate(() => window.__shine.log.count('session_end'));
   if (after.sessions !== before.sessions || endsAfter !== endsBefore) failures.push(`short hide started a new session (sessions ${before.sessions} → ${after.sessions}, session_end +${endsAfter - endsBefore})`);
 
-  await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 20000 });
+  await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 20000 * T });
   const a = await info(page);
   await page.click('[data-sheet="shop"]');
   await sleep(2500);
@@ -301,7 +325,7 @@ async function checkContextLoss(page) {
   if (!lost.overlay) failures.push('no "restoring" overlay while the WebGL context was lost');
   if (lost.lostNow || lost.overlayAfter) failures.push('WebGL context not restored');
   const before = (await info(page)).progress;
-  await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 20000 });
+  await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 20000 * T });
   const d = await info(page);
   await page.touchscreen.touchStart(d.x, d.y);
   for (let k = 0; k < 20; k++) await page.touchscreen.touchMove(d.x - d.r * 0.5 + (k * d.r) / 20, d.y);
@@ -333,7 +357,7 @@ async function checkReset(page) {
     await page.click('[data-action="reset"]');
     await sleep(300);
     await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('#confirm-ok')]);
-    await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60000 });
+    await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60000 * T });
     if ((await page.evaluate(() => window.__shine.state.restored)) !== 0) failures.push('«Сбросить» did not reset the progress');
   }
   page.off('dialog', onDialog);
@@ -341,12 +365,12 @@ async function checkReset(page) {
 
 /** Б16: without WebGL the player sees a clear screen with «Обновить», not a raw error. */
 async function checkNoWebgl() {
-  const b = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: [...chromeArgs().filter((a) => !a.startsWith('--use-angle')), '--disable-webgl', '--disable-3d-apis'] });
+  const b = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: [...chromeArgs(GPU_PLATFORM).filter((a) => !a.startsWith('--use-angle')), '--disable-webgl', '--disable-3d-apis'] });
   try {
     const page = await b.newPage();
     page.on('pageerror', (e) => errors.push(`[no-webgl] ${e.message}`));
     await page.goto(URL_, { waitUntil: 'load' });
-    await page.waitForSelector('#fatal-screen', { timeout: 15000 }).catch(() => null);
+    await page.waitForSelector('#fatal-screen', { timeout: 15000 * T }).catch(() => null);
     const t = await page.$eval('#fatal-screen', (e) => ({ kind: e.dataset.kind, text: e.textContent, btn: !!e.querySelector('#fatal-reload') })).catch(() => null);
     if (!t || t.kind !== 'webgl' || !/Игре нужен WebGL/.test(t.text) || !t.btn) failures.push(`no-WebGL screen missing (${JSON.stringify(t)})`);
   } finally {
@@ -365,9 +389,11 @@ async function checkUvMask(page) {
 
 async function run(browser, vw, vh, tag, full) {
   const page = await browser.newPage();
+  page.setDefaultTimeout(30_000 * T);
+  page.setDefaultNavigationTimeout(60_000 * T);
   page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag}] ${m.text()}`));
   page.on('pageerror', (e) => errors.push(`[${tag}] ${e.message}`));
-  await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+  await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
   // fresh player: wipe the save before any game script runs (a reload would re-save the old state on pagehide)
   await page.evaluateOnNewDocument(() => {
     if (!sessionStorage.getItem('__shots')) {
@@ -375,8 +401,10 @@ async function run(browser, vw, vh, tag, full) {
       sessionStorage.setItem('__shots', '1');
     }
   });
+  step(`${tag}: open`);
   await page.goto(URL_, { waitUntil: 'load' });
-  await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60000 });
+  await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60000 * T });
+  step(`${tag}: first item ready`);
   await sleep(900);
   await shot(page, `${tag}-01-first-run.png`);
   const report = { tag, items: [] };
@@ -385,7 +413,7 @@ async function run(browser, vw, vh, tag, full) {
   report.items.push({ item: first.item, passes: first.passes });
   report.firstItemSeconds = Math.round((Date.now() - t0) / 1000);
   if (first.phase !== 'clean') {
-    await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 });
+    await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
     await sleep(500);
     await shot(page, `${tag}-03-before-after.png`);
     const newLine = await page.$('.new-card');
@@ -431,11 +459,12 @@ async function run(browser, vw, vh, tag, full) {
       const r = await cleanAndSell(page, tag, i === 2 ? '07-second-before-after' : '');
       report.items.push({ item: r.item, passes: r.passes });
     }
-    await checkTimeAndSessions(page);
-    await checkSheetsAndQuality(page);
-    await checkTexts(page, tag);
-    report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
-    report.uvItems = (await checkUvMask(page)).length;
+    step('items cleaned'); await checkTimeAndSessions(page);
+    step('time/sessions checked'); await checkSheetsAndQuality(page);
+    step('sheets/quality checked'); await checkTexts(page, tag);
+    step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
+    step('widget overlap checked (26 items)'); report.uvItems = (await checkUvMask(page)).length;
+    step('uv checked');
     await page.click('[data-sheet="album"]');
     await sleep(400);
     await shot(page, `${tag}-08-album.png`);
@@ -453,7 +482,7 @@ async function run(browser, vw, vh, tag, full) {
       window.__shine.resetting = true; // do not overwrite on unload
     });
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('#collect-btn', { visible: true, timeout: 30000 });
+    await page.waitForSelector('#collect-btn', { visible: true, timeout: 30000 * T });
     await sleep(400);
     await shot(page, `${tag}-10-offline.png`);
     // Б14: coins are credited on «Забрать» only; closing the window by a reload neither loses nor doubles them
@@ -465,7 +494,7 @@ async function run(browser, vw, vh, tag, full) {
     const o1 = await snap();
     if (!o1.pending) failures.push('offline window without a pending reward');
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('#collect-btn', { visible: true, timeout: 30000 });
+    await page.waitForSelector('#collect-btn', { visible: true, timeout: 30000 * T });
     const o2 = await snap();
     if (o2.base !== o1.base || o2.offline !== o1.offline) failures.push(`offline coins credited before «Забрать» (${o1.base}/${o1.offline} → ${o2.base}/${o2.offline})`);
     if (o2.pending < o1.pending || o2.pending > o1.pending + 50) failures.push(`offline reward after reload ${o2.pending} (was ${o1.pending})`);
@@ -481,8 +510,9 @@ async function run(browser, vw, vh, tag, full) {
     report.fps = Math.round(d.fps);
     report.debug = d;
     report.events = await page.evaluate(() => window.__shine.log.events.map((e) => e.type));
-    await checkContextLoss(page);
-    await checkReset(page);
+    step('offline checked'); await checkContextLoss(page);
+    step('context loss checked'); await checkReset(page);
+    step('reset checked');
   }
   await page.close();
   return report;
@@ -491,12 +521,13 @@ async function run(browser, vw, vh, tag, full) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
 if (isMain) {
   if (!CHECK) await mkdir(OUT, { recursive: true });
-  const browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: chromeArgs() });
+  const browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: chromeArgs(GPU_PLATFORM), protocolTimeout: 600_000 });
   let code = 0;
   try {
     const a = await run(browser, 375, 667, '375x667', true);
     const b = await run(browser, 430, 932, '430x932', false);
-    await checkNoWebgl();
+    step('430x932 done'); await checkNoWebgl();
+    step('no-webgl checked');
     console.log(JSON.stringify({ a: { ...a, events: undefined }, b, eventTypes: [...new Set(a.events)] }, null, 2));
     console.log(errors.length ? `CONSOLE ERRORS:\n${errors.join('\n')}` : 'console: no errors');
     if (failures.length) console.log(`FAILURES:\n${failures.join('\n')}`);

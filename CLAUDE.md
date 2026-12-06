@@ -27,7 +27,10 @@ e2e (`shots --check`) проверяет: ошибки консоли; кажд�
 `--disable-webgl`.
 
 Chrome для `shots`/`e2e`: из env `CHROME`, иначе стандартные пути macOS / Linux / Windows. Флаги GPU по платформе:
-Metal на Mac, SwiftShader на Linux (CI), D3D11 на Windows. `window.__shine.debugInfo()` отдаёт то, что проверяет
+Metal на Mac, SwiftShader на Linux (CI), D3D11 на Windows. Программный рендер (SwiftShader) в разы медленнее, поэтому
+там таймауты ×4, плотность пикселей 1, меньше касаний в строке зигзага, а дополнительные предметы дочищаются
+программно (`debugCleanAll`) — первый предмет в каждом размере экрана всегда чистится настоящими касаниями.
+Прогон как в CI на своей машине: `E2E_GPU=swiftshader npm run e2e` (~5 мин на Mac). В логе — время каждого этапа `[e2e Ns]`. `window.__shine.debugInfo()` отдаёт то, что проверяет
 e2e: экранные координаты и радиус предмета, фазу, прогресс, fps, `pixelRatio`, `sessions`, `itemActiveSeconds`.
 
 ## Работа по плану
