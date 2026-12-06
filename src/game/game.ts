@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, PlayClock, RUST_WEIGHT, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   collectOffline, completeItem, currentPrice, helperById, isCleaningActive, itemById, rustRate, sellCurrent,
-  startNextItem, tickHelpers, toolById, totalHelperRate, type Credit, type EventType, type GameEvent, type GameState,
-  type SaveData, type SessionEvent,
+  startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { Ui, fmtDuration } from '../ui/ui';
@@ -69,6 +69,17 @@ export class Game {
   private coinStreak = 0;
   private idleT = 0;
   private fpsLast = 0;
+  /** Adaptive pixel ratio: streak counters + the current 2 s measurement window. */
+  private quality = newQualityState();
+  private qWin = { maxFrameMs: 0, loading: false, hidden: false };
+  /** Item centre/radius on screen, computed once per frame. */
+  private itemPx = { x: 0, y: 0, r: 100 };
+  private finePointer = false;
+  private beam = { x: 0, y: 0, tool: '', color: '#ff6b6b' };
+  /** Current tool / item / skin colour, cached for the per-dab path. */
+  private curTool!: ToolDef;
+  private curDef!: ItemDef;
+  private skinColor = '#f4c27a';
 
   constructor(private root: HTMLElement) {}
 
@@ -105,6 +116,10 @@ export class Game {
     this.sound.setMuted(this.state.muted);
     this.sound.setTool(this.state.tool);
     this.ui.setCursorTool(this.state.tool, this.state.skin);
+    this.syncCaches();
+    const mq = matchMedia('(pointer: fine)');
+    this.finePointer = mq.matches;
+    mq.addEventListener?.('change', (e) => (this.finePointer = e.matches));
 
     const resize = () => {
       const r = this.root.getBoundingClientRect();
@@ -138,6 +153,13 @@ export class Game {
     (window as unknown as { __shine: Game }).__shine = this;
   }
 
+  /** Refreshes the cached tool / item / skin used on every brush dab. */
+  private syncCaches() {
+    this.curTool = toolById(this.state.tool);
+    if (this.state.current) this.curDef = itemById(this.state.current.itemId);
+    this.skinColor = SKINS.find((k) => k.id === this.state.skin)!.color;
+  }
+
   // ---------- items ----------
 
   private newItem() {
@@ -168,6 +190,9 @@ export class Game {
     this.ui.setLoading(false);
     this.beforeShot = this.stage.snapshot();
     this.beforeAngles = { yaw: this.stage.yaw, pitch: this.stage.pitch };
+    this.syncCaches();
+    resetQuality(this.quality);
+    this.qWin.loading = true; // the window that saw the preparation does not count
     c.startedAt ??= Date.now();
     c.activeSeconds ??= 0;
     this.phase = 'clean';
@@ -182,14 +207,13 @@ export class Game {
     if (!hit) return false;
     this.lastHit = hit.local;
     this.applyDab(hit.local, scale);
-    if (Math.random() < 0.6 * scale + 0.1) this.fx.stroke(this.state.tool, x, y, SKINS.find((k) => k.id === this.state.skin)!.color);
+    if (Math.random() < 0.6 * scale + 0.1) this.fx.stroke(this.state.tool, x, y, this.skinColor);
     return true;
   }
 
   private applyDab(p: THREE.Vector3, scale: number) {
-    const tool = toolById(this.state.tool);
-    const def = itemById(this.state.current!.itemId);
-    const dust = (DAB * tool.strength * scale) / def.dust;
+    const tool = this.curTool;
+    const dust = (DAB * tool.strength * scale) / this.curDef.dust;
     const rust = (dust * rustRate(tool)) / RUST_WEIGHT;
     this.cleaner.dab(p.x, p.y, p.z, tool.radius * BRUSH_SCALE, dust, rust);
     this.painted = true;
@@ -205,9 +229,7 @@ export class Game {
   private cleanMove(x0: number, y0: number, x1: number, y1: number) {
     const dist = Math.hypot(x1 - x0, y1 - y0);
     this.moveDist += dist;
-    const tool = toolById(this.state.tool);
-    const itemPx = this.itemRadiusPx();
-    const spacing = Math.max(5, tool.radius * BRUSH_SCALE * itemPx * 0.65);
+    const spacing = Math.max(5, this.curTool.radius * BRUSH_SCALE * this.itemPx.r * 0.65);
     const steps = Math.min(6, Math.max(1, Math.ceil(dist / spacing)));
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
@@ -222,11 +244,12 @@ export class Game {
 
   /** Screen position/radius of the item and state the e2e check asserts on (scripts/shots.mjs). */
   debugInfo() {
-    const c = this.stage.toScreen(this.stage.pivot.position);
+    const c = this.stage.itemScreen({ x: 0, y: 0, r: 0 });
     return {
       x: c.x,
       y: c.y,
-      r: this.itemRadiusPx(),
+      r: c.r,
+      sheetRenders: this.ui.sheetRenders,
       phase: this.phase,
       progress: this.cleaner.progress,
       fps: this.fps,
@@ -238,9 +261,7 @@ export class Game {
   }
 
   private itemRadiusPx(): number {
-    const c = this.stage.toScreen(this.stage.pivot.position);
-    const t = this.stage.toScreen(this.stage.pivot.position.clone().add(new THREE.Vector3(0, 1, 0)));
-    return Math.abs(c.y - t.y);
+    return this.stage.itemScreen(this.itemPx).r;
   }
 
   private async finish() {
@@ -303,6 +324,7 @@ export class Game {
     return {
       selectTool: (id: string) => {
         this.state.tool = id;
+        this.syncCaches();
         this.sound.setTool(id);
         this.sound.click();
         this.ui.setCursorTool(id, this.state.skin);
@@ -313,6 +335,7 @@ export class Game {
         const r = buyTool(this.state, id);
         if (!r.ok) return;
         this.logEvent('buy_tool', { tool: id, cost: r.cost });
+        this.syncCaches();
         this.sound.setTool(id);
         this.sound.chime();
         this.ui.setCursorTool(id, this.state.skin);
@@ -324,6 +347,7 @@ export class Game {
         const r = buySkin(this.state, id);
         if (!r.ok) return;
         this.logEvent('buy_skin', { skin: id, cost: r.cost });
+        this.syncCaches();
         this.sound.coin(3);
         this.ui.setCursorTool(this.state.tool, id);
         this.ui.refresh();
@@ -331,6 +355,7 @@ export class Game {
       },
       selectSkin: (id: string) => {
         this.state.skin = id;
+        this.syncCaches();
         this.sound.click();
         this.ui.setCursorTool(this.state.tool, id);
         this.ui.refresh();
@@ -440,12 +465,12 @@ export class Game {
   }
 
   /** Applies a slice of real time: helper work, play time, active item time, or the offline window. */
-  private credit(c: Credit) {
+  private credit(c: Readonly<Credit>) {
     if (c.helperSeconds > 0) this.payHelpers(tickHelpers(this.state, c.helperSeconds));
     if (c.playSeconds > 0) {
       this.state.stats.playSeconds += c.playSeconds;
       const cur = this.state.current;
-      if (cur && isCleaningActive({ phase: this.phase, sheetOpen: this.sheetOpen, modalOpen: this.ui.modalOpen, hidden: document.hidden })) {
+      if (cur && isCleaningActive(this.phase, this.sheetOpen, this.ui.modalOpen, document.hidden)) {
         cur.activeSeconds = (cur.activeSeconds ?? 0) + c.playSeconds;
       }
     }
@@ -456,7 +481,7 @@ export class Game {
   }
 
   /** Coin pops for helper payouts; many at once (after a pause) become one pop. */
-  private payHelpers(pays: { id: string; coins: number }[]) {
+  private payHelpers(pays: readonly { id: string; coins: number }[]) {
     if (!pays.length) return;
     const w = this.root.querySelector('#helper-widget')!.getBoundingClientRect();
     const r = this.root.getBoundingClientRect();
@@ -470,7 +495,7 @@ export class Game {
         this.sound.coin(this.coinStreak++, 0.35);
       }
     }
-    this.ui.refresh();
+    this.ui.refreshLight(); // coins, income, goals, marks — not a full HUD rebuild
   }
 
   private onHide() {
@@ -484,6 +509,8 @@ export class Game {
 
   private onShow() {
     if (this.resetting) return;
+    resetQuality(this.quality);
+    this.qWin.hidden = true; // the window spanning the hidden period does not count
     this.credit(this.clock.show(performance.now()));
     this.logSessions(this.sessions.show(Date.now()));
     this.save();
@@ -505,15 +532,29 @@ export class Game {
     const dt = c.animDt;
     this.credit(c);
 
-    // fps (real time) + adaptive pixel ratio; ignore throttled background tabs (< 20 fps)
-    this.frames++;
-    this.fpsT += Math.max(0, (now - (this.fpsLast || now)) / 1000);
+    // fps over 2 s windows → adaptive pixel ratio (src/core/quality.ts)
+    const frameMs = this.fpsLast ? now - this.fpsLast : 0;
     this.fpsLast = now;
+    this.frames++;
+    this.fpsT += frameMs / 1000;
+    if (frameMs > this.qWin.maxFrameMs) this.qWin.maxFrameMs = frameMs;
+    if (this.phase === 'loading') this.qWin.loading = true;
+    if (document.hidden) this.qWin.hidden = true;
     if (this.fpsT >= 2) {
       this.fps = this.frames / this.fpsT;
+      const pr = this.stage.renderer.getPixelRatio();
+      const next = adaptPixelRatio(
+        this.quality,
+        { fps: this.fps, seconds: this.fpsT, visible: !this.qWin.hidden, loading: this.qWin.loading, maxFrameMs: this.qWin.maxFrameMs },
+        pr,
+        this.stage.maxPixelRatio,
+      );
+      this.stage.setPixelRatio(next);
       this.frames = 0;
       this.fpsT = 0;
-      if (this.fps < 50 && this.fps > 20 && !document.hidden && this.phase === 'clean') this.stage.lowerPixelRatio();
+      this.qWin.maxFrameMs = 0;
+      this.qWin.loading = false;
+      this.qWin.hidden = false;
     }
 
     this.ui.drawHelper(dt);
@@ -524,7 +565,12 @@ export class Game {
         const p = this.input.pos;
         if (this.moveDist < 1) this.applyDab(this.lastHit, dt * 2.5);
         const tool = this.state.tool;
-        this.fx.beam = tool === 'laser' || tool === 'washer' ? { x: p.x, y: p.y, tool, color: '#ff6b6b' } : null;
+        if (tool === 'laser' || tool === 'washer') {
+          this.beam.x = p.x;
+          this.beam.y = p.y;
+          this.beam.tool = tool;
+          this.fx.beam = this.beam;
+        } else this.fx.beam = null;
         if ((tool === 'laser' || tool === 'washer') && Math.random() < 0.5) this.fx.stroke(tool, p.x, p.y, '#ffb3a0');
       }
       const target = this.input.cleaning ? Math.min(1, this.moveDist / Math.max(dt, 1e-3) / 1400 + 0.12) : 0;
@@ -547,8 +593,7 @@ export class Game {
         if (d) this.stage.faceDirection(d);
       }
       if (!this.state.tutorialDone && this.cleaner.progress < 0.03 && !this.input.cleaning) {
-        const c = this.stage.toScreen(this.stage.pivot.position);
-        this.ui.showHint(true, c.x, c.y);
+        this.ui.showHint(true, this.itemPx.x, this.itemPx.y);
       } else if (!this.state.tutorialDone && this.cleaner.progress >= 0.03) this.ui.showHint(false);
     }
 
@@ -561,13 +606,14 @@ export class Game {
     } else if (this.item && this.item.uniforms.uShine.value) this.item.uniforms.uShine.value = 0;
 
     // cursor follows the finger / mouse
-    const showCursor = this.phase === 'clean' && !this.sheetOpen && (this.input.cleaning || matchMedia('(pointer: fine)').matches);
+    const showCursor = this.phase === 'clean' && !this.sheetOpen && (this.input.cleaning || this.finePointer);
     this.ui.setCursor(this.input.pos.x, this.input.pos.y, showCursor, this.input.cleaning);
 
     this.ui.refreshCoins();
     this.cleaner.flush();
     this.stage.bob += dt * 1.2;
     this.stage.update(dt);
+    this.stage.itemScreen(this.itemPx); // once per frame; used by strokes and the hint
     this.stage.render();
     this.fx.update(dt);
 

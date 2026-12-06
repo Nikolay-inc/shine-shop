@@ -14,7 +14,18 @@ const ITEM_LIFT = 1.06; // initial centre height of the unit-sphere item (it the
 /** Real-world references (cm) that convey the item's true size. */
 const PEDESTAL_RADIUS_CM = 18;
 const PLANK_CM = 14;
+// scratch objects: the per-frame code allocates nothing
 const corner = new THREE.Vector3();
+const tmpV = new THREE.Vector3();
+const tmpQ = new THREE.Quaternion();
+const tmpE = new THREE.Euler(0, 0, 0, 'XYZ');
+const camTarget = new THREE.Vector3();
+const hitLocal = new THREE.Vector3();
+
+export interface ScreenPoint {
+  x: number;
+  y: number;
+}
 
 export class Stage {
   readonly renderer: THREE.WebGLRenderer;
@@ -119,13 +130,14 @@ export class Stage {
     this.scene.add(jar, box);
   }
 
-  /** Adaptive quality: lowers the pixel ratio (2 → 1) when the device cannot hold 60 fps. Returns false at the floor. */
-  lowerPixelRatio(): boolean {
-    const pr = this.renderer.getPixelRatio();
-    if (pr <= 1) return false;
-    this.renderer.setPixelRatio(Math.max(1, pr - 0.25));
+  /** Device limit for the pixel ratio (adaptive quality never goes above it). */
+  readonly maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+
+  /** Applies a pixel ratio chosen by adaptPixelRatio (src/core/quality.ts). */
+  setPixelRatio(pr: number) {
+    if (pr === this.renderer.getPixelRatio()) return;
+    this.renderer.setPixelRatio(pr);
     this.renderer.setSize(this.width, this.height, false);
-    return true;
   }
 
   resize(w: number, h: number) {
@@ -189,7 +201,7 @@ export class Stage {
   private restLift(): number {
     if (!this.item) return ITEM_LIFT;
     const b = this.item.box;
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'XYZ'));
+    const q = tmpQ.setFromEuler(tmpE.set(this.pitch, this.yaw, 0, 'XYZ'));
     let minY = Infinity;
     for (let i = 0; i < 8; i++) {
       corner.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyQuaternion(q);
@@ -255,7 +267,7 @@ export class Stage {
     const lift = PEDESTAL_TOP + this.restLift();
     this.pivot.position.y += (lift - this.pivot.position.y) * (dt > 0 ? 1 - Math.pow(0.001, dt) : 1);
     const d = (this.baseDist * this.zoom) / this.fill;
-    const target = new THREE.Vector3(0, this.pivot.position.y - 0.12 * this.zoom, 0);
+    const target = camTarget.set(0, this.pivot.position.y - 0.12 * this.zoom, 0);
     this.camera.position.set(0, target.y + d * 0.2, d);
     this.camera.lookAt(target);
   }
@@ -273,13 +285,26 @@ export class Stage {
     const hits = this.raycaster.intersectObjects(this.item.meshes, false);
     const hit = hits[0];
     if (!hit) return null;
-    return { local: hit.object.worldToLocal(hit.point.clone()), point: hit.point };
+    return { local: hit.object.worldToLocal(hitLocal.copy(hit.point)), point: hit.point };
   }
 
   /** Projects a world point to canvas pixels. */
-  toScreen(p: THREE.Vector3): { x: number; y: number } {
-    const v = p.clone().project(this.camera);
-    return { x: (v.x * 0.5 + 0.5) * this.width, y: (-v.y * 0.5 + 0.5) * this.height };
+  toScreen(p: THREE.Vector3, out: ScreenPoint = { x: 0, y: 0 }): ScreenPoint {
+    const v = tmpV.copy(p).project(this.camera);
+    out.x = (v.x * 0.5 + 0.5) * this.width;
+    out.y = (-v.y * 0.5 + 0.5) * this.height;
+    return out;
+  }
+
+  /** Item centre and radius (unit sphere) in canvas pixels, written into `out`. */
+  itemScreen(out: { x: number; y: number; r: number }) {
+    this.toScreen(this.pivot.position, out);
+    const cy = out.y;
+    tmpV.copy(this.pivot.position);
+    tmpV.y += 1;
+    tmpV.project(this.camera);
+    out.r = Math.abs(cy - (-tmpV.y * 0.5 + 0.5) * this.height);
+    return out;
   }
 
   /** Renders and returns a square JPEG crop around the item (for "до/после"). */

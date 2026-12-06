@@ -166,6 +166,7 @@ button {
   gap: 8px;
 }
 .goal {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   display: flex;
@@ -218,11 +219,28 @@ button {
 }
 .goal.ready {
   background: rgba(95, 179, 106, 0.8);
+}
+/* "affordable / ready" pulse: a static ring on a pseudo-element whose opacity animates — compositor-only.
+   (Animating box-shadow itself repaints every frame and cost ~20 % of the frame budget.) */
+.goal.ready::after,
+#helper-widget.afford::after,
+.tool.afford::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px rgba(255, 220, 140, 0.6);
+  opacity: 0;
+  pointer-events: none;
   animation: glow 1.4s ease-in-out infinite;
+  will-change: opacity;
+}
+.tool.afford::after {
+  animation-duration: 1.2s;
 }
 @keyframes glow {
   50% {
-    box-shadow: 0 0 0 3px rgba(255, 220, 140, 0.55);
+    opacity: 1;
   }
 }
 
@@ -280,7 +298,6 @@ button {
   display: none;
 }
 #helper-widget.afford {
-  animation: glow 1.4s ease-in-out infinite;
   opacity: 1;
 }
 
@@ -370,7 +387,6 @@ button {
   background: rgba(255, 246, 232, 0.55);
 }
 .tool.afford {
-  animation: glow 1.2s ease-in-out infinite;
   background: var(--panel);
 }
 .tool .price {

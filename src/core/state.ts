@@ -197,9 +197,11 @@ export function buyHelper(s: GameState, id: string): BuyResult {
   return { ok: true, cost };
 }
 
-/** Advances helper work cycles; returns payouts (one per finished cycle) for visuals. */
-export function tickHelpers(s: GameState, dt: number): { id: string; coins: number }[] {
-  const out: { id: string; coins: number }[] = [];
+const NO_PAYOUTS: readonly { id: string; coins: number }[] = Object.freeze([]);
+
+/** Advances helper work cycles; returns payouts (one per finished cycle). No payouts → a shared empty array (no allocation). */
+export function tickHelpers(s: GameState, dt: number): readonly { id: string; coins: number }[] {
+  let out: { id: string; coins: number }[] | null = null;
   for (const def of HELPERS) {
     const lvl = s.helpers[def.id] ?? 0;
     if (lvl <= 0) continue;
@@ -209,11 +211,11 @@ export function tickHelpers(s: GameState, dt: number): { id: string; coins: numb
       p -= cycle;
       const coins = Math.max(1, Math.round(helperRate(def, lvl) * cycle));
       earn(s, coins, 'helpers');
-      out.push({ id: def.id, coins });
+      (out ??= []).push({ id: def.id, coins });
     }
     s.helperProgress[def.id] = p;
   }
-  return out;
+  return out ?? NO_PAYOUTS;
 }
 
 export function collectOffline(s: GameState, secondsAway: number): number {

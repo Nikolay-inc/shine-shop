@@ -22,6 +22,8 @@ const ZERO: Credit = { helperSeconds: 0, playSeconds: 0, offlineSeconds: 0, anim
 export class PlayClock {
   private last: number | null = null;
   private hiddenAt: number | null = null;
+  /** frame() result, reused every frame (no allocation in the game loop). Read it before the next call. */
+  private out: Credit = { ...ZERO };
 
   start(now: number) {
     this.last = now;
@@ -32,22 +34,28 @@ export class PlayClock {
     return this.hiddenAt !== null;
   }
 
-  /** A rendered frame while the tab is visible (also covers throttled, slow frames). */
-  frame(now: number): Credit {
+  /** A rendered frame while the tab is visible (also covers throttled, slow frames). The result object is reused. */
+  frame(now: number): Readonly<Credit> {
     if (this.last === null) this.start(now);
-    if (this.hiddenAt !== null) return ZERO;
+    const o = this.out;
+    o.helperSeconds = o.playSeconds = o.offlineSeconds = o.animDt = 0;
+    if (this.hiddenAt !== null) return o;
     const gap = Math.max(0, (now - this.last!) / 1000);
     this.last = now;
-    if (gap >= OFFLINE_WINDOW_SECONDS) return { ...ZERO, offlineSeconds: gap };
-    return { helperSeconds: gap, playSeconds: gap, offlineSeconds: 0, animDt: Math.min(gap, MAX_ANIM_DT) };
+    if (gap >= OFFLINE_WINDOW_SECONDS) o.offlineSeconds = gap;
+    else {
+      o.helperSeconds = o.playSeconds = gap;
+      o.animDt = Math.min(gap, MAX_ANIM_DT);
+    }
+    return o;
   }
 
   /** The tab is hidden: credit up to now as play, then stop the clock. */
   hide(now: number): Credit {
     if (this.hiddenAt !== null) return ZERO;
-    const c = this.frame(now);
+    const c = { ...this.frame(now), animDt: 0 };
     this.hiddenAt = now;
-    return { ...c, animDt: 0 };
+    return c;
   }
 
   /** The tab is back: the hidden span is helper work if short, the offline window if long. Never play time. */
@@ -132,6 +140,6 @@ function end(s: OpenSession, at: number): SessionEvent {
 }
 
 /** Active cleaning time only counts while the player can actually clean. */
-export function isCleaningActive(o: { phase: string; sheetOpen: boolean; modalOpen: boolean; hidden: boolean }): boolean {
-  return o.phase === 'clean' && !o.sheetOpen && !o.modalOpen && !o.hidden;
+export function isCleaningActive(phase: string, sheetOpen: boolean, modalOpen: boolean, hidden: boolean): boolean {
+  return phase === 'clean' && !sheetOpen && !modalOpen && !hidden;
 }

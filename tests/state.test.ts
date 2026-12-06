@@ -94,6 +94,12 @@ describe('shop', () => {
     expect(buyHelper(s, 'bench').ok).toBe(true);
     expect(s.helpers.bench).toBe(2);
   });
+  it('tickHelpers without payouts returns the same empty array (no allocation per frame)', () => {
+    const s = createState(1);
+    s.helpers.bench = 1;
+    expect(tickHelpers(s, 0.01)).toBe(tickHelpers(s, 0.01));
+    expect(tickHelpers(s, 0.01)).toHaveLength(0);
+  });
   it('offline collect adds coins and stats', () => {
     const s = createState(1);
     s.helpers.bench = 2;

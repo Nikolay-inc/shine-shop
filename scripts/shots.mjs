@@ -139,6 +139,66 @@ async function checkTimeAndSessions(page) {
   if (b.itemActiveSeconds - a.itemActiveSeconds > 0.3) failures.push(`active item time grew by ${(b.itemActiveSeconds - a.itemActiveSeconds).toFixed(2)} s with the shop open`);
 }
 
+/** Б5: coins ticking must not re-render the sheet or eat a tap. Б1: pauses must not lower the pixel ratio. */
+async function checkSheetsAndQuality(page) {
+  // ~20 coins/s from helpers, starting with nothing affordable
+  await page.evaluate(() => {
+    const s = window.__shine.state;
+    s.helpers.polisher = 6;
+    s.coins = 0;
+  });
+  await page.click('[data-sheet="shop"]');
+  await sleep(300);
+  const r0 = (await info(page)).sheetRenders;
+  const c0 = await page.evaluate(() => window.__shine.state.coins);
+  await sleep(10000);
+  const r1 = (await info(page)).sheetRenders;
+  const c1 = await page.evaluate(() => window.__shine.state.coins);
+  if (c1 - c0 < 150) failures.push(`helpers earned only ${Math.round(c1 - c0)} coins in 10 s (expected ~200)`);
+  if (r1 - r0 > 2) failures.push(`shop sheet re-rendered ${r1 - r0} times in 10 s while coins ticked`);
+
+  // a press that starts before a payout and ends after it still buys
+  await page.evaluate(() => (window.__shine.state.coins = 100000));
+  await sleep(300);
+  const owned0 = await page.evaluate(() => window.__shine.state.toolsOwned.length);
+  const btn = await page.$('#sheet-body [data-action="buy-tool"]');
+  if (!btn) failures.push('no buy-tool button in the shop');
+  else {
+    const box = await btn.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await sleep(2400); // longer than a helper cycle → at least one payout during the press
+    await page.mouse.up();
+    await sleep(300);
+    const owned1 = await page.evaluate(() => window.__shine.state.toolsOwned.length);
+    if (owned1 !== owned0 + 1) failures.push('a press across a helper payout did not buy the tool');
+  }
+  await page.click('#sheet-close');
+  await page.evaluate(() => {
+    window.__shine.state.helpers.polisher = 0;
+  });
+
+  // ~25 fps with a 300 ms pause in every window: the pauses mark it as "not a weak device" → pixel ratio stays
+  const pr0 = (await info(page)).pixelRatio;
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const end = performance.now() + 10000;
+        let n = 0;
+        const stall = () => {
+          const t = performance.now() + (++n % 25 === 0 ? 300 : 40);
+          while (performance.now() < t);
+          if (performance.now() < end) requestAnimationFrame(stall);
+          else resolve();
+        };
+        requestAnimationFrame(stall);
+      }),
+  );
+  await sleep(500);
+  const pr1 = (await info(page)).pixelRatio;
+  if (pr1 < pr0) failures.push(`pixel ratio dropped ${pr0} → ${pr1} during stalls`);
+}
+
 async function run(browser, vw, vh, tag, full) {
   const page = await browser.newPage();
   page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag}] ${m.text()}`));
@@ -197,6 +257,7 @@ async function run(browser, vw, vh, tag, full) {
       report.items.push({ item: r.item, passes: r.passes });
     }
     await checkTimeAndSessions(page);
+    await checkSheetsAndQuality(page);
     await page.click('[data-sheet="album"]');
     await sleep(400);
     await shot(page, `${tag}-08-album.png`);

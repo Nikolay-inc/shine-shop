@@ -44,9 +44,16 @@ export function fmtDuration(sec: number): string {
 export class Ui {
   private sheet: SheetKind | null = null;
   private sheetStamp = '';
+  /** How many times the open sheet was fully re-rendered (e2e asserts it stays low while coins tick). */
+  sheetRenders = 0;
   private helperCanvas!: HTMLCanvasElement;
+  private helperCtx!: CanvasRenderingContext2D;
   private helperT = 0;
+  private hwBarPct = -1;
   private coinsShown = 0;
+  private goalsKey = '';
+  private modal!: HTMLElement;
+  private el!: Record<'coins' | 'rate' | 'goals' | 'tools' | 'hw' | 'hwTitle' | 'hwSub' | 'hwBar' | 'cursor' | 'shopBtn' | 'helpersBtn' | 'sheetBody', HTMLElement>;
   private modalResolve: (() => void) | null = null;
 
   constructor(private root: HTMLElement, private a: UiActions, private getState: () => GameState) {
@@ -95,6 +102,26 @@ export class Ui {
     `,
     );
     this.helperCanvas = $<HTMLCanvasElement>('#helper-widget canvas', this.root);
+    this.helperCtx = this.helperCanvas.getContext('2d')!;
+    this.modal = $('#modal', this.root);
+    this.el = {
+      coins: $('#coins', this.root),
+      rate: $('#rate', this.root),
+      goals: $('#goals', this.root),
+      tools: $('#tools', this.root),
+      hw: $('#helper-widget', this.root),
+      hwTitle: $('#hw-title', this.root),
+      hwSub: $('#hw-sub', this.root),
+      hwBar: $('#hw-bar', this.root),
+      cursor: $('#cursor', this.root),
+      shopBtn: $('[data-sheet="shop"]', this.root),
+      helpersBtn: $('[data-sheet="helpers"]', this.root),
+      sheetBody: $('#sheet-body', this.root),
+    };
+    this.el.goals.addEventListener('click', (e) => {
+      const g = (e.target as HTMLElement).closest<HTMLElement>('.goal');
+      if (g) this.openSheet(g.dataset.kind === 'album' ? 'album' : g.dataset.kind === 'helper' ? 'helpers' : 'shop');
+    });
     $('#btn-sound', this.root).addEventListener('click', () => this.a.toggleSound());
     $('#btn-stats', this.root).addEventListener('click', () => this.openSheet('stats'));
     $('#helper-widget', this.root).addEventListener('click', () => this.openSheet('helpers'));
@@ -116,80 +143,101 @@ export class Ui {
   }
 
   get modalOpen() {
-    return !$('#modal', this.root).classList.contains('hidden');
+    return !this.modal.classList.contains('hidden');
   }
 
   // ---------- HUD ----------
 
+  /** Full HUD update — after purchases, sales, item changes, selections. */
   refresh() {
     const s = this.getState();
-    this.coinsShown = s.coins;
-    $('#coins', this.root).textContent = fmt(s.coins);
-    const rate = totalHelperRate(s.helpers);
-    $('#rate', this.root).textContent = rate > 0 ? `+${fmtRate(rate)}/с` : '';
     $('#btn-sound', this.root).innerHTML = s.muted ? ICONS.soundOff : ICONS.soundOn;
     $('#btn-sound', this.root).classList.toggle('off', s.muted);
     const ac = albumCount(s);
     $('#album-count', this.root).textContent = `${ac.have}/${ac.total}`;
 
-    // goals: next tool (or helper) + next album item
-    $('#goals', this.root).innerHTML = goals(s)
-      .map((g) => {
-        const pct = Math.min(100, (g.have / g.need) * 100);
-        const icon = g.kind === 'tool' ? toolIcon(TOOLS.find((t) => t.name === g.title)!.id, '#f4c27a', '#8a5a2b') : g.kind === 'helper' ? ICONS.helper : ICONS.album;
-        const val = g.kind === 'album' ? `${g.have}/${g.need}` : `${fmt(g.have)}/${fmt(g.need)}`;
-        return `<div class="goal ${pct >= 100 ? 'ready' : ''}" data-kind="${g.kind}"><span class="gi">${icon}</span><div class="gt"><span>${g.title}</span><div class="bar"><i style="width:${pct}%"></i></div></div><b>${val}</b></div>`;
-      })
-      .join('');
-    this.root.querySelectorAll<HTMLElement>('.goal').forEach((el) =>
-      el.addEventListener('click', () => this.openSheet(el.dataset.kind === 'album' ? 'album' : el.dataset.kind === 'helper' ? 'helpers' : 'shop')),
-    );
-
     // tool palette: owned tools + the next one locked
     const skin = SKINS.find((k) => k.id === s.skin)!;
     const next = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
-    $('#tools', this.root).innerHTML = TOOLS.filter((t) => s.toolsOwned.includes(t.id) || t === next)
+    this.el.tools.innerHTML = TOOLS.filter((t) => s.toolsOwned.includes(t.id) || t === next)
       .map((t) => {
         const owned = s.toolsOwned.includes(t.id);
-        const afford = !owned && s.coins >= t.cost;
-        return `<button data-tool="${t.id}" class="tool ${s.tool === t.id ? 'active' : ''} ${owned ? '' : 'locked'} ${afford ? 'afford' : ''}" aria-label="${t.name}">
+        return `<button data-tool="${t.id}" data-cost="${owned ? '' : t.cost}" class="tool ${s.tool === t.id ? 'active' : ''} ${owned ? '' : 'locked'}" aria-label="${t.name}">
           ${toolIcon(t.id, owned ? skin.color : '#b9a68f', owned ? skin.accent : '#6e5a45')}
           ${owned ? '' : `<span class="price">${ICONS.coin}${fmt(t.cost)}</span>`}
         </button>`;
       })
       .join('');
 
-    // helper widget text
-    const owned = HELPERS.filter((h) => (s.helpers[h.id] ?? 0) > 0);
-    const hw = $('#helper-widget', this.root);
-    hw.classList.toggle('locked', owned.length === 0);
-    if (owned.length) {
-      const top = owned[owned.length - 1];
-      $('#hw-title', this.root).textContent = owned.length > 1 ? `${owned.length} помощника` : `${top.name.split('-')[0]} ур.${s.helpers[top.id]}`;
-      $('#hw-sub', this.root).textContent = `+${fmtRate(totalHelperRate(s.helpers))}/с`;
-    } else {
-      const h = HELPERS[0];
-      $('#hw-title', this.root).textContent = 'Верстак';
-      $('#hw-sub', this.root).innerHTML = `${ICONS.coin}${fmt(h.unlockCost)}`;
+    // helper widget title
+    let top: (typeof HELPERS)[number] | null = null;
+    let ownedCount = 0;
+    for (const h of HELPERS) if ((s.helpers[h.id] ?? 0) > 0) {
+      top = h;
+      ownedCount++;
     }
-    hw.classList.toggle('afford', owned.length === 0 && s.coins >= HELPERS[0].unlockCost);
-
-    // badge on nav when something is affordable
-    const canShop = (next && s.coins >= next.cost) || SKINS.some((k) => !s.skinsOwned.includes(k.id) && s.coins >= k.cost);
-    const canHelp = HELPERS.some((h) => s.coins >= helperCost(h, s.helpers[h.id] ?? 0));
-    $('[data-sheet="shop"]', this.root).classList.toggle('dot', !!canShop);
-    $('[data-sheet="helpers"]', this.root).classList.toggle('dot', canHelp);
-
+    this.el.hw.classList.toggle('locked', ownedCount === 0);
+    if (top) this.el.hwTitle.textContent = ownedCount > 1 ? `${ownedCount} помощника` : `${top.name.split('-')[0]} ур.${s.helpers[top.id]}`;
+    else {
+      this.el.hwTitle.textContent = 'Верстак';
+      this.el.hwSub.innerHTML = `${ICONS.coin}${fmt(HELPERS[0].unlockCost)}`;
+    }
+    this.goalsKey = '';
+    this.refreshLight();
     if (this.sheet) this.renderSheet(false);
   }
 
-  /** Cheap per-frame update for the coin counter only. */
+  /**
+   * Cheap update on coin changes (helper payouts): coins, income, goal progress, "affordable" marks and the
+   * open sheet's price buttons — all in place, no DOM is replaced.
+   */
+  refreshLight() {
+    const s = this.getState();
+    this.coinsShown = s.coins;
+    this.el.coins.textContent = fmt(s.coins);
+    const rate = totalHelperRate(s.helpers);
+    this.el.rate.textContent = rate > 0 ? `+${fmtRate(rate)}/с` : '';
+    if (rate > 0) this.el.hwSub.textContent = `+${fmtRate(rate)}/с`;
+    this.el.hw.classList.toggle('afford', rate === 0 && s.coins >= HELPERS[0].unlockCost);
+
+    // goals: rebuilt only when the goal itself changes; progress updated in place
+    const gs = goals(s);
+    const key = gs.map((g) => g.kind + g.title + g.need).join('|');
+    if (key !== this.goalsKey) {
+      this.goalsKey = key;
+      this.el.goals.innerHTML = gs
+        .map((g) => {
+          const icon = g.kind === 'tool' ? toolIcon(TOOLS.find((t) => t.name === g.title)!.id, '#f4c27a', '#8a5a2b') : g.kind === 'helper' ? ICONS.helper : ICONS.album;
+          return `<div class="goal" data-kind="${g.kind}"><span class="gi">${icon}</span><div class="gt"><span>${g.title}</span><div class="bar"><i></i></div></div><b></b></div>`;
+        })
+        .join('');
+    }
+    const nodes = this.el.goals.children;
+    gs.forEach((g, i) => {
+      const n = nodes[i] as HTMLElement;
+      const pct = Math.min(100, (g.have / g.need) * 100);
+      n.classList.toggle('ready', pct >= 100);
+      (n.querySelector('.bar i') as HTMLElement).style.width = `${pct}%`;
+      n.querySelector('b')!.textContent = g.kind === 'album' ? `${g.have}/${g.need}` : `${fmt(g.have)}/${fmt(g.need)}`;
+    });
+
+    // affordable marks
+    this.el.tools.querySelectorAll<HTMLElement>('.tool.locked').forEach((b) => b.classList.toggle('afford', s.coins >= Number(b.dataset.cost)));
+    const next = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
+    const canShop = (next && s.coins >= next.cost) || SKINS.some((k) => !s.skinsOwned.includes(k.id) && s.coins >= k.cost);
+    const canHelp = HELPERS.some((h) => s.coins >= helperCost(h, s.helpers[h.id] ?? 0));
+    this.el.shopBtn.classList.toggle('dot', !!canShop);
+    this.el.helpersBtn.classList.toggle('dot', canHelp);
+    if (this.sheet) {
+      this.renderSheet(false);
+      this.updatePriceButtons(s.coins);
+    }
+  }
+
+  /** Cheap per-frame check for the coin counter only. */
   refreshCoins() {
     const s = this.getState();
-    if (Math.floor(s.coins) !== Math.floor(this.coinsShown)) {
-      this.coinsShown = s.coins;
-      $('#coins', this.root).textContent = fmt(s.coins);
-    }
+    if (Math.floor(s.coins) !== Math.floor(this.coinsShown)) this.refreshLight();
   }
 
   setItem(name: string, rarity: RarityId, golden: boolean, sizeCm?: number) {
@@ -214,10 +262,19 @@ export class Ui {
 
   // ---------- tool cursor & hint ----------
 
+  private cx = NaN;
+  private cy = NaN;
+  private cVisible = false;
+  private cActive = false;
+
   setCursor(x: number, y: number, visible: boolean, active: boolean) {
-    const c = $('#cursor', this.root);
-    c.style.transform = `translate(${x}px, ${y}px) rotate(${active ? -18 : -8}deg) scale(${active ? 1.08 : 1})`;
-    c.classList.toggle('visible', visible);
+    if (x === this.cx && y === this.cy && visible === this.cVisible && active === this.cActive) return;
+    this.cx = x;
+    this.cy = y;
+    if (visible !== this.cVisible) this.el.cursor.classList.toggle('visible', visible);
+    this.cVisible = visible;
+    this.cActive = active;
+    this.el.cursor.style.transform = `translate(${x}px, ${y}px) rotate(${active ? -18 : -8}deg) scale(${active ? 1.08 : 1})`;
   }
 
   setCursorTool(id: string, skinId: string) {
@@ -237,15 +294,19 @@ export class Ui {
     const s = this.getState();
     this.helperT += dt;
     const c = this.helperCanvas;
-    const g = c.getContext('2d')!;
+    const g = this.helperCtx;
     const W = c.width, H = c.height;
     g.clearRect(0, 0, W, H);
-    const owned = HELPERS.filter((h) => (s.helpers[h.id] ?? 0) > 0);
-    const def = owned[owned.length - 1] ?? HELPERS[0];
+    let def = HELPERS[0];
+    for (const h of HELPERS) if ((s.helpers[h.id] ?? 0) > 0) def = h;
     const lvl = s.helpers[def.id] ?? 0;
     const cycle = helperCycle(def, Math.max(1, lvl));
     const p = lvl ? (s.helperProgress[def.id] ?? 0) / cycle : 0;
-    $('#hw-bar', this.root).style.width = `${Math.min(100, p * 100)}%`;
+    const pct = Math.min(100, Math.round(p * 100));
+    if (pct !== this.hwBarPct) {
+      this.hwBarPct = pct;
+      this.el.hwBar.style.width = `${pct}%`;
+    }
     // bench
     g.fillStyle = '#6b4329';
     g.fillRect(8, 74, W - 16, 10);
@@ -408,11 +469,13 @@ export class Ui {
     const s = this.getState();
     const kind = this.sheet!;
     // re-render only when something relevant changed (avoids flicker while helpers earn)
-    const stamp = JSON.stringify([kind, Math.floor(s.coins), s.toolsOwned, s.tool, s.skin, s.skinsOwned, s.helpers, s.album, kind === 'stats' ? s.stats.playSeconds | 0 : 0]);
+    // the set of actions: owned / selected / levels (affordability changes are applied in place, see updatePriceButtons)
+    const stamp = JSON.stringify([kind, s.toolsOwned, s.tool, s.skin, s.skinsOwned, s.helpers, kind === 'album' ? [s.album, s.restored] : 0]);
     if (!force && stamp === this.sheetStamp) return;
     // keep stats static while open (it is a snapshot; copy button reads fresh data)
     if (!force && kind === 'stats') return;
     this.sheetStamp = stamp;
+    this.sheetRenders++;
     const titles: Record<SheetKind, string> = { shop: 'Магазин', helpers: 'Помощники', album: 'Коллекция', stats: 'Статистика' };
     $('#sheet-title', this.root).textContent = titles[kind];
     const body = $('#sheet-body', this.root);
@@ -423,7 +486,19 @@ export class Ui {
 
   private priceBtn(cost: number, coins: number, action: string, id: string, label = '') {
     const ok = coins >= cost;
-    return `<button class="btn buy ${ok ? 'primary' : 'disabled'}" data-action="${action}" data-id="${id}" ${ok ? '' : 'aria-disabled="true"'}>${label}<span class="ico">${ICONS.coin}</span>${fmt(cost)}</button>`;
+    return `<button class="btn buy ${ok ? 'primary' : 'disabled'}" data-action="${action}" data-id="${id}" data-cost="${cost}" ${ok ? '' : 'aria-disabled="true"'}>${label}<span class="ico">${ICONS.coin}</span>${fmt(cost)}</button>`;
+  }
+
+  /** Price buttons switch primary/disabled in place — the element under the finger is never replaced. */
+  private updatePriceButtons(coins: number) {
+    this.el.sheetBody.querySelectorAll<HTMLButtonElement>('button.buy[data-cost]').forEach((b) => {
+      const ok = coins >= Number(b.dataset.cost);
+      if (b.classList.contains('primary') === ok) return;
+      b.classList.toggle('primary', ok);
+      b.classList.toggle('disabled', !ok);
+      if (ok) b.removeAttribute('aria-disabled');
+      else b.setAttribute('aria-disabled', 'true');
+    });
   }
 
   private shopHtml(s: GameState): string {

@@ -37,11 +37,11 @@ describe('PlayClock: helpers and play time use real time (Б2)', () => {
   it('hiding for 30 s gives helper income for 30 s, but no play time', () => {
     const clock = new PlayClock();
     clock.start(0);
-    const a = clock.frame(1000);
+    const a = clock.frame(1000).helperSeconds;
     const h = clock.hide(2000);
     const sh = clock.show(32_000);
-    const b = clock.frame(32_016);
-    const helper = a.helperSeconds + h.helperSeconds + sh.helperSeconds + b.helperSeconds;
+    const b = clock.frame(32_016).helperSeconds;
+    const helper = a + h.helperSeconds + sh.helperSeconds + b;
     expect(helper).toBeCloseTo(32.016, 3);
     expect(sh.helperSeconds).toBeCloseTo(30);
     expect(sh.playSeconds).toBe(0);
@@ -65,6 +65,12 @@ describe('PlayClock: helpers and play time use real time (Б2)', () => {
     const c = clock.frame(90_000);
     expect(c.offlineSeconds).toBeCloseTo(90);
     expect(c.helperSeconds).toBe(0);
+  });
+
+  it('frame() reuses its result object (no allocation per frame)', () => {
+    const clock = new PlayClock();
+    clock.start(0);
+    expect(clock.frame(16)).toBe(clock.frame(32));
   });
 
   it('frames while hidden and double hide/show credit nothing extra', () => {
@@ -152,12 +158,11 @@ describe('SessionTracker: short breaks are one session (Б3)', () => {
 
 describe('active item time (Б4)', () => {
   it('only counts while cleaning with nothing open and the tab visible', () => {
-    const base = { phase: 'clean', sheetOpen: false, modalOpen: false, hidden: false };
-    expect(isCleaningActive(base)).toBe(true);
-    expect(isCleaningActive({ ...base, sheetOpen: true })).toBe(false);
-    expect(isCleaningActive({ ...base, modalOpen: true })).toBe(false);
-    expect(isCleaningActive({ ...base, hidden: true })).toBe(false);
-    expect(isCleaningActive({ ...base, phase: 'finishing' })).toBe(false);
-    expect(isCleaningActive({ ...base, phase: 'loading' })).toBe(false);
+    expect(isCleaningActive('clean', false, false, false)).toBe(true);
+    expect(isCleaningActive('clean', true, false, false)).toBe(false);
+    expect(isCleaningActive('clean', false, true, false)).toBe(false);
+    expect(isCleaningActive('clean', false, false, true)).toBe(false);
+    expect(isCleaningActive('finishing', false, false, false)).toBe(false);
+    expect(isCleaningActive('loading', false, false, false)).toBe(false);
   });
 });
