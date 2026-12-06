@@ -1137,3 +1137,44 @@ ul.events code {
     max-height: 30vh;
   }
 }
+
+/* ?debug=uv — developer table of the mask UV overlap check */
+#uv-report {
+  position: absolute;
+  inset: 10px;
+  z-index: 90;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--cream);
+  font-size: 12px;
+  user-select: text;
+}
+#uv-report table {
+  width: 100%;
+  border-collapse: collapse;
+}
+#uv-report td,
+#uv-report th {
+  padding: 3px 4px;
+  border-bottom: 1px solid #ecdcc3;
+  text-align: right;
+}
+#uv-report td {
+  white-space: nowrap;
+}
+#uv-report td:first-child,
+#uv-report th:first-child {
+  text-align: left;
+  white-space: normal;
+}
+#uv-report tr.bad td {
+  color: #a3291a;
+  font-weight: 800;
+}
+#uv-close {
+  position: sticky;
+  top: 0;
+  float: right;
+  font-size: 22px;
+}

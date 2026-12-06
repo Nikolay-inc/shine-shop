@@ -5,6 +5,7 @@
 //  - marks texels that cannot be seen from outside (hidden/inner surfaces) so they never block 100%
 import * as THREE from 'three';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
+import { MIN_BRUSH_RADIUS } from './brush';
 import { createDirtUniforms, patchMaterial, type DirtUniforms } from './dirtMaterial';
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -36,7 +37,23 @@ export interface Raster {
   lowCount: number;
   /** Number of visible surface texels (progress is computed over all of them). */
   visibleCount: number;
+  /** Covered texels, and how many of them are shared by surface points farther apart than the brush (UV overlap). */
+  coveredCount: number;
+  overlapCount: number;
+  /** 1 where a texel is shared by far-apart surface points. */
+  overlap: Uint8Array;
 }
+
+/** UV overlap of the mask before / after repacking (Б17). Fractions of covered texels. */
+export interface UvReport {
+  before: number;
+  after: number;
+  repacked: boolean;
+  texels: number;
+}
+
+/** Above this share of shared texels the overlapping UV islands are repacked. */
+export const UV_OVERLAP_LIMIT = 0.01;
 
 export interface ItemTemplate {
   geos: { geo: THREE.BufferGeometry; mat: THREE.Material }[];
@@ -47,6 +64,7 @@ export interface ItemTemplate {
   radiusUnits: number;
   /** Bounding box in normalized item space (for resting the item on the pedestal). */
   box: THREE.Box3;
+  uv: UvReport;
 }
 
 export interface PreparedItem {
@@ -55,6 +73,7 @@ export interface PreparedItem {
   uniforms: DirtUniforms;
   raster: Raster;
   box: THREE.Box3;
+  uv: UvReport;
 }
 
 function toFloat(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, itemSize: number): THREE.BufferAttribute {
@@ -137,45 +156,68 @@ export function prepareTemplate(src: THREE.Object3D, groupByTexture: boolean, re
   const keys = [...new Set(parts.map(keyOf))];
   const cols = Math.ceil(Math.sqrt(keys.length));
   const rows = Math.ceil(keys.length / cols);
+  const members = (key: string) => parts.filter((p, i) => keyOf(p, i) === key).map((p) => p.geo);
   // sparse UV usage (a piece of a set uses scattered bits of a shared texture) → repack its UV islands densely
-  for (const key of keys) {
-    const members = parts.filter((p, i) => keyOf(p, i) === key);
-    if (uvCoverage(members.map((m) => m.geo)) < 0.3) repackIslands(members.map((m) => m.geo));
-  }
-  const pad = 0.01;
-  // UV extent of each group: a piece of a set may use only a corner of the shared texture → stretch it to the cell
-  const ext = keys.map(() => ({ u0: 1, v0: 1, u1: 0, v1: 0 }));
-  parts.forEach((p, i) => {
-    const e = ext[keys.indexOf(keyOf(p, i))];
-    const uv = p.geo.getAttribute('uvPacked') ?? p.geo.getAttribute('uv');
-    for (let j = 0; j < uv.count; j++) {
-      const u = THREE.MathUtils.clamp(uv.getX(j), 0, 1);
-      const w = THREE.MathUtils.clamp(uv.getY(j), 0, 1);
-      e.u0 = Math.min(e.u0, u); e.u1 = Math.max(e.u1, u);
-      e.v0 = Math.min(e.v0, w); e.v1 = Math.max(e.v1, w);
+  const repacked = new Set<string>();
+  for (const key of keys) if (uvCoverage(members(key)) < 0.3) repacked.add(key);
+  const assign = () => {
+    for (const key of repacked) repackIslands(members(key));
+    assignMaskUv(parts, keys.map((k) => members(k)), cols, rows);
+  };
+  assign();
+  let raster = buildRaster(parts, renderer);
+  const before = raster.overlapCount / Math.max(1, raster.coveredCount);
+  // Б17: mirrored / stacked UV islands inside one texture share mask texels → cleaning one place cleans another.
+  // Repack the islands of every group that has such texels (each island gets its own place) and rebuild.
+  if (before > UV_OVERLAP_LIMIT) {
+    const S = MASK;
+    for (let k = 0; k < raster.overlap.length; k++) {
+      if (!raster.overlap[k]) continue;
+      const cell = Math.min(cols - 1, Math.floor(((k % S) / S) * cols)) + Math.min(rows - 1, Math.floor((Math.floor(k / S) / S) * rows)) * cols;
+      if (keys[cell]) repacked.add(keys[cell]);
     }
-  });
-  parts.forEach((p, i) => {
-    const k = keys.indexOf(keyOf(p, i));
+    assign();
+    raster = buildRaster(parts, renderer);
+  }
+  const after = raster.overlapCount / Math.max(1, raster.coveredCount);
+  for (const p of parts) p.geo.computeBoundsTree();
+  const uv: UvReport = { before, after, repacked: before > UV_OVERLAP_LIMIT, texels: raster.coveredCount };
+
+  return { geos: parts, raster, sizeUnits, radiusUnits: r, box: nbox, uv };
+}
+
+/** Writes `maskUv`: one atlas cell per UV group, each group's UV extent stretched to its cell. */
+function assignMaskUv(parts: { geo: THREE.BufferGeometry }[], groups: THREE.BufferGeometry[][], cols: number, rows: number) {
+  const pad = 0.01;
+  groups.forEach((geos, k) => {
     const cx = k % cols;
     const cy = Math.floor(k / cols);
-    const e = ext[k];
+    const e = { u0: 1, v0: 1, u1: 0, v1: 0 };
+    for (const g of geos) {
+      const uv = g.getAttribute('uvPacked') ?? g.getAttribute('uv');
+      for (let j = 0; j < uv.count; j++) {
+        const u = THREE.MathUtils.clamp(uv.getX(j), 0, 1);
+        const w = THREE.MathUtils.clamp(uv.getY(j), 0, 1);
+        e.u0 = Math.min(e.u0, u); e.u1 = Math.max(e.u1, u);
+        e.v0 = Math.min(e.v0, w); e.v1 = Math.max(e.v1, w);
+      }
+    }
     const su = 1 / Math.max(1e-4, e.u1 - e.u0);
     const sv = 1 / Math.max(1e-4, e.v1 - e.v0);
-    const uv = p.geo.getAttribute('uvPacked') ?? p.geo.getAttribute('uv');
-    const out = new Float32Array(uv.count * 2);
-    for (let j = 0; j < uv.count; j++) {
-      const u = (THREE.MathUtils.clamp(uv.getX(j), 0, 1) - e.u0) * su;
-      const w = (THREE.MathUtils.clamp(uv.getY(j), 0, 1) - e.v0) * sv;
-      out[j * 2] = (cx + pad + u * (1 - 2 * pad)) / cols;
-      out[j * 2 + 1] = (cy + pad + w * (1 - 2 * pad)) / rows;
+    for (const g of geos) {
+      const uv = g.getAttribute('uvPacked') ?? g.getAttribute('uv');
+      const out = new Float32Array(uv.count * 2);
+      for (let j = 0; j < uv.count; j++) {
+        const u = (THREE.MathUtils.clamp(uv.getX(j), 0, 1) - e.u0) * su;
+        const w = (THREE.MathUtils.clamp(uv.getY(j), 0, 1) - e.v0) * sv;
+        out[j * 2] = (cx + pad + u * (1 - 2 * pad)) / cols;
+        out[j * 2 + 1] = (cy + pad + w * (1 - 2 * pad)) / rows;
+      }
+      g.setAttribute('maskUv', new THREE.BufferAttribute(out, 2));
+      g.deleteAttribute('uvPacked');
     }
-    p.geo.setAttribute('maskUv', new THREE.BufferAttribute(out, 2));
-    p.geo.deleteAttribute('uvPacked');
-    p.geo.computeBoundsTree();
   });
-
-  return { geos: parts, raster: buildRaster(parts, renderer), sizeUnits, radiusUnits: r, box: nbox };
+  void parts;
 }
 
 /** Cheap per-item instance: fresh materials + uniforms over the cached geometry. */
@@ -197,7 +239,7 @@ export function instantiate(t: ItemTemplate): PreparedItem {
     root.add(mesh);
     meshes.push(mesh);
   }
-  return { root, meshes, uniforms, raster: t.raster, box: t.box };
+  return { root, meshes, uniforms, raster: t.raster, box: t.box, uv: t.uv };
 }
 
 /** Sum of triangle areas in UV space (1 = the whole unit square). */
@@ -331,6 +373,8 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
   const pos = new Float32Array(N * 3);
   const nrm = new Float32Array(N * 3);
   const covered = new Uint8Array(N);
+  const overlap = new Uint8Array(N);
+  const OVERLAP_D2 = MIN_BRUSH_RADIUS * MIN_BRUSH_RADIUS;
   for (const { geo: g } of parts) {
     const P = g.getAttribute('position');
     const Nn = g.getAttribute('normal');
@@ -352,10 +396,18 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
       const y1 = Math.min(S - 1, Math.ceil(Math.max(ay, by, cy)));
       const write = (x: number, y: number, l1: number, l2: number, l3: number) => {
         const k = y * S + x;
+        const px = P.getX(a) * l1 + P.getX(b) * l2 + P.getX(c) * l3;
+        const py = P.getY(a) * l1 + P.getY(b) * l2 + P.getY(c) * l3;
+        const pz = P.getZ(a) * l1 + P.getZ(b) * l2 + P.getZ(c) * l3;
+        // a texel already used by a far-away point of the surface = UV overlap (one mask texel, two places)
+        if (covered[k]) {
+          const dx = pos[k * 3] - px, dy = pos[k * 3 + 1] - py, dz = pos[k * 3 + 2] - pz;
+          if (dx * dx + dy * dy + dz * dz > OVERLAP_D2) overlap[k] = 1;
+        }
         covered[k] = 1;
-        pos[k * 3] = P.getX(a) * l1 + P.getX(b) * l2 + P.getX(c) * l3;
-        pos[k * 3 + 1] = P.getY(a) * l1 + P.getY(b) * l2 + P.getY(c) * l3;
-        pos[k * 3 + 2] = P.getZ(a) * l1 + P.getZ(b) * l2 + P.getZ(c) * l3;
+        pos[k * 3] = px;
+        pos[k * 3 + 1] = py;
+        pos[k * 3 + 2] = pz;
         nrm[k * 3] = Nn.getX(a) * l1 + Nn.getX(b) * l2 + Nn.getX(c) * l3;
         nrm[k * 3 + 1] = Nn.getY(a) * l1 + Nn.getY(b) * l2 + Nn.getY(c) * l3;
         nrm[k * 3 + 2] = Nn.getZ(a) * l1 + Nn.getZ(b) * l2 + Nn.getZ(c) * l3;
@@ -407,8 +459,12 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
       lowNrm[b * 3 + 2] = nrm[rep * 3 + 2] / l;
     }
   }
-  let visibleCount = 0;
-  for (let k = 0; k < N; k++) if (covered[k] === 1) visibleCount++;
+  let visibleCount = 0, coveredCount = 0, overlapCount = 0;
+  for (let k = 0; k < N; k++) {
+    if (covered[k] === 1) visibleCount++;
+    if (covered[k]) coveredCount++;
+    if (overlap[k]) overlapCount++;
+  }
 
   // spatial hash for the brush
   const cells = GRID_DIM * GRID_DIM * GRID_DIM;
@@ -429,7 +485,7 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
   const fill = count.slice(0, cells);
   const cellItems = new Int32Array(total);
   for (let k = 0; k < N; k++) if (covered[k]) cellItems[fill[cellOf(k)]++] = k;
-  return { size: S, pos, covered, cellStart, cellItems, low, lowNrm, lowCount, visibleCount };
+  return { size: S, pos, covered, cellStart, cellItems, low, lowNrm, lowCount, visibleCount, coveredCount, overlapCount, overlap };
 }
 
 /**

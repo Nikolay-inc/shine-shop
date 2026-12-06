@@ -9,6 +9,7 @@ import {
 import { Sound } from '../audio/sound';
 import { Ui, fmtDuration } from '../ui/ui';
 import { showWebglScreen } from '../ui/fatal';
+import { BRUSH_SCALE, DAB } from './brush';
 import { Cleaner } from './cleaner';
 import { Fx } from './fx';
 import { Input } from './input';
@@ -18,10 +19,6 @@ import { Stage } from './stage';
 
 type Phase = 'loading' | 'clean' | 'finishing' | 'sold';
 
-/** How much one brush dab removes with strength 1 on a dust-1 item (tuned by hand: sponge ≈ 9 s on the coin). */
-const DAB = 0.3;
-/** Visual brush radius multiplier over ToolDef.radius (feel; the sim uses the relative radius). */
-const BRUSH_SCALE = 1.4;
 
 function safeStorage(): Storage | null {
   try {
@@ -151,6 +148,7 @@ export class Game {
     this.clock.start(performance.now());
     requestAnimationFrame(this.frame);
     (window as unknown as { __shine: Game }).__shine = this; // debug / e2e hook (before any waiting window)
+    if (new URLSearchParams(location.search).get('debug') === 'uv') void this.showUvReport();
     this.save(); // the pending reward is saved before the window shows: a reload cannot lose or double it
     await this.offerOffline();
   }
@@ -270,6 +268,32 @@ export class Game {
     this.fx.beam = null;
     this.speed = 0;
     this.sound.stopScrub(); // any interrupted gesture (lift, pinch, cancel, sheet, hide) silences scrub and laser hum
+  }
+
+  /** Б17: share of mask texels shared by distant surface points, per item, before / after repacking (e2e, ?debug=uv). */
+  async debugUvReport() {
+    const rows: { id: string; name: string; texels: number; before: number; after: number; repacked: boolean }[] = [];
+    for (const it of ITEMS) {
+      const { item } = await this.factory.build(it);
+      rows.push({ id: it.id, name: it.name, texels: item.uv.texels, before: +(item.uv.before * 100).toFixed(2), after: +(item.uv.after * 100).toFixed(2), repacked: item.uv.repacked });
+      for (const m of item.meshes) (m.material as THREE.Material).dispose();
+    }
+    return rows;
+  }
+
+  /** ?debug=uv: a table of the UV overlap check over all items. */
+  private async showUvReport() {
+    const rows = await this.debugUvReport();
+    console.table(rows);
+    const html = rows
+      .map((r) => `<tr class="${r.after > 1 ? 'bad' : ''}"><td>${r.name}</td><td>${r.texels}</td><td>${r.before.toFixed(2)} %</td><td>${r.after.toFixed(2)} %</td><td>${r.repacked ? 'да' : ''}</td></tr>`)
+      .join('');
+    this.root.insertAdjacentHTML(
+      'beforeend',
+      `<div id="uv-report"><button id="uv-close">×</button><h3>Маска UV: доля общих текселей</h3>
+      <table><tr><th>Предмет</th><th>Текселей</th><th>До</th><th>После</th><th>Переупакован</th></tr>${html}</table></div>`,
+    );
+    this.root.querySelector('#uv-close')!.addEventListener('click', () => this.root.querySelector('#uv-report')?.remove());
   }
 
   /** All catalog item ids (e2e walks every item). */

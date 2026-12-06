@@ -354,6 +354,15 @@ async function checkNoWebgl() {
   }
 }
 
+/** Б17: no item may share more than 1 % of its mask texels between distant places of the model. */
+async function checkUvMask(page) {
+  const rows = await page.evaluate(() => window.__shine.debugUvReport());
+  for (const r of rows) if (r.after > 1) failures.push(`UV mask overlap ${r.after}% on ${r.id} (limit 1%)`);
+  console.log('UV mask overlap (% of mask texels shared by distant points):');
+  console.table(rows.map((r) => ({ item: r.id, texels: r.texels, before: r.before, after: r.after, repacked: r.repacked ? 'yes' : '' })));
+  return rows;
+}
+
 async function run(browser, vw, vh, tag, full) {
   const page = await browser.newPage();
   page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag}] ${m.text()}`));
@@ -426,6 +435,7 @@ async function run(browser, vw, vh, tag, full) {
     await checkSheetsAndQuality(page);
     await checkTexts(page, tag);
     report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
+    report.uvItems = (await checkUvMask(page)).length;
     await page.click('[data-sheet="album"]');
     await sleep(400);
     await shot(page, `${tag}-08-album.png`);
