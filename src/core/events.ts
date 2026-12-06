@@ -16,8 +16,9 @@ export class EventLog {
   constructor(initial: GameEvent[] = [], private now: () => number = Date.now) {
     this.events = initial.slice(-MAX_EVENTS);
   }
-  log(type: EventType, data?: GameEvent['data']): GameEvent {
-    const e: GameEvent = { t: this.now(), type, ...(data ? { data } : {}) };
+  /** `at` overrides the timestamp (e.g. session_end logged on return but dated to when the player left). */
+  log(type: EventType, data?: GameEvent['data'], at?: number): GameEvent {
+    const e: GameEvent = { t: at ?? this.now(), type, ...(data ? { data } : {}) };
     this.events.push(e);
     if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
     return e;

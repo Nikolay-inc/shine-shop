@@ -112,6 +112,33 @@ async function cleanAndSell(page, tag, shotName) {
   return r;
 }
 
+/** Б3 / Б4: a short hide keeps the session; an open sheet does not count as active cleaning time. */
+async function checkTimeAndSessions(page) {
+  const setHidden = (h) =>
+    page.evaluate((h) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => h });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, h);
+  const before = await info(page);
+  const endsBefore = await page.evaluate(() => window.__shine.log.count('session_end'));
+  await setHidden(true);
+  await sleep(1500);
+  await setHidden(false);
+  await sleep(300);
+  const after = await info(page);
+  const endsAfter = await page.evaluate(() => window.__shine.log.count('session_end'));
+  if (after.sessions !== before.sessions || endsAfter !== endsBefore) failures.push(`short hide started a new session (sessions ${before.sessions} → ${after.sessions}, session_end +${endsAfter - endsBefore})`);
+
+  await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 20000 });
+  const a = await info(page);
+  await page.click('[data-sheet="shop"]');
+  await sleep(2500);
+  const b = await info(page);
+  await page.click('#sheet-close');
+  if (b.itemActiveSeconds - a.itemActiveSeconds > 0.3) failures.push(`active item time grew by ${(b.itemActiveSeconds - a.itemActiveSeconds).toFixed(2)} s with the shop open`);
+}
+
 async function run(browser, vw, vh, tag, full) {
   const page = await browser.newPage();
   page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag}] ${m.text()}`));
@@ -169,6 +196,7 @@ async function run(browser, vw, vh, tag, full) {
       const r = await cleanAndSell(page, tag, i === 2 ? '07-second-before-after' : '');
       report.items.push({ item: r.item, passes: r.passes });
     }
+    await checkTimeAndSessions(page);
     await page.click('[data-sheet="album"]');
     await sleep(400);
     await shot(page, `${tag}-08-album.png`);

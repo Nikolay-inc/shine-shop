@@ -141,6 +141,15 @@ export const GOLDEN_MUL = 5;
 /** Offline income is capped at this many seconds. */
 export const OFFLINE_CAP_SECONDS = 2 * 60 * 60;
 
+/** A pause without frames shorter than this is credited quietly as helper work; longer goes through the offline window. */
+export const OFFLINE_WINDOW_SECONDS = 60;
+
+/** A session is continuous play with breaks shorter than this (seconds). */
+export const SESSION_GAP_SECONDS = 30;
+
+/** Animation step cap (seconds): a long frame must not make animations jump. Time accounting uses real time. */
+export const MAX_ANIM_DT = 0.05;
+
 /** Progress at which the item auto-finishes. */
 export const AUTO_FINISH = 0.97;
 

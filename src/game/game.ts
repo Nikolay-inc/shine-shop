@@ -1,9 +1,10 @@
 // Game orchestrator: wires core state, 3D stage, cleaning, input, audio, UI, saves and the event log.
 import * as THREE from 'three';
 import {
-  AUTO_FINISH, EventLog, ITEMS, RUST_WEIGHT, SKINS, SaveService, buyHelper, buySkin, buyTool, collectOffline,
-  completeItem, currentPrice, helperById, itemById, rustRate, sellCurrent, startNextItem, tickHelpers, toolById,
-  totalHelperRate, type EventType, type GameEvent, type GameState, type SaveData,
+  AUTO_FINISH, EventLog, ITEMS, PlayClock, RUST_WEIGHT, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
+  collectOffline, completeItem, currentPrice, helperById, isCleaningActive, itemById, rustRate, sellCurrent,
+  startNextItem, tickHelpers, toolById, totalHelperRate, type Credit, type EventType, type GameEvent, type GameState,
+  type SaveData, type SessionEvent,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { Ui, fmtDuration } from '../ui/ui';
@@ -47,18 +48,17 @@ export class Game {
   private item: PreparedItem | null = null;
   private dirtTex: THREE.Texture | null = null;
   private phase: Phase = 'loading';
-  private last = performance.now();
+  /** Real-time accounting (helpers, play time, offline) — see src/core/session.ts. */
+  private clock = new PlayClock();
+  private sessions!: SessionTracker;
   private progressTimer = 0;
   private painted = false;
   private saveTimer = 0;
-  private itemStartedAt = 0;
   private beforeShot = '';
   private beforeAngles = { yaw: 0, pitch: 0 };
   private lastHit: THREE.Vector3 | null = null;
   private moveDist = 0;
   private speed = 0;
-  private sessionStart = Date.now();
-  private hiddenAt = 0;
   private resetting = false;
   private finishT = 0;
   private sheetOpen = false;
@@ -77,8 +77,8 @@ export class Game {
     this.data = data;
     this.state = data.state;
     this.log = new EventLog(data.events);
-    this.state.stats.sessions++;
-    this.logEvent('session_start', { first: isNew });
+    this.sessions = new SessionTracker(() => this.state.session, (v) => (this.state.session = v));
+    this.logSessions(this.sessions.start(Date.now()), isNew);
 
     const gl = this.root.querySelector<HTMLCanvasElement>('#gl')!;
     const fxc = this.root.querySelector<HTMLCanvasElement>('#fx')!;
@@ -114,8 +114,11 @@ export class Game {
     new ResizeObserver(resize).observe(this.root);
     resize();
 
-    document.addEventListener('visibilitychange', () => this.onVisibility());
-    window.addEventListener('pagehide', () => this.onHide());
+    document.addEventListener('visibilitychange', () => (document.hidden ? this.onHide() : this.onShow()));
+    window.addEventListener('pagehide', () => this.onPageHide());
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) this.onShow(); // restored from bfcache after pagehide
+    });
 
     this.ui.refresh();
     await this.factory.init();
@@ -128,6 +131,7 @@ export class Game {
     if (this.state.current?.done) this.sell(true);
     if (!this.state.current) this.newItem();
     await this.loadCurrent();
+    this.clock.start(performance.now());
     requestAnimationFrame(this.frame);
     if (offline) await this.ui.showOffline(offline.coins, offline.seconds);
     this.save();
@@ -138,6 +142,8 @@ export class Game {
 
   private newItem() {
     const c = startNextItem(this.state);
+    c.startedAt = Date.now();
+    c.activeSeconds = 0;
     this.logEvent('item_start', { item: c.itemId, rarity: c.rarity, golden: c.golden, n: c.n });
   }
 
@@ -162,7 +168,8 @@ export class Game {
     this.ui.setLoading(false);
     this.beforeShot = this.stage.snapshot();
     this.beforeAngles = { yaw: this.stage.yaw, pitch: this.stage.pitch };
-    this.itemStartedAt = performance.now();
+    c.startedAt ??= Date.now();
+    c.activeSeconds ??= 0;
     this.phase = 'clean';
     // warm up upcoming models in the background
     for (const it of ITEMS) if (it.unlockAt <= this.state.restored + 8) this.factory.preload(it);
@@ -226,7 +233,7 @@ export class Game {
       item: this.state.current?.itemId ?? null,
       pixelRatio: this.stage.renderer.getPixelRatio(),
       sessions: this.state.stats.sessions,
-      itemActiveSeconds: (performance.now() - this.itemStartedAt) / 1000,
+      itemActiveSeconds: this.state.current?.activeSeconds ?? 0,
     };
   }
 
@@ -246,7 +253,16 @@ export class Game {
     const c = this.state.current!;
     const def = itemById(c.itemId);
     const { isNew } = completeItem(this.state);
-    this.logEvent('item_done', { item: c.itemId, rarity: c.rarity, golden: c.golden, seconds: Math.round((performance.now() - this.itemStartedAt) / 100) / 10 });
+    const active = c.activeSeconds ?? 0;
+    this.state.stats.activeItemSeconds += active;
+    this.state.stats.timedItems++;
+    this.logEvent('item_done', {
+      item: c.itemId,
+      rarity: c.rarity,
+      golden: c.golden,
+      seconds: Math.round(active * 10) / 10,
+      wallSeconds: Math.round((Date.now() - (c.startedAt ?? Date.now())) / 100) / 10,
+    });
     if (!this.state.tutorialDone) {
       this.state.tutorialDone = true;
       this.ui.showHint(false);
@@ -360,6 +376,7 @@ export class Game {
       ['Сессий', String(s.stats.sessions)],
       ['Время в игре', fmtDuration(s.stats.playSeconds)],
       ['Восстановлено предметов', String(s.restored)],
+      ['Среднее время чистки', s.stats.timedItems ? fmtDuration(s.stats.activeItemSeconds / s.stats.timedItems) : '—'],
       ['Золотых находок', String(golden)],
       ['Монет заработано', String(Math.floor(s.stats.coinsEarned))],
       ['— за предметы', String(Math.floor(s.stats.coinsFromItems))],
@@ -407,40 +424,86 @@ export class Game {
 
   private save() {
     if (this.resetting) return;
+    this.sessions.touch(Date.now());
     this.data.state = this.state;
     this.data.events = this.log.events;
     this.saves.save(this.data);
   }
 
-  private onVisibility() {
-    if (document.hidden) this.onHide();
-    else if (this.hiddenAt) {
-      const away = (Date.now() - this.hiddenAt) / 1000;
-      this.hiddenAt = 0;
-      this.sessionStart = Date.now();
-      this.state.stats.sessions++;
-      this.logEvent('session_start', { first: false });
-      this.last = performance.now();
-      const off = this.collectOffline(away);
-      if (off && !this.ui.modalOpen) void this.ui.showOffline(off.coins, off.seconds).then(() => this.save());
-      this.save();
+  private logSessions(ev: SessionEvent[], first = false) {
+    for (const e of ev) {
+      if (e.type === 'session_start') {
+        this.state.stats.sessions++;
+        this.log.log('session_start', { first }, e.at);
+      } else this.log.log('session_end', { seconds: e.seconds, coins: Math.floor(this.state.coins) }, e.at);
     }
   }
 
+  /** Applies a slice of real time: helper work, play time, active item time, or the offline window. */
+  private credit(c: Credit) {
+    if (c.helperSeconds > 0) this.payHelpers(tickHelpers(this.state, c.helperSeconds));
+    if (c.playSeconds > 0) {
+      this.state.stats.playSeconds += c.playSeconds;
+      const cur = this.state.current;
+      if (cur && isCleaningActive({ phase: this.phase, sheetOpen: this.sheetOpen, modalOpen: this.ui.modalOpen, hidden: document.hidden })) {
+        cur.activeSeconds = (cur.activeSeconds ?? 0) + c.playSeconds;
+      }
+    }
+    if (c.offlineSeconds > 0) {
+      const off = this.collectOffline(c.offlineSeconds);
+      if (off && !this.ui.modalOpen) void this.ui.showOffline(off.coins, off.seconds).then(() => this.save());
+    }
+  }
+
+  /** Coin pops for helper payouts; many at once (after a pause) become one pop. */
+  private payHelpers(pays: { id: string; coins: number }[]) {
+    if (!pays.length) return;
+    const w = this.root.querySelector('#helper-widget')!.getBoundingClientRect();
+    const r = this.root.getBoundingClientRect();
+    const x = w.left - r.left + w.width / 2, y = w.top - r.top + 30;
+    if (pays.length > 3) {
+      this.ui.coinPop(x, y, pays.reduce((a, p) => a + p.coins, 0));
+      this.sound.coin(this.coinStreak++, 0.35);
+    } else {
+      for (const p of pays) {
+        this.ui.coinPop(x, y, p.coins);
+        this.sound.coin(this.coinStreak++, 0.35);
+      }
+    }
+    this.ui.refresh();
+  }
+
   private onHide() {
-    if (this.hiddenAt || this.resetting) return;
-    this.hiddenAt = Date.now();
+    if (this.resetting || this.clock.hidden) return;
+    this.credit(this.clock.hide(performance.now()));
+    this.logSessions(this.sessions.hide(Date.now()));
     this.input.cancel();
     this.sound.scrub(0);
-    this.logEvent('session_end', { seconds: Math.round((Date.now() - this.sessionStart) / 1000), coins: Math.floor(this.state.coins) });
+    this.save();
+  }
+
+  private onShow() {
+    if (this.resetting) return;
+    this.credit(this.clock.show(performance.now()));
+    this.logSessions(this.sessions.show(Date.now()));
+    this.save();
+  }
+
+  private onPageHide() {
+    if (this.resetting) return;
+    if (!this.clock.hidden) this.credit(this.clock.hide(performance.now()));
+    this.logSessions(this.sessions.pagehide(Date.now()));
+    this.input.cancel();
+    this.sound.scrub(0);
     this.save();
   }
 
   private frame = (now: number) => {
     requestAnimationFrame(this.frame);
-    const dt = Math.min(0.05, Math.max(0, (now - this.last) / 1000));
-    this.last = now;
-    this.state.stats.playSeconds += dt;
+    // real time for money and play time; capped dt only for animations
+    const c = this.clock.frame(now);
+    const dt = c.animDt;
+    this.credit(c);
 
     // fps (real time) + adaptive pixel ratio; ignore throttled background tabs (< 20 fps)
     this.frames++;
@@ -453,17 +516,6 @@ export class Game {
       if (this.fps < 50 && this.fps > 20 && !document.hidden && this.phase === 'clean') this.stage.lowerPixelRatio();
     }
 
-    // helpers
-    const pays = tickHelpers(this.state, dt);
-    if (pays.length) {
-      const w = this.root.querySelector('#helper-widget')!.getBoundingClientRect();
-      const r = this.root.getBoundingClientRect();
-      for (const p of pays) {
-        this.ui.coinPop(w.left - r.left + w.width / 2, w.top - r.top + 30, p.coins);
-        this.sound.coin(this.coinStreak++, 0.35);
-      }
-      this.ui.refresh();
-    }
     this.ui.drawHelper(dt);
 
     // cleaning: scrub-in-place while holding, sound by finger speed, progress

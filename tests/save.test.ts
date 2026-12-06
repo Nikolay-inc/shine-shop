@@ -53,6 +53,21 @@ describe('SaveService', () => {
     expect(data.state.toolsOwned).toEqual(['sponge']);
     expect(data.events).toEqual([]);
   });
+  it('old saves get the time/session fields with defaults', () => {
+    const kv = new MemKV();
+    kv.setItem(SAVE_KEY, JSON.stringify({ version: 1, playerId: 'p', lastSeen: 1, state: { coins: 1, stats: { sessions: 4, playSeconds: 10 } } }));
+    const { data } = new SaveService(kv).load();
+    expect(data.state.session).toBeNull();
+    expect(data.state.stats).toMatchObject({ sessions: 4, playSeconds: 10, activeItemSeconds: 0, timedItems: 0 });
+  });
+  it('an open session survives save/load (so it can be closed after a killed tab)', () => {
+    const kv = new MemKV();
+    const svc = new SaveService(kv, () => 5000);
+    const { data } = svc.load();
+    data.state.session = { startedAt: 1000, lastActive: 4000 };
+    svc.save(data);
+    expect(new SaveService(kv).load().data.state.session).toEqual({ startedAt: 1000, lastActive: 4000 });
+  });
   it('drops items that no longer exist in the catalog', () => {
     const kv = new MemKV();
     kv.setItem(SAVE_KEY, JSON.stringify({ version: 1, playerId: 'p', lastSeen: 1, state: { coins: 1, album: { coin: { count: 2, best: 'common', golden: 0 }, watch: { count: 1, best: 'rare', golden: 0 } }, current: { itemId: 'coin', rarity: 'common', golden: false, n: 3, done: false }, lastItem: 'coin' } }));

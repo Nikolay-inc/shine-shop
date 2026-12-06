@@ -13,6 +13,10 @@ export interface CurrentItem {
   /** Sequential number of this item (1-based). */
   n: number;
   done: boolean;
+  /** Epoch ms when the item appeared (for wallSeconds). */
+  startedAt?: number;
+  /** Seconds of actual cleaning: phase clean, no sheet or window open, tab visible. */
+  activeSeconds?: number;
 }
 
 export interface AlbumEntry {
@@ -28,6 +32,9 @@ export interface Stats {
   coinsOffline: number;
   playSeconds: number;
   sessions: number;
+  /** Sum of active cleaning seconds over finished items and how many items it covers (average on the stats screen). */
+  activeItemSeconds: number;
+  timedItems: number;
 }
 
 export interface GameState {
@@ -49,6 +56,15 @@ export interface GameState {
   muted: boolean;
   tutorialDone: boolean;
   stats: Stats;
+  /** Session still open when the game was last saved (closed on the next start if the tab died). */
+  session: OpenSession | null;
+}
+
+export interface OpenSession {
+  /** Epoch ms of session_start. */
+  startedAt: number;
+  /** Epoch ms of the last moment the player was there (hide time, or the last save while visible). */
+  lastActive: number;
 }
 
 export function createState(seed: number): GameState {
@@ -68,7 +84,8 @@ export function createState(seed: number): GameState {
     recent: [],
     muted: false,
     tutorialDone: false,
-    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0 },
+    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0 },
+    session: null,
   };
   s.bag.golden = newGoldenSlot(s, true);
   return s;
