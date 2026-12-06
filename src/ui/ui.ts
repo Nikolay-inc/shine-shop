@@ -448,6 +448,37 @@ export class Ui {
     });
   }
 
+  /** Game-styled confirmation dialog; resolves true for OK. */
+  confirm(o: { title: string; text: string; ok: string; cancel: string }): Promise<boolean> {
+    const card = this.openModal(
+      `
+      <div class="finish-title">${o.title}</div>
+      <p class="muted">${o.text}</p>
+      <div class="confirm-actions">
+        <button class="btn" id="confirm-cancel">${o.cancel}</button>
+        <button class="btn danger" id="confirm-ok">${o.ok}</button>
+      </div>
+    `,
+      'confirm',
+    );
+    return new Promise((resolve) => {
+      let result = false;
+      this.modalResolve = () => resolve(result);
+      $('#confirm-ok', card).addEventListener('click', () => {
+        result = true;
+        this.closeModal();
+      }, { once: true });
+      $('#confirm-cancel', card).addEventListener('click', () => this.closeModal(), { once: true });
+    });
+  }
+
+  /** "Restoring the picture…" while the WebGL context is lost. */
+  setGlLost(on: boolean) {
+    const el = this.root.querySelector('#gl-lost');
+    if (on && !el) this.root.insertAdjacentHTML('beforeend', '<div id="gl-lost">Восстанавливаем картинку…</div>');
+    if (!on) el?.remove();
+  }
+
   // ---------- sheets ----------
 
   openSheet(kind: SheetKind) {
@@ -633,7 +664,8 @@ export class Ui {
         });
         break;
       case 'reset':
-        if (confirm('Сбросить весь прогресс?')) this.a.resetProgress();
+        // own dialog: window.confirm() does not work in in-app browsers (Telegram, Instagram) and some WebViews
+        void this.confirm({ title: 'Сбросить прогресс?', text: 'Монеты, инструменты, помощники и коллекция пропадут. Это нельзя отменить.', ok: 'Сбросить', cancel: 'Оставить' }).then((ok) => ok && this.a.resetProgress());
         break;
     }
   }

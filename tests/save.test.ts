@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EventLog, MAX_EVENTS, SAVE_KEY, SAVE_VERSION, SaveService, uuid, type KV } from '../src/core';
+import { EventLog, MAX_EVENTS, SAVE_KEY, SAVE_VERSION, SaveService, addPendingOffline, collectPendingOffline, uuid, type KV } from '../src/core';
 
 class MemKV implements KV {
   m = new Map<string, string>();
@@ -67,6 +67,26 @@ describe('SaveService', () => {
     data.state.session = { startedAt: 1000, lastActive: 4000 };
     svc.save(data);
     expect(new SaveService(kv).load().data.state.session).toEqual({ startedAt: 1000, lastActive: 4000 });
+  });
+  it('a pending offline reward survives a reload and is collected once (Б14)', () => {
+    const kv = new MemKV();
+    let now = 1_000_000;
+    const svc = new SaveService(kv, () => now);
+    const { data } = svc.load();
+    data.state.helpers.bench = 2;
+    addPendingOffline(data.state, 3 * 3600);
+    const pending = data.state.pendingOffline!.coins;
+    svc.save(data); // the window is open, the player reloads the page
+    now += 5000;
+    const again = svc.load().data;
+    expect(again.state.pendingOffline?.coins).toBe(pending);
+    expect(again.state.coins).toBe(0);
+    // the 5 s since the save is a new (tiny) gap; it does not re-add the old 3 hours
+    addPendingOffline(again.state, svc.secondsAway(again));
+    expect(again.state.pendingOffline!.coins).toBeLessThan(pending + 20);
+    expect(collectPendingOffline(again.state)).toBe(again.state.stats.coinsOffline);
+    svc.save(again);
+    expect(svc.load().data.state.pendingOffline).toBeNull();
   });
   it('drops items that no longer exist in the catalog', () => {
     const kv = new MemKV();

@@ -944,8 +944,12 @@ ul.events code {
   text-align: center;
   animation: pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
 }
-.modal-card.offline {
+.modal-card.offline,
+.modal-card.confirm {
   align-self: center;
+}
+.modal-card.confirm .btn.danger {
+  margin-top: 0;
 }
 @keyframes pop {
   from {
@@ -1061,13 +1065,57 @@ ul.events code {
     transform: rotate(360deg);
   }
 }
-.fatal {
+.fatal-screen {
   position: absolute;
-  inset: 30% 20px auto;
-  padding: 16px;
-  border-radius: 14px;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 30%, #4a2f1d, #1a100a);
+}
+.fatal-card {
+  width: 100%;
+  max-width: 340px;
+  padding: 22px 18px 18px;
+  border-radius: 22px;
   background: var(--cream);
   text-align: center;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+.fatal-title {
+  font-size: 22px;
+  font-weight: 900;
+  margin-bottom: 8px;
+}
+.fatal-card p {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+#gl-lost {
+  position: absolute;
+  left: 50%;
+  top: 45%;
+  transform: translate(-50%, -50%);
+  z-index: 60;
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: rgba(30, 18, 10, 0.85);
+  color: var(--cream);
+  font-size: 14px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.confirm-actions {
+  display: flex;
+  gap: 8px;
+}
+.confirm-actions .btn {
+  flex: 1;
+  min-height: 48px;
 }
 
 /* short phones (375×667 and smaller): tighten vertical rhythm */

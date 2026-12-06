@@ -64,10 +64,20 @@ export class Stage {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.buildEnvironment();
     this.scene.environmentIntensity = 0.5;
-    pmrem.dispose();
+    // GPU context loss (driver reset, tab in background on mobile): keep the page, wait for the browser to restore it
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault(); // allows webglcontextrestored (three.js does it too; kept explicit)
+      this.contextLost = true;
+      this.onContextChange?.(true);
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      // three.js re-uploads geometry and textures by itself; the PMREM environment was a GPU-only render target
+      this.buildEnvironment();
+      this.onContextChange?.(false);
+    });
     this.scene.background = new THREE.Color(0x24170f);
     this.scene.fog = new THREE.Fog(0x24170f, 12, 26);
 
@@ -132,6 +142,18 @@ export class Stage {
     box.position.set(3.7, PEDESTAL_TOP - 0.22, -3.4);
     box.rotation.y = 0.4;
     this.scene.add(jar, box);
+  }
+
+  contextLost = false;
+  /** Called with true when the WebGL context is lost and false when it is restored. */
+  onContextChange?: (lost: boolean) => void;
+
+  private buildEnvironment() {
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const old = this.scene.environment;
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    old?.dispose();
+    pmrem.dispose();
   }
 
   /** Device limit for the pixel ratio (adaptive quality never goes above it). */
@@ -347,7 +369,7 @@ export class Stage {
   }
 
   render() {
-    this.renderer.render(this.scene, this.camera);
+    if (!this.contextLost) this.renderer.render(this.scene, this.camera);
   }
 
   /** Raycast the item from canvas-relative pixel coords. */

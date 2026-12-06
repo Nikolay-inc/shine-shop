@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GOLDEN_EVERY, HELPERS, TOOLS, itemById, nextLockedItem, buyHelper, buySkin, buyTool, collectOffline, completeItem, createState, currentPrice, drawGolden,
+  GOLDEN_EVERY, HELPERS, TOOLS, addPendingOffline, collectPendingOffline, itemById, nextLockedItem, buyHelper, buySkin, buyTool, collectOffline, completeItem, createState, currentPrice, drawGolden,
   goals, helperById, helperCycle, sellCurrent, startNextItem, tickHelpers,
 } from '../src/core';
 
@@ -107,6 +107,35 @@ describe('shop', () => {
     expect(got).toBeGreaterThan(0);
     expect(s.coins).toBe(got);
     expect(s.stats.coinsOffline).toBe(got);
+  });
+});
+
+describe('pending offline reward (Б14)', () => {
+  it('is not credited until collected, then exactly once', () => {
+    const s = createState(1);
+    s.helpers.bench = 2;
+    s.coins = 10;
+    const p = addPendingOffline(s, 3600)!;
+    expect(p.coins).toBeGreaterThan(0);
+    expect(s.coins).toBe(10);
+    expect(collectPendingOffline(s)).toBe(p.coins);
+    expect(s.coins).toBe(10 + p.coins);
+    expect(s.stats.coinsOffline).toBe(p.coins);
+    expect(collectPendingOffline(s)).toBe(0);
+    expect(s.coins).toBe(10 + p.coins);
+  });
+  it('several gaps before collecting add up (each capped at 2 h)', () => {
+    const s = createState(1);
+    s.helpers.bench = 1;
+    const a = addPendingOffline(s, 10 * 3600)!.coins;
+    const b = addPendingOffline(s, 600)!.coins;
+    expect(b).toBeGreaterThan(a);
+    expect(s.pendingOffline!.seconds).toBe(7200 + 600);
+  });
+  it('nothing pending without helpers', () => {
+    const s = createState(1);
+    expect(addPendingOffline(s, 9999)).toBeNull();
+    expect(s.pendingOffline).toBeNull();
   });
 });
 

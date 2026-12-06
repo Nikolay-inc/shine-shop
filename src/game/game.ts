@@ -2,12 +2,13 @@
 import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, PlayClock, RUST_WEIGHT, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
-  collectOffline, completeItem, currentPrice, helperById, isCleaningActive, itemById, rustRate, sellCurrent,
+  addPendingOffline, collectPendingOffline, completeItem, currentPrice, helperById, isCleaningActive, itemById, rustRate, sellCurrent,
   startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { Ui, fmtDuration } from '../ui/ui';
+import { showWebglScreen } from '../ui/fatal';
 import { Cleaner } from './cleaner';
 import { Fx } from './fx';
 import { Input } from './input';
@@ -94,6 +95,7 @@ export class Game {
     const gl = this.root.querySelector<HTMLCanvasElement>('#gl')!;
     const fxc = this.root.querySelector<HTMLCanvasElement>('#fx')!;
     this.stage = new Stage(gl);
+    this.stage.onContextChange = (lost) => this.onContextChange(lost);
     this.factory.setRenderer(this.stage.renderer);
     this.fx = new Fx(fxc);
     this.ui = new Ui(this.root, this.uiActions(), () => this.state);
@@ -139,9 +141,8 @@ export class Game {
     this.ui.refresh();
     await this.factory.init();
 
-    // offline income since the last session
-    let offline: { coins: number; seconds: number } | null = null;
-    if (!isNew) offline = this.collectOffline(this.saves.secondsAway(data));
+    // offline income since the last session (added to the pending reward; credited on «Забрать»)
+    if (!isNew) addPendingOffline(this.state, this.saves.secondsAway(data));
 
     // an item restored but not sold before closing → sell it now
     if (this.state.current?.done) this.sell(true);
@@ -149,9 +150,9 @@ export class Game {
     await this.loadCurrent();
     this.clock.start(performance.now());
     requestAnimationFrame(this.frame);
-    if (offline) await this.ui.showOffline(offline.coins, offline.seconds);
-    this.save();
-    (window as unknown as { __shine: Game }).__shine = this;
+    (window as unknown as { __shine: Game }).__shine = this; // debug / e2e hook (before any waiting window)
+    this.save(); // the pending reward is saved before the window shows: a reload cannot lose or double it
+    await this.offerOffline();
   }
 
   /** HUD areas the item must stay clear of (Б13): the corner helper widget and the goals row. */
@@ -267,6 +268,8 @@ export class Game {
   private cleanEnd() {
     this.lastHit = null;
     this.fx.beam = null;
+    this.speed = 0;
+    this.sound.stopScrub(); // any interrupted gesture (lift, pinch, cancel, sheet, hide) silences scrub and laser hum
   }
 
   /** All catalog item ids (e2e walks every item). */
@@ -299,6 +302,9 @@ export class Game {
       pixelRatio: this.stage.renderer.getPixelRatio(),
       sessions: this.state.stats.sessions,
       itemActiveSeconds: this.state.current?.activeSeconds ?? 0,
+      audio: this.sound.state,
+      pendingOffline: this.state.pendingOffline?.coins ?? 0,
+      contextLost: this.stage.contextLost,
     };
   }
 
@@ -474,14 +480,36 @@ export class Game {
     );
   }
 
-  private collectOffline(seconds: number): { coins: number; seconds: number } | null {
-    if (seconds < 60 || totalHelperRate(this.state.helpers) <= 0) return null;
-    const coins = collectOffline(this.state, seconds);
-    if (coins <= 0) return null;
+  /** Shows the «Пока тебя не было» window for the pending reward; coins are credited only on «Забрать». */
+  private async offerOffline() {
+    const p = this.state.pendingOffline;
+    if (!p || this.ui.modalOpen || this.offering) return;
+    this.offering = true;
+    await this.ui.showOffline(p.coins, p.seconds);
+    this.offering = false;
+    const seconds = this.state.pendingOffline?.seconds ?? p.seconds;
+    const coins = collectPendingOffline(this.state);
+    if (coins <= 0) return;
     this.logEvent('offline_collect', { coins, seconds: Math.round(seconds) });
+    const r = this.root.getBoundingClientRect();
+    this.ui.coinPop(r.width / 2, r.height * 0.45, coins, true);
+    for (let i = 0; i < 6; i++) setTimeout(() => this.sound.coin(i), 600 + i * 70);
     this.ui.refresh();
-    return { coins, seconds };
+    this.save();
   }
+  private offering = false;
+
+  private onContextChange(lost: boolean) {
+    this.ui.setGlLost(lost);
+    clearTimeout(this.glTimer);
+    if (lost) {
+      this.input.cancel();
+      this.sound.stopScrub();
+      // the browser usually restores within a moment; if not, explain instead of a frozen picture
+      this.glTimer = window.setTimeout(() => this.stage.contextLost && showWebglScreen(this.root), 5000);
+    } else this.cleaner.texture.needsUpdate = true;
+  }
+  private glTimer = 0;
 
   // ---------- lifecycle ----------
 
@@ -516,9 +544,9 @@ export class Game {
         cur.activeSeconds = (cur.activeSeconds ?? 0) + c.playSeconds;
       }
     }
-    if (c.offlineSeconds > 0) {
-      const off = this.collectOffline(c.offlineSeconds);
-      if (off && !this.ui.modalOpen) void this.ui.showOffline(off.coins, off.seconds).then(() => this.save());
+    if (c.offlineSeconds > 0 && addPendingOffline(this.state, c.offlineSeconds)) {
+      this.save();
+      void this.offerOffline();
     }
   }
 
@@ -545,7 +573,7 @@ export class Game {
     this.credit(this.clock.hide(performance.now()));
     this.logSessions(this.sessions.hide(Date.now()));
     this.input.cancel();
-    this.sound.scrub(0);
+    this.sound.hide();
     this.save();
   }
 
@@ -553,6 +581,7 @@ export class Game {
     if (this.resetting) return;
     resetQuality(this.quality);
     this.qWin.hidden = true; // the window spanning the hidden period does not count
+    this.sound.show();
     this.credit(this.clock.show(performance.now()));
     this.logSessions(this.sessions.show(Date.now()));
     this.save();
@@ -563,7 +592,7 @@ export class Game {
     if (!this.clock.hidden) this.credit(this.clock.hide(performance.now()));
     this.logSessions(this.sessions.pagehide(Date.now()));
     this.input.cancel();
-    this.sound.scrub(0);
+    this.sound.hide();
     this.save();
   }
 

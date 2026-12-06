@@ -29,16 +29,26 @@ export class Sound {
   private tickTimer = 0;
   private voice: ToolVoice = VOICES.sponge;
   muted = false;
+  /** The tab is hidden: the context stays suspended until show(). */
+  private hidden = false;
+
+  /** `createContext` is injectable for tests; by default the browser's AudioContext. */
+  constructor(private createContext: () => AudioContext | null = defaultContext) {}
+
+  /** 'none' before the first gesture, then the AudioContext state (e2e checks suspension). */
+  get state(): string {
+    return this.ctx?.state ?? 'none';
+  }
 
   /** Must be called from a user gesture (autoplay policy). */
   unlock() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx.state === 'suspended' && !this.muted && !this.hidden) void this.ctx.resume();
       return;
     }
-    const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    const ctx = (this.ctx = new AC());
+    const ctx = this.createContext();
+    if (!ctx) return;
+    this.ctx = ctx;
     this.master = ctx.createGain();
     this.master.gain.value = this.muted ? 0 : 0.9;
     this.master.connect(ctx.destination);
@@ -88,12 +98,38 @@ export class Sound {
     this.ambGain.gain.value = 0.05;
     amb.connect(lp).connect(this.ambGain).connect(this.master);
     amb.start();
-    this.tickTimer = window.setInterval(() => this.tick(), 1000);
+    this.tickTimer = setInterval(() => this.tick(), 1000) as unknown as number;
+    if (this.muted || this.hidden) void ctx.suspend();
   }
 
+  /** Muted = silent and the context suspended (no audio thread work); unmuting resumes it. */
   setMuted(m: boolean) {
     this.muted = m;
-    if (this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.9, this.ctx.currentTime, 0.05);
+    if (!this.ctx) return;
+    this.master.gain.setTargetAtTime(m ? 0 : 0.9, this.ctx.currentTime, 0.05);
+    if (m) void this.ctx.suspend();
+    else if (!this.hidden) void this.ctx.resume();
+  }
+
+  /** Tab hidden: silence the scrub / laser hum and suspend the whole context (workshop ambience too). */
+  hide() {
+    this.hidden = true;
+    this.scrub(0);
+    if (this.ctx && this.ctx.state === 'running') void this.ctx.suspend();
+  }
+
+  /** Tab visible again: resume if sound is on. */
+  show() {
+    this.hidden = false;
+    if (this.ctx && !this.muted && this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  /** Any interrupted gesture: fade the scrub noise and the laser hum out right away. */
+  stopScrub() {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.scrubGain.gain.setTargetAtTime(0, t, 0.03);
+    this.humGain.gain.setTargetAtTime(0, t, 0.03);
   }
 
   setTool(id: string) {
@@ -180,7 +216,7 @@ export class Sound {
 
   /** Workshop wall clock: very quiet tick-tock. */
   private tick() {
-    if (!this.ctx || this.ctx.state !== 'running' || document.hidden) return;
+    if (!this.ctx || this.ctx.state !== 'running' || this.hidden) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const s = ctx.createBufferSource();
@@ -201,4 +237,10 @@ export class Sound {
     clearInterval(this.tickTimer);
     void this.ctx?.close();
   }
+}
+
+function defaultContext(): AudioContext | null {
+  const w = globalThis as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
+  const AC = w.AudioContext || w.webkitAudioContext;
+  return AC ? new AC() : null;
 }

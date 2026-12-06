@@ -1,5 +1,5 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
-import { GOLDEN_EVERY, HELPERS, ITEMS, SKINS, TOOLS, type RarityId } from './config';
+import { GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, TOOLS, type RarityId } from './config';
 import {
   helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
   offlineEarnings, pickItem, rollRarity, toolById,
@@ -58,6 +58,14 @@ export interface GameState {
   stats: Stats;
   /** Session still open when the game was last saved (closed on the next start if the tab died). */
   session: OpenSession | null;
+  /** Offline income waiting for the player to press «Забрать» (kept across reloads, credited exactly once). */
+  pendingOffline: PendingOffline | null;
+}
+
+export interface PendingOffline {
+  coins: number;
+  /** Credited away time (each gap capped at 2 h). */
+  seconds: number;
 }
 
 export interface OpenSession {
@@ -86,6 +94,7 @@ export function createState(seed: number): GameState {
     tutorialDone: false,
     stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0 },
     session: null,
+    pendingOffline: null,
   };
   s.bag.golden = newGoldenSlot(s, true);
   return s;
@@ -218,10 +227,34 @@ export function tickHelpers(s: GameState, dt: number): readonly { id: string; co
   return out ?? NO_PAYOUTS;
 }
 
-export function collectOffline(s: GameState, secondsAway: number): number {
+/**
+ * Adds the helpers' income for an away period to the pending offline reward (not to the coins yet).
+ * Several gaps before the player collects add up. Returns the pending reward, or null if there is nothing.
+ */
+export function addPendingOffline(s: GameState, secondsAway: number): PendingOffline | null {
   const coins = offlineEarnings(s.helpers, secondsAway);
-  if (coins > 0) earn(s, coins, 'offline');
-  return coins;
+  if (coins <= 0) return s.pendingOffline;
+  const prev = s.pendingOffline;
+  s.pendingOffline = {
+    coins: (prev?.coins ?? 0) + coins,
+    seconds: (prev?.seconds ?? 0) + Math.max(0, Math.min(secondsAway, OFFLINE_CAP_SECONDS)),
+  };
+  return s.pendingOffline;
+}
+
+/** «Забрать»: credits the pending offline reward once. Returns the coins (0 if nothing was pending). */
+export function collectPendingOffline(s: GameState): number {
+  const p = s.pendingOffline;
+  if (!p) return 0;
+  s.pendingOffline = null;
+  earn(s, p.coins, 'offline');
+  return p.coins;
+}
+
+/** Adds and collects at once (sim / tests). */
+export function collectOffline(s: GameState, secondsAway: number): number {
+  addPendingOffline(s, secondsAway);
+  return collectPendingOffline(s);
 }
 
 export interface Goal {

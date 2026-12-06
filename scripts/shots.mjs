@@ -124,7 +124,13 @@ async function checkTimeAndSessions(page) {
   const endsBefore = await page.evaluate(() => window.__shine.log.count('session_end'));
   await setHidden(true);
   await sleep(1500);
+  const hiddenAudio = (await info(page)).audio;
   await setHidden(false);
+  await sleep(300);
+  const shownAudio = (await info(page)).audio;
+  // Б7: the AudioContext (ambience, scrub, laser hum) is suspended while the tab is hidden
+  if (before.audio !== 'none' && hiddenAudio !== 'suspended') failures.push(`audio not suspended while hidden (${hiddenAudio})`);
+  if (before.audio === 'running' && shownAudio !== 'running') failures.push(`audio not resumed after return (${shownAudio})`);
   await sleep(300);
   const after = await info(page);
   const endsAfter = await page.evaluate(() => window.__shine.log.count('session_end'));
@@ -278,6 +284,76 @@ async function checkWidgetOverlap(page) {
   return items.length;
 }
 
+/** Б16: a lost WebGL context is restored without a reload and the game keeps working. */
+async function checkContextLoss(page) {
+  const lost = await page.evaluate(async () => {
+    const gl = window.__shine.stage.renderer.getContext();
+    const ext = gl.getExtension('WEBGL_lose_context');
+    if (!ext) return 'no-ext';
+    ext.loseContext();
+    await new Promise((r) => setTimeout(r, 400));
+    const overlay = !!document.querySelector('#gl-lost');
+    ext.restoreContext();
+    await new Promise((r) => setTimeout(r, 1500));
+    return { overlay, lostNow: gl.isContextLost(), overlayAfter: !!document.querySelector('#gl-lost'), env: !!window.__shine.stage.scene.environment };
+  });
+  if (lost === 'no-ext') return;
+  if (!lost.overlay) failures.push('no "restoring" overlay while the WebGL context was lost');
+  if (lost.lostNow || lost.overlayAfter) failures.push('WebGL context not restored');
+  const before = (await info(page)).progress;
+  await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 20000 });
+  const d = await info(page);
+  await page.touchscreen.touchStart(d.x, d.y);
+  for (let k = 0; k < 20; k++) await page.touchscreen.touchMove(d.x - d.r * 0.5 + (k * d.r) / 20, d.y);
+  await page.touchscreen.touchEnd();
+  await sleep(300);
+  const after = (await info(page)).progress;
+  if (!(after > before)) failures.push('cleaning does not work after the WebGL context came back');
+}
+
+/** Б15: reset asks in the game's own dialog (no window.confirm). */
+async function checkReset(page) {
+  let nativeDialog = false;
+  const onDialog = (dlg) => {
+    nativeDialog = true;
+    void dlg.dismiss();
+  };
+  page.on('dialog', onDialog);
+  await page.click('#btn-stats');
+  await sleep(400);
+  await page.click('[data-action="reset"]');
+  await sleep(300);
+  const ok = await page.$('#confirm-ok');
+  if (!ok || nativeDialog) failures.push('reset did not open the game-styled confirmation');
+  if (ok) {
+    const restored = await page.evaluate(() => window.__shine.state.restored);
+    await page.click('#confirm-cancel');
+    await sleep(300);
+    if ((await page.evaluate(() => window.__shine.state.restored)) !== restored) failures.push('«Оставить» reset the progress');
+    await page.click('[data-action="reset"]');
+    await sleep(300);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('#confirm-ok')]);
+    await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60000 });
+    if ((await page.evaluate(() => window.__shine.state.restored)) !== 0) failures.push('«Сбросить» did not reset the progress');
+  }
+  page.off('dialog', onDialog);
+}
+
+/** Б16: without WebGL the player sees a clear screen with «Обновить», not a raw error. */
+async function checkNoWebgl() {
+  const b = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: [...chromeArgs().filter((a) => !a.startsWith('--use-angle')), '--disable-webgl', '--disable-3d-apis'] });
+  try {
+    const page = await b.newPage();
+    page.on('pageerror', (e) => errors.push(`[no-webgl] ${e.message}`));
+    await page.goto(URL_, { waitUntil: 'load' });
+    await page.waitForSelector('#fatal-screen', { timeout: 15000 }).catch(() => null);
+    const t = await page.$eval('#fatal-screen', (e) => ({ kind: e.dataset.kind, text: e.textContent, btn: !!e.querySelector('#fatal-reload') })).catch(() => null);
+    if (!t || t.kind !== 'webgl' || !/Игре нужен WebGL/.test(t.text) || !t.btn) failures.push(`no-WebGL screen missing (${JSON.stringify(t)})`);
+  } finally {
+    await b.close();
+  }
+}
+
 async function run(browser, vw, vh, tag, full) {
   const page = await browser.newPage();
   page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag}] ${m.text()}`));
@@ -370,12 +446,33 @@ async function run(browser, vw, vh, tag, full) {
     await page.waitForSelector('#collect-btn', { visible: true, timeout: 30000 });
     await sleep(400);
     await shot(page, `${tag}-10-offline.png`);
+    // Б14: coins are credited on «Забрать» only; closing the window by a reload neither loses nor doubles them
+    // helpers keep working while the window is open, so compare coins without their live income
+    const snap = () => page.evaluate(() => {
+      const s = window.__shine.state;
+      return { coins: s.coins, base: s.coins - s.stats.coinsFromHelpers, pending: s.pendingOffline?.coins ?? 0, offline: s.stats.coinsOffline };
+    });
+    const o1 = await snap();
+    if (!o1.pending) failures.push('offline window without a pending reward');
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('#collect-btn', { visible: true, timeout: 30000 });
+    const o2 = await snap();
+    if (o2.base !== o1.base || o2.offline !== o1.offline) failures.push(`offline coins credited before «Забрать» (${o1.base}/${o1.offline} → ${o2.base}/${o2.offline})`);
+    if (o2.pending < o1.pending || o2.pending > o1.pending + 50) failures.push(`offline reward after reload ${o2.pending} (was ${o1.pending})`);
     await page.click('#collect-btn');
     await sleep(2000);
+    const o3 = await page.evaluate(() => ({ coins: window.__shine.state.coins, pending: window.__shine.state.pendingOffline, logged: window.__shine.log.count('offline_collect'), offline: window.__shine.state.stats.coinsOffline }));
+    // helpers keep earning meanwhile, so the exact check is on the offline counter
+    if (o3.offline - o2.offline !== o2.pending) failures.push(`«Забрать» credited ${o3.offline - o2.offline} offline coins, expected ${o2.pending}`);
+    if (o3.coins < o2.coins + o2.pending) failures.push(`after «Забрать» coins ${Math.round(o3.coins)} < ${Math.round(o2.coins + o2.pending)}`);
+    if (o3.pending) failures.push('offline reward still pending after «Забрать»');
+    if (o3.logged !== 1) failures.push(`offline_collect logged ${o3.logged} times`);
     const d = await info(page);
     report.fps = Math.round(d.fps);
     report.debug = d;
     report.events = await page.evaluate(() => window.__shine.log.events.map((e) => e.type));
+    await checkContextLoss(page);
+    await checkReset(page);
   }
   await page.close();
   return report;
@@ -389,12 +486,15 @@ if (isMain) {
   try {
     const a = await run(browser, 375, 667, '375x667', true);
     const b = await run(browser, 430, 932, '430x932', false);
+    await checkNoWebgl();
     console.log(JSON.stringify({ a: { ...a, events: undefined }, b, eventTypes: [...new Set(a.events)] }, null, 2));
     console.log(errors.length ? `CONSOLE ERRORS:\n${errors.join('\n')}` : 'console: no errors');
     if (failures.length) console.log(`FAILURES:\n${failures.join('\n')}`);
     if (CHECK && (errors.length || failures.length)) code = 1;
   } catch (e) {
     console.error(e);
+    if (errors.length) console.log(`CONSOLE ERRORS:\n${errors.join('\n')}`);
+    if (failures.length) console.log(`FAILURES (before the crash):\n${failures.join('\n')}`);
     code = 1;
   } finally {
     await browser.close();

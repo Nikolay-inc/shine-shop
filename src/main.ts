@@ -1,8 +1,11 @@
 import './style.css';
 import { Game } from './game/game';
+import { hasWebGL, isWebglError, showFatal, showWebglScreen } from './ui/fatal';
 
 const root = document.getElementById('app')!;
-new Game(root).start().catch((e) => {
-  console.error(e);
-  root.insertAdjacentHTML('beforeend', `<div class="fatal">Не удалось запустить игру: ${String(e?.message ?? e)}</div>`);
-});
+if (!hasWebGL()) showWebglScreen(root);
+else
+  new Game(root).start().catch((e) => {
+    if (isWebglError(e)) showWebglScreen(root);
+    else showFatal(root, e);
+  });
