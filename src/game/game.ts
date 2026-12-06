@@ -213,10 +213,21 @@ export class Game {
     this.fx.beam = null;
   }
 
-  /** Screen position/radius of the item and current state — used by scripts/shots.mjs. */
+  /** Screen position/radius of the item and state the e2e check asserts on (scripts/shots.mjs). */
   debugInfo() {
     const c = this.stage.toScreen(this.stage.pivot.position);
-    return { x: c.x, y: c.y, r: this.itemRadiusPx(), phase: this.phase, progress: this.cleaner.progress, fps: this.fps, item: this.state.current?.itemId ?? null };
+    return {
+      x: c.x,
+      y: c.y,
+      r: this.itemRadiusPx(),
+      phase: this.phase,
+      progress: this.cleaner.progress,
+      fps: this.fps,
+      item: this.state.current?.itemId ?? null,
+      pixelRatio: this.stage.renderer.getPixelRatio(),
+      sessions: this.state.stats.sessions,
+      itemActiveSeconds: (performance.now() - this.itemStartedAt) / 1000,
+    };
   }
 
   private itemRadiusPx(): number {

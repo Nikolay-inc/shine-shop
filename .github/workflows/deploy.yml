@@ -28,6 +28,12 @@ jobs:
       - run: npm test
       - run: npm run verify
       - run: npm run build -- --base=/${{ github.event.repository.name }}/
+      # e2e: headless Chrome plays through the built game (no console errors, items get clean)
+      - uses: browser-actions/setup-chrome@v2
+        id: chrome
+      - run: npm run e2e
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
       - name: Check bundle weight (< 15 MB)
         run: |
           size=$(du -sk dist | cut -f1)

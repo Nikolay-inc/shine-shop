@@ -1,35 +1,72 @@
-// Headless check + screenshots with the system Chrome (puppeteer-core).
-// Usage: node scripts/shots.mjs [url] [outDir]
+// Headless play-through in Chrome (puppeteer-core): screenshots, or a pass/fail check.
+//   node scripts/shots.mjs [url] [outDir]       screenshots into docs/screenshots
+//   node scripts/shots.mjs --check [url]        no screenshots; exit 1 on a console error or an item that
+//                                               does not get clean within 40 passes
+// Chrome: env CHROME, otherwise the standard install paths of macOS / Linux / Windows.
 import puppeteer from 'puppeteer-core';
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
-const URL_ = process.argv[2] ?? 'http://localhost:5173/';
-const OUT = process.argv[3] ?? 'docs/screenshots';
-const CHROME = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-await mkdir(OUT, { recursive: true });
+const argv = process.argv.slice(2);
+const CHECK = argv.includes('--check');
+const positional = argv.filter((a) => !a.startsWith('--'));
+const URL_ = positional[0] ?? 'http://localhost:5173/';
+const OUT = positional[1] ?? 'docs/screenshots';
+const MAX_PASSES = 40;
 
-const browser = await puppeteer.launch({
-  executablePath: CHROME,
-  headless: true,
-  args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--disable-gpu-vsync', '--disable-frame-rate-limit'],
-});
-const errors = [];
+export function findChrome(env = process.env, platform = process.platform, exists = existsSync) {
+  if (env.CHROME) return env.CHROME;
+  const home = os.homedir();
+  const candidates = {
+    darwin: [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      path.join(home, 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
+    ],
+    linux: ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium'],
+    win32: [
+      path.join(env.PROGRAMFILES ?? 'C:\\Program Files', 'Google\\Chrome\\Application\\chrome.exe'),
+      path.join(env['PROGRAMFILES(X86)'] ?? 'C:\\Program Files (x86)', 'Google\\Chrome\\Application\\chrome.exe'),
+      path.join(env.LOCALAPPDATA ?? path.join(home, 'AppData\\Local'), 'Google\\Chrome\\Application\\chrome.exe'),
+    ],
+  }[platform] ?? [];
+  const found = candidates.find((p) => exists(p));
+  if (!found) throw new Error(`Chrome not found. Set CHROME=/path/to/chrome (looked in: ${candidates.join(', ') || 'nothing for ' + platform})`);
+  return found;
+}
+
+/** GPU flags per platform: Metal on macOS, SwiftShader (software WebGL) on Linux / CI, D3D11 on Windows. */
+export function chromeArgs(platform = process.platform) {
+  const common = ['--autoplay-policy=no-user-gesture-required', '--ignore-gpu-blocklist'];
+  if (platform === 'darwin') return [...common, '--use-angle=metal', '--enable-gpu', '--disable-gpu-vsync', '--disable-frame-rate-limit'];
+  if (platform === 'linux') return [...common, '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'];
+  if (platform === 'win32') return [...common, '--use-angle=d3d11', '--enable-gpu'];
+  return common;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const errors = [];
+const failures = [];
 
 async function info(page) {
   return page.evaluate(() => window.__shine?.debugInfo());
 }
 
+async function shot(page, name, opts = {}) {
+  if (!CHECK) await page.screenshot({ path: path.join(OUT, name), ...opts });
+}
+
 /** Zig-zag touch strokes over the item; rotates it between passes so every side gets cleaned. */
-async function cleanItem(page, { maxPasses = 30, shotAt, shotName } = {}) {
-  let shot = false;
-  for (let pass = 0; pass < maxPasses; pass++) {
+async function cleanItem(page, { shotAt, shotName } = {}) {
+  let shot_ = false;
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
     const d = await info(page);
-    if (!d || d.phase !== 'clean') return d;
-    if (shotAt && !shot && d.progress >= shotAt) {
-      await page.screenshot({ path: path.join(OUT, shotName) });
-      shot = true;
+    if (!d || d.phase !== 'clean') return { ...d, passes: pass };
+    if (shotAt && !shot_ && d.progress >= shotAt) {
+      await shot(page, shotName);
+      shot_ = true;
     }
     const r = d.r * 0.85;
     const rows = 9;
@@ -42,8 +79,8 @@ async function cleanItem(page, { maxPasses = 30, shotAt, shotName } = {}) {
     }
     await page.touchscreen.touchEnd();
     const after = await info(page);
-    if (process.env.DEBUG) console.log('pass', pass, after.phase, after.progress.toFixed(3), await page.evaluate(() => [window.__shine.stage.yaw.toFixed(2), window.__shine.stage.pitch.toFixed(2)].join(' ')));
-    if (after.phase !== 'clean') return after;
+    if (process.env.DEBUG) console.log('pass', pass, after.item, after.phase, after.progress.toFixed(3));
+    if (after.phase !== 'clean') return { ...after, passes: pass + 1 };
     if (after.progress > 0.85) {
       // pause like a player: the game turns the dirtiest side towards us
       await sleep(2700);
@@ -58,10 +95,24 @@ async function cleanItem(page, { maxPasses = 30, shotAt, shotName } = {}) {
     await page.touchscreen.touchEnd();
     await sleep(160);
   }
-  return info(page);
+  const d = await info(page);
+  if (d?.phase === 'clean') failures.push(`${d.item}: not clean after ${MAX_PASSES} passes (progress ${(d.progress * 100).toFixed(1)}%)`);
+  return { ...d, passes: MAX_PASSES };
 }
 
-async function run(vw, vh, tag, full) {
+/** Cleans the current item and sells it; returns how many passes it took. */
+async function cleanAndSell(page, tag, shotName) {
+  const r = await cleanItem(page);
+  if (r.phase === 'clean') return r;
+  await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 });
+  await sleep(500);
+  if (shotName) await shot(page, `${tag}-${shotName}.png`);
+  await page.click('#sell-btn');
+  await sleep(1500);
+  return r;
+}
+
+async function run(browser, vw, vh, tag, full) {
   const page = await browser.newPage();
   page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag}] ${m.text()}`));
   page.on('pageerror', (e) => errors.push(`[${tag}] ${e.message}`));
@@ -74,31 +125,35 @@ async function run(vw, vh, tag, full) {
     }
   });
   await page.goto(URL_, { waitUntil: 'load' });
-  await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 20000 });
+  await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60000 });
   await sleep(900);
-  await page.screenshot({ path: path.join(OUT, `${tag}-01-first-run.png`) });
+  await shot(page, `${tag}-01-first-run.png`);
+  const report = { tag, items: [] };
   const t0 = Date.now();
-  await cleanItem(page, { shotAt: 0.4, shotName: `${tag}-02-cleaning.png` });
-  const secs = (Date.now() - t0) / 1000;
-  await page.waitForSelector('#sell-btn', { visible: true, timeout: 15000 });
-  await sleep(500);
-  await page.screenshot({ path: path.join(OUT, `${tag}-03-before-after.png`) });
-  const imgs = await page.$$eval('.ba img', (els) => els.map((e) => e.src));
-  for (const [i, name] of ['before', 'after'].entries()) {
-    await writeFile(path.join(OUT, `${tag}-${name}.jpg`), Buffer.from(imgs[i].split(',')[1], 'base64'));
+  const first = await cleanItem(page, { shotAt: 0.4, shotName: `${tag}-02-cleaning.png` });
+  report.items.push({ item: first.item, passes: first.passes });
+  report.firstItemSeconds = Math.round((Date.now() - t0) / 1000);
+  if (first.phase !== 'clean') {
+    await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 });
+    await sleep(500);
+    await shot(page, `${tag}-03-before-after.png`);
+    if (!CHECK) {
+      const imgs = await page.$$eval('.ba img', (els) => els.map((e) => e.src));
+      for (const [i, name] of ['before', 'after'].entries()) {
+        await writeFile(path.join(OUT, `${tag}-${name}.jpg`), Buffer.from(imgs[i].split(',')[1], 'base64'));
+      }
+    }
+    await page.click('#sell-btn');
+    await sleep(1500);
   }
-  await page.click('#sell-btn');
-  await sleep(1500);
-  const report = { tag, firstItemSeconds: Math.round(secs) };
   if (full) {
-    // give coins to look at shop / helpers / album states, then a rusty item with the brush
+    // give coins to look at shop / helpers / album states, then items with the brush
     await page.evaluate(() => {
-      const g = window.__shine;
-      g.state.coins += 400;
+      window.__shine.state.coins += 400;
     });
     await page.click('[data-sheet="shop"]');
     await sleep(400);
-    await page.screenshot({ path: path.join(OUT, `${tag}-04-shop.png`) });
+    await shot(page, `${tag}-04-shop.png`);
     await page.click('[data-action="buy-tool"]');
     await sleep(300);
     await page.click('#sheet-close');
@@ -106,25 +161,21 @@ async function run(vw, vh, tag, full) {
     await sleep(300);
     await page.click('[data-action="buy-helper"]');
     await sleep(400);
-    await page.screenshot({ path: path.join(OUT, `${tag}-05-helpers.png`) });
+    await shot(page, `${tag}-05-helpers.png`);
     await page.click('#sheet-close');
     await sleep(2500);
-    await page.screenshot({ path: path.join(OUT, `${tag}-06-helper-working.png`) });
+    await shot(page, `${tag}-06-helper-working.png`);
     for (let i = 0; i < 3; i++) {
-      await cleanItem(page);
-      await page.waitForSelector('#sell-btn', { visible: true, timeout: 15000 });
-      await sleep(600);
-      if (i === 2) await page.screenshot({ path: path.join(OUT, `${tag}-07-second-before-after.png`) });
-      await page.click('#sell-btn');
-      await sleep(1500);
+      const r = await cleanAndSell(page, tag, i === 2 ? '07-second-before-after' : '');
+      report.items.push({ item: r.item, passes: r.passes });
     }
     await page.click('[data-sheet="album"]');
     await sleep(400);
-    await page.screenshot({ path: path.join(OUT, `${tag}-08-album.png`) });
+    await shot(page, `${tag}-08-album.png`);
     await page.click('#sheet-close');
     await page.click('#btn-stats');
     await sleep(400);
-    await page.screenshot({ path: path.join(OUT, `${tag}-09-stats.png`) });
+    await shot(page, `${tag}-09-stats.png`);
     await page.click('#sheet-close');
     // leave the game (session_end + save), then pretend it happened 3 hours ago
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
@@ -135,23 +186,37 @@ async function run(vw, vh, tag, full) {
       window.__shine.resetting = true; // do not overwrite on unload
     });
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('#collect-btn', { visible: true, timeout: 15000 });
+    await page.waitForSelector('#collect-btn', { visible: true, timeout: 30000 });
     await sleep(400);
-    await page.screenshot({ path: path.join(OUT, `${tag}-10-offline.png`) });
+    await shot(page, `${tag}-10-offline.png`);
     await page.click('#collect-btn');
     await sleep(2000);
-    report.fps = Math.round((await info(page)).fps);
+    const d = await info(page);
+    report.fps = Math.round(d.fps);
+    report.debug = d;
     report.events = await page.evaluate(() => window.__shine.log.events.map((e) => e.type));
   }
   await page.close();
   return report;
 }
 
-try {
-  const a = await run(375, 667, '375x667', true);
-  const b = await run(430, 932, '430x932', false);
-  console.log(JSON.stringify({ a: { ...a, events: undefined }, b, eventTypes: [...new Set(a.events)] }, null, 2));
-  console.log(errors.length ? `CONSOLE ERRORS:\n${errors.join('\n')}` : 'console: no errors');
-} finally {
-  await browser.close();
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+if (isMain) {
+  if (!CHECK) await mkdir(OUT, { recursive: true });
+  const browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: chromeArgs() });
+  let code = 0;
+  try {
+    const a = await run(browser, 375, 667, '375x667', true);
+    const b = await run(browser, 430, 932, '430x932', false);
+    console.log(JSON.stringify({ a: { ...a, events: undefined }, b, eventTypes: [...new Set(a.events)] }, null, 2));
+    console.log(errors.length ? `CONSOLE ERRORS:\n${errors.join('\n')}` : 'console: no errors');
+    if (failures.length) console.log(`FAILURES:\n${failures.join('\n')}`);
+    if (CHECK && (errors.length || failures.length)) code = 1;
+  } catch (e) {
+    console.error(e);
+    code = 1;
+  } finally {
+    await browser.close();
+  }
+  process.exit(code);
 }

@@ -12,8 +12,28 @@ npm run sim       # симуляция первых 30 минут: когда и
 npm run verify    # то же с проверкой темпа (exit 1, если покупки реже чем раз в 3 мин в первые 15 мин)
 npm run build     # tsc + vite build (в CI: --base=/<repo>/)
 npm run models    # скачать и сжать модели Poly Haven в public/models (нужна сеть)
-node scripts/shots.mjs [url] [outDir]   # headless-прогон в системном Chrome + скриншоты (дев-сервер должен работать)
+npm run e2e       # после build: vite preview на свободном порту → shots --check → остановка сервера
+node scripts/shots.mjs [url] [outDir]   # headless-прогон в Chrome + скриншоты (нужен запущенный сервер)
+node scripts/shots.mjs --check [url]    # то же без скриншотов: exit 1 при ошибке в консоли или недочищенном за 40 проходов предмете
 ```
+
+Chrome для `shots`/`e2e`: из env `CHROME`, иначе стандартные пути macOS / Linux / Windows. Флаги GPU по платформе:
+Metal на Mac, SwiftShader на Linux (CI), D3D11 на Windows. `window.__shine.debugInfo()` отдаёт то, что проверяет
+e2e: экранные координаты и радиус предмета, фазу, прогресс, fps, `pixelRatio`, `sessions`, `itemActiveSeconds`.
+
+## Работа по плану
+
+План развития — [docs/PLAN.md](docs/PLAN.md): этапы, подшаги с галочками и найденные баги (таблица Б1–Б17).
+
+- Каждый этап делается по его промпту из плана, подшаги строго по порядку. Новых фич вне этапа не добавлять.
+- После каждого подшага: `npm test`, `npm run verify`, `npm run build`, `npm run e2e`; в консоли браузера нет ошибок;
+  вёрстка проверена на 375×667 и 430×932.
+- На каждый исправленный баг — автоматическая проверка, где это возможно: Vitest для логики, проверка в e2e
+  (`scripts/shots.mjs --check`) для интерфейса.
+- После подшага: дописать в этот файл, что сделано и как устроено; отметить подшаг галочкой в `docs/PLAN.md`;
+  отдельный коммит `fix:` / `test:` / `chore:` / `feat:` на английском.
+- Если этап не помещается в одну сессию — остановиться после законченного подшага и написать, с какого продолжить.
+- Работа идёт в отдельной ветке; пуш в `main` сразу деплоит сайт.
 
 ## Устройство кода
 
@@ -35,7 +55,8 @@ node scripts/shots.mjs [url] [outDir]   # headless-прогон в систем�
   - `game.ts` — оркестратор: цикл кадра, жизненный цикл предмета, автодочистка на 97 %, покупки, офлайн, сохранения, лог.
 - `src/audio/sound.ts` — WebAudio без файлов: шорох (фильтрованный шум по скорости пальца и инструменту), звон, монетки, фон мастерской.
 - `src/ui/` — HUD, цели, виджет помощника, листы (магазин, помощники, коллекция, статистика), модалки.
-- `scripts/sim.ts` — симуляция темпа; `scripts/fetch-models.mjs` — модели; `scripts/shots.mjs` — e2e-скриншоты.
+- `scripts/sim.ts` — симуляция темпа; `scripts/fetch-models.mjs` — модели; `scripts/shots.mjs` — e2e-прогон и скриншоты
+  (кроссплатформенный, `--check`); `scripts/e2e.mjs` — `npm run e2e` (preview + `shots --check`).
 
 ## Правила
 
@@ -45,4 +66,4 @@ node scripts/shots.mjs [url] [outDir]   # headless-прогон в систем�
 - Производительность: pixel ratio ≤ 2, одна тень 1024, без аллокаций в горячем цикле, без ошибок в консоли. Проверять вёрстку на 375×667 и 430×932.
 - Ассеты: только CC0 (Poly Haven), текстуры 1k, сжатие meshopt + webp, до 15k полигонов, общий вес `dist` < 15 МБ (проверяется в CI). Новый предмет: модель в `MODELS` (`scripts/fetch-models.mjs`) → `npm run models` → запись в `ITEMS` с `sizeCm` → `npm run sim`.
 - Коммиты на английском в формате Conventional Commits: `feat: ...`, `fix: ...`, `chore: ...`, `test: ...`, `docs: ...`.
-- CI (`.github/workflows/deploy.yml`): `npm test` → `npm run verify` → build с `--base=/<repo>/` → проверка веса → деплой на GitHub Pages (только `main`).
+- CI (`.github/workflows/deploy.yml`): `npm test` → `npm run verify` → build с `--base=/<repo>/` → `npm run e2e` (Chrome через `browser-actions/setup-chrome`) → проверка веса → деплой на GitHub Pages (только `main`).

@@ -10,7 +10,9 @@
     "test": "vitest run",
     "sim": "tsx scripts/sim.ts",
     "verify": "tsx scripts/sim.ts --check",
-    "models": "node scripts/fetch-models.mjs"
+    "models": "node scripts/fetch-models.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "shots": "node scripts/shots.mjs"
   },
   "dependencies": {
     "three": "^0.170.0",
