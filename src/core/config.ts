@@ -62,6 +62,10 @@ export const NO_REPEAT = 3;
 export interface ToolDef {
   id: string;
   name: string;
+  /** Short name for tight places (goals): «Мойка». */
+  short: string;
+  /** Genitive of the short name for «Откроется после …»: «мойки». */
+  gen: string;
   tier: number;
   cost: number;
   /** Brush radius relative to an item normalized to radius 1. */
@@ -73,10 +77,10 @@ export interface ToolDef {
 }
 
 export const TOOLS: ToolDef[] = [
-  { id: 'sponge', name: 'Губка', tier: 1, cost: 0, radius: 0.1, strength: 1.0, rust: false },
-  { id: 'brush', name: 'Щётка', tier: 2, cost: 55, radius: 0.1, strength: 1.5, rust: true },
-  { id: 'washer', name: 'Мойка высокого давления', tier: 3, cost: 600, radius: 0.15, strength: 1.9, rust: true },
-  { id: 'laser', name: 'Лазер', tier: 4, cost: 3200, radius: 0.13, strength: 2.9, rust: true },
+  { id: 'sponge', name: 'Губка', short: 'Губка', gen: 'губки', tier: 1, cost: 0, radius: 0.1, strength: 1.0, rust: false },
+  { id: 'brush', name: 'Щётка', short: 'Щётка', gen: 'щётки', tier: 2, cost: 55, radius: 0.1, strength: 1.5, rust: true },
+  { id: 'washer', name: 'Мойка высокого давления', short: 'Мойка', gen: 'мойки', tier: 3, cost: 600, radius: 0.15, strength: 1.9, rust: true },
+  { id: 'laser', name: 'Лазер', short: 'Лазер', gen: 'лазера', tier: 4, cost: 3200, radius: 0.13, strength: 2.9, rust: true },
 ];
 
 /** How fast a tool without rust ability scrubs the rust layer (relative). */
@@ -100,6 +104,8 @@ export const SKINS: SkinDef[] = [
 export interface HelperDef {
   id: string;
   name: string;
+  /** Short name for tight places (goals, the corner widget): «Робот». */
+  short: string;
   unlockCost: number;
   /** Coins per second at level 1. */
   baseRate: number;
@@ -114,8 +120,8 @@ export interface HelperDef {
 }
 
 export const HELPERS: HelperDef[] = [
-  { id: 'bench', name: 'Верстак-автомат', unlockCost: 130, baseRate: 0.5, rateGrowth: 1.5, upgradeBase: 210, upgradeGrowth: 1.5, maxLevel: 12, cycle: 8 },
-  { id: 'polisher', name: 'Робот-полировщик', unlockCost: 1000, baseRate: 3, rateGrowth: 1.45, upgradeBase: 1400, upgradeGrowth: 1.6, maxLevel: 12, cycle: 6 },
+  { id: 'bench', name: 'Верстак-автомат', short: 'Верстак', unlockCost: 130, baseRate: 0.5, rateGrowth: 1.5, upgradeBase: 210, upgradeGrowth: 1.5, maxLevel: 12, cycle: 8 },
+  { id: 'polisher', name: 'Робот-полировщик', short: 'Робот', unlockCost: 1000, baseRate: 3, rateGrowth: 1.45, upgradeBase: 1400, upgradeGrowth: 1.6, maxLevel: 12, cycle: 6 },
 ];
 
 export type RarityId = 'common' | 'rare' | 'epic';

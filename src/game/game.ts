@@ -125,6 +125,7 @@ export class Game {
       const r = this.root.getBoundingClientRect();
       this.stage.resize(r.width, r.height);
       this.fx.resize(r.width, r.height);
+      this.updateHudZones();
     };
     new ResizeObserver(resize).observe(this.root);
     resize();
@@ -151,6 +152,30 @@ export class Game {
     if (offline) await this.ui.showOffline(offline.coins, offline.seconds);
     this.save();
     (window as unknown as { __shine: Game }).__shine = this;
+  }
+
+  /** HUD areas the item must stay clear of (Б13): the corner helper widget and the goals row. */
+  private updateHudZones() {
+    const r = this.root.getBoundingClientRect();
+    const zone = (sel: string) => {
+      const b = this.root.querySelector(sel)!.getBoundingClientRect();
+      return { left: b.left - r.left, top: b.top - r.top, right: b.right - r.left, bottom: b.bottom - r.top };
+    };
+    this.stage.setHudZones([zone('#helper-widget'), zone('#goals')]);
+  }
+
+  private silhouettes = new Map<string, string | null>();
+
+  /** Album "next" card: renders the item's silhouette once (loads/prepares the model if needed). */
+  private silhouette(itemId: string): string | null {
+    if (this.silhouettes.has(itemId)) return this.silhouettes.get(itemId)!;
+    this.silhouettes.set(itemId, null);
+    void this.factory.build(itemById(itemId)).then(({ item }) => {
+      this.silhouettes.set(itemId, this.stage.silhouette(item.meshes, item.box));
+      for (const m of item.meshes) (m.material as THREE.Material).dispose();
+      this.ui.rerenderSheet('album');
+    });
+    return null;
   }
 
   /** Refreshes the cached tool / item / skin used on every brush dab. */
@@ -183,6 +208,8 @@ export class Game {
     item.uniforms.uGold.value = c.golden ? 1 : 0;
     item.uniforms.uSeed.value = (c.n % 17) * 1.37;
     this.cleaner.reset(item.raster, dirt.rust);
+    this.ui.refresh();
+    this.updateHudZones(); // goals may have changed height (two-line names)
     this.stage.setItem(item, sizeCm, radiusCm);
     this.item = item;
     this.ui.setItem(def.name, c.rarity, c.golden, sizeCm);
@@ -242,6 +269,21 @@ export class Game {
     this.fx.beam = null;
   }
 
+  /** All catalog item ids (e2e walks every item). */
+  debugItemIds() {
+    return ITEMS.map((i) => i.id);
+  }
+
+  /** Projected item box and HUD rects (canvas px) — e2e checks the corner widget never covers the item (Б13). */
+  debugLayout() {
+    const r = this.root.getBoundingClientRect();
+    const rect = (sel: string) => {
+      const b = this.root.querySelector(sel)!.getBoundingClientRect();
+      return { left: b.left - r.left, top: b.top - r.top, right: b.right - r.left, bottom: b.bottom - r.top };
+    };
+    return { item: this.stage.itemRect(), widget: rect('#helper-widget'), goals: rect('#goals') };
+  }
+
   /** Screen position/radius of the item and state the e2e check asserts on (scripts/shots.mjs). */
   debugInfo() {
     const c = this.stage.itemScreen({ x: 0, y: 0, r: 0 });
@@ -299,7 +341,6 @@ export class Game {
     this.ui.refresh();
     await this.ui.showFinish({ before: this.beforeShot, after, name: def.name, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), isNew });
     this.sell(false);
-    if (isNew) this.ui.toast(`Новая карточка: <b>${def.name}</b>`);
     this.newItem();
     await this.loadCurrent();
     this.save();
@@ -384,6 +425,7 @@ export class Game {
         this.saves.reset();
         location.reload();
       },
+      silhouette: (id: string) => this.silhouette(id),
       sheetChanged: (open: boolean) => {
         this.sheetOpen = open;
         if (open) this.input.cancel();

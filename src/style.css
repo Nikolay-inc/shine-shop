@@ -172,8 +172,8 @@ button {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 38px;
-  padding: 0 10px 0 4px;
+  min-height: 38px;
+  padding: 3px 10px 3px 4px;
   border-radius: 12px;
   background: var(--glass);
   color: var(--cream);
@@ -194,10 +194,10 @@ button {
   line-height: 1.1;
 }
 .goal .gt span {
+  /* long item names wrap to two lines by words — never cut, never broken mid-word */
   display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .goal b {
   font-size: 12px;
@@ -684,8 +684,11 @@ button {
   color: #4f86ad;
 }
 .card-main {
-  flex: 1;
-  min-width: 0;
+  /* the description keeps its width: the action column may not squeeze it into a word per line */
+  flex: 1 1 auto;
+  min-width: 9.5em;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .card-main b {
   display: block;
@@ -697,8 +700,26 @@ button {
   color: var(--ink-2);
   line-height: 1.3;
 }
-.card-act {
+.card-main small.lock-line {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 2px;
+  font-weight: 700;
+  color: #9a6b2f;
+}
+.card-main small.lock-line svg {
+  width: 12px;
+  height: 12px;
   flex: none;
+}
+.card-act {
+  flex: 0 1 auto;
+  max-width: 42%;
+}
+.btn.locked svg {
+  width: 13px;
+  height: 13px;
 }
 .btn {
   display: inline-flex;
@@ -838,6 +859,21 @@ button {
 .acard small.gold {
   color: #b07a12;
   font-weight: 800;
+}
+.acard.next {
+  background: #f6ead6;
+  border: 2px dashed #c9a46a;
+}
+.acard-sil {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 4px;
+  color: #b9a68f;
+}
+.acard-sil img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 .acard.locked {
   background: #efe3cf;

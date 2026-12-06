@@ -199,6 +199,85 @@ async function checkSheetsAndQuality(page) {
   if (pr1 < pr0) failures.push(`pixel ratio dropped ${pr0} → ${pr1} during stalls`);
 }
 
+/** Words broken across lines (letter-by-letter wrapping) and cut text inside the given elements. */
+async function brokenText(page, selector) {
+  return page.evaluate((selector) => {
+    const bad = [];
+    for (const el of document.querySelectorAll(selector)) {
+      if (el.offsetParent === null) continue;
+      if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible') bad.push(`cut: "${el.textContent.trim()}"`);
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const re = /\S+/g;
+        for (let m = re.exec(n.data); m; m = re.exec(n.data)) {
+          const r = document.createRange();
+          r.setStart(n, m.index);
+          r.setEnd(n, m.index + m[0].length);
+          const lines = new Set([...r.getClientRects()].map((q) => Math.round(q.top)));
+          if (lines.size > 1) bad.push(`broken word: "${m[0]}"`);
+        }
+      }
+    }
+    return bad;
+  }, selector);
+}
+
+/** Б8, Б10, Б11, Б12: shop/helpers cards wrap by words, goals are not cut, album "next" = goal, one new-card notice. */
+async function checkTexts(page, tag) {
+  const goalsBad = await brokenText(page, '#goals .gt span');
+  if (goalsBad.length) failures.push(`[${tag}] goals: ${goalsBad.join('; ')}`);
+  // a state where locks and long names show up: brush owned, washer and laser locked/affordable mixes
+  await page.evaluate(() => {
+    const g = window.__shine;
+    g.state.toolsOwned = ['sponge', 'brush'];
+    g.state.coins = 700;
+    g.ui.refresh();
+  });
+  for (const sheet of ['shop', 'helpers']) {
+    await page.click(`[data-sheet="${sheet}"]`);
+    await sleep(300);
+    const bad = await brokenText(page, '#sheet-body .card-main, #sheet-body .card-act');
+    if (bad.length) failures.push(`[${tag}] ${sheet} cards: ${bad.join('; ')}`);
+    const narrow = await page.$$eval('#sheet-body .card-main', (els) => els.filter((e) => e.getBoundingClientRect().width < 120).length);
+    if (narrow) failures.push(`[${tag}] ${sheet}: ${narrow} card descriptions squeezed under 120 px`);
+    if (sheet === 'shop') {
+      const lock = await page.$$eval('#sheet-body .lock-line', (els) => els.map((e) => e.textContent.trim()));
+      if (!lock.some((t) => t === 'Откроется после мойки')) failures.push(`[${tag}] shop: no "Откроется после мойки" line for the laser (${lock.join(', ')})`);
+      const lockedBtn = await page.$('#sheet-body button.buy.locked[aria-disabled="true"]');
+      if (!lockedBtn) failures.push(`[${tag}] shop: locked tool has no disabled price button`);
+    }
+    await page.click('#sheet-close');
+    await sleep(200);
+  }
+  // album "next" card names the same item as the goal
+  const goalItem = await page.$eval('#goals .goal[data-kind="album"]', (e) => e.dataset.id).catch(() => null);
+  await page.click('[data-sheet="album"]');
+  await sleep(1500); // silhouette renders async
+  const next = await page.$eval('#sheet-body .acard.next', (e) => ({ id: e.dataset.id, text: e.textContent, img: !!e.querySelector('img') })).catch(() => null);
+  await page.click('#sheet-close');
+  if (goalItem && (!next || next.id !== goalItem)) failures.push(`[${tag}] album next card (${next?.id}) ≠ goal item (${goalItem})`);
+  if (next && !/через \d+ предм\./.test(next.text)) failures.push(`[${tag}] album next card has no "через N предм."`);
+  if (next && !next.img) failures.push(`[${tag}] album next card has no silhouette`);
+}
+
+/** Б13: the corner helper widget must not cover any item (375×667, initial pose). */
+async function checkWidgetOverlap(page) {
+  const items = await page.evaluate(() => window.__shine.debugItemIds());
+  const hits = [];
+  for (const id of items) {
+    const l = await page.evaluate(async (id) => {
+      const g = window.__shine;
+      g.state.current = { itemId: id, rarity: 'common', golden: false, n: 9, done: false };
+      await g.loadCurrent();
+      return g.debugLayout();
+    }, id);
+    const a = l.item, w = l.widget;
+    if (a.left < w.right && a.right > w.left && a.top < w.bottom && a.bottom > w.top) hits.push(`${id} (item ${Math.round(a.left)},${Math.round(a.top)}–${Math.round(a.right)},${Math.round(a.bottom)} vs widget bottom ${Math.round(w.bottom)})`);
+  }
+  if (hits.length) failures.push(`helper widget covers: ${hits.join('; ')}`);
+  return items.length;
+}
+
 async function run(browser, vw, vh, tag, full) {
   const page = await browser.newPage();
   page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag}] ${m.text()}`));
@@ -224,6 +303,12 @@ async function run(browser, vw, vh, tag, full) {
     await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 });
     await sleep(500);
     await shot(page, `${tag}-03-before-after.png`);
+    const newLine = await page.$('.new-card');
+    // record every toast that appears from now on (they fade out after ~2.7 s)
+    await page.evaluate(() => {
+      window.__toastLog = [];
+      new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => window.__toastLog.push(n.textContent)))).observe(document.querySelector('#toasts'), { childList: true });
+    });
     if (!CHECK) {
       const imgs = await page.$$eval('.ba img', (els) => els.map((e) => e.src));
       for (const [i, name] of ['before', 'after'].entries()) {
@@ -232,7 +317,12 @@ async function run(browser, vw, vh, tag, full) {
     }
     await page.click('#sell-btn');
     await sleep(1500);
+    // Б12: the first item is always a new card — announced once, in the before/after window, no toast after
+    const toast = await page.evaluate(() => window.__toastLog.join(' | '));
+    if (!newLine) failures.push(`[${tag}] no "new card" line in the before/after window`);
+    if (/Новая карточка/.test(toast)) failures.push(`[${tag}] new card announced twice (toast: ${toast})`);
   }
+  if (!full) await checkTexts(page, tag);
   if (full) {
     // give coins to look at shop / helpers / album states, then items with the brush
     await page.evaluate(() => {
@@ -258,6 +348,8 @@ async function run(browser, vw, vh, tag, full) {
     }
     await checkTimeAndSessions(page);
     await checkSheetsAndQuality(page);
+    await checkTexts(page, tag);
+    report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     await page.click('[data-sheet="album"]');
     await sleep(400);
     await shot(page, `${tag}-08-album.png`);

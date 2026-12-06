@@ -226,7 +226,11 @@ export function collectOffline(s: GameState, secondsAway: number): number {
 
 export interface Goal {
   kind: 'tool' | 'helper' | 'album';
+  /** Id of the tool / helper / item the goal is about. */
+  id: string;
   title: string;
+  /** Short title for the goal chip (tool / helper short name; items keep their name). */
+  short: string;
   have: number;
   need: number;
 }
@@ -235,13 +239,13 @@ export interface Goal {
 export function goals(s: GameState): Goal[] {
   const out: Goal[] = [];
   const nextTool = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
-  if (nextTool) out.push({ kind: 'tool', title: nextTool.name, have: Math.min(s.coins, nextTool.cost), need: nextTool.cost });
+  if (nextTool) out.push({ kind: 'tool', id: nextTool.id, title: nextTool.name, short: nextTool.short, have: Math.min(s.coins, nextTool.cost), need: nextTool.cost });
   else {
     const h = HELPERS.map((d) => ({ d, c: helperCost(d, s.helpers[d.id] ?? 0) })).filter((x) => isFinite(x.c)).sort((a, b) => a.c - b.c)[0];
-    if (h) out.push({ kind: 'helper', title: h.d.name, have: Math.min(s.coins, h.c), need: h.c });
+    if (h) out.push({ kind: 'helper', id: h.d.id, title: h.d.name, short: h.d.short, have: Math.min(s.coins, h.c), need: h.c });
   }
   const next = nextLockedItem(s.restored);
-  if (next) out.push({ kind: 'album', title: next.name, have: s.restored, need: next.unlockAt });
+  if (next) out.push({ kind: 'album', id: next.id, title: next.name, short: next.name, have: s.restored, need: next.unlockAt });
   return out;
 }
 

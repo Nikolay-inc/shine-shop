@@ -1,6 +1,6 @@
 // HTML/CSS interface over the canvas: HUD, goals, helper widget, sheets (shop, helpers, album, stats), modals.
 import {
-  HELPERS, ITEMS, RARITIES, SKINS, TOOLS, albumCount, goals, helperCost, helperCycle, helperRate,
+  HELPERS, ITEMS, RARITIES, SKINS, TOOLS, albumCount, goals, helperCost, helperCycle, helperRate, nextLockedItem,
   rarityById, totalHelperRate, type GameEvent, type GameState, type RarityId,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
@@ -16,6 +16,8 @@ export interface UiActions {
   statsData(): { rows: [string, string][]; counts: [string, number][]; events: GameEvent[] };
   resetProgress(): void;
   sheetChanged(open: boolean): void;
+  /** Dark silhouette (data URL) of an item for the album's "next" card; null until it is rendered. */
+  silhouette(itemId: string): string | null;
 }
 
 type SheetKind = 'shop' | 'helpers' | 'album' | 'stats';
@@ -177,7 +179,7 @@ export class Ui {
       ownedCount++;
     }
     this.el.hw.classList.toggle('locked', ownedCount === 0);
-    if (top) this.el.hwTitle.textContent = ownedCount > 1 ? `${ownedCount} помощника` : `${top.name.split('-')[0]} ур.${s.helpers[top.id]}`;
+    if (top) this.el.hwTitle.textContent = ownedCount > 1 ? `${ownedCount} помощника` : `${top.short} ур.${s.helpers[top.id]}`;
     else {
       this.el.hwTitle.textContent = 'Верстак';
       this.el.hwSub.innerHTML = `${ICONS.coin}${fmt(HELPERS[0].unlockCost)}`;
@@ -207,8 +209,8 @@ export class Ui {
       this.goalsKey = key;
       this.el.goals.innerHTML = gs
         .map((g) => {
-          const icon = g.kind === 'tool' ? toolIcon(TOOLS.find((t) => t.name === g.title)!.id, '#f4c27a', '#8a5a2b') : g.kind === 'helper' ? ICONS.helper : ICONS.album;
-          return `<div class="goal" data-kind="${g.kind}"><span class="gi">${icon}</span><div class="gt"><span>${g.title}</span><div class="bar"><i></i></div></div><b></b></div>`;
+          const icon = g.kind === 'tool' ? toolIcon(g.id, '#f4c27a', '#8a5a2b') : g.kind === 'helper' ? ICONS.helper : ICONS.album;
+          return `<div class="goal" data-kind="${g.kind}" data-id="${g.id}" title="${g.title}"><span class="gi">${icon}</span><div class="gt"><span>${g.short}</span><div class="bar"><i></i></div></div><b></b></div>`;
         })
         .join('');
     }
@@ -465,6 +467,11 @@ export class Ui {
     this.a.sheetChanged(false);
   }
 
+  /** Re-renders the open sheet if it is `kind` (e.g. the album when a silhouette becomes ready). */
+  rerenderSheet(kind: SheetKind) {
+    if (this.sheet === kind) this.renderSheet(true);
+  }
+
   private renderSheet(force: boolean) {
     const s = this.getState();
     const kind = this.sheet!;
@@ -487,6 +494,11 @@ export class Ui {
   private priceBtn(cost: number, coins: number, action: string, id: string, label = '') {
     const ok = coins >= cost;
     return `<button class="btn buy ${ok ? 'primary' : 'disabled'}" data-action="${action}" data-id="${id}" data-cost="${cost}" ${ok ? '' : 'aria-disabled="true"'}>${label}<span class="ico">${ICONS.coin}</span>${fmt(cost)}</button>`;
+  }
+
+  /** A price that cannot be bought yet (locked behind the previous tool): always disabled, never enabled in place. */
+  private lockedPriceBtn(cost: number) {
+    return `<button class="btn buy disabled locked" aria-disabled="true">${ICONS.lock}<span class="ico">${ICONS.coin}</span>${fmt(cost)}</button>`;
   }
 
   /** Price buttons switch primary/disabled in place — the element under the finger is never replaced. */
@@ -512,11 +524,12 @@ export class Ui {
           : `<button class="btn" data-action="select-tool" data-id="${t.id}">Взять</button>`
         : prevOwned
           ? this.priceBtn(t.cost, s.coins, 'buy-tool', t.id)
-          : `<span class="tag muted">${ICONS.lock} сначала ${TOOLS[i - 1].name.toLowerCase()}</span>`;
-      const layers = t.rust ? 'пыль + ржавчина' : 'только пыль (ржавчину — еле-еле)';
+          : this.lockedPriceBtn(t.cost);
+      const layers = t.rust ? 'пыль + ржавчина' : 'только пыль (ржавчину — еле\u2011еле)';
+      const lockLine = !owned && !prevOwned ? `<small class="lock-line">${ICONS.lock}Откроется после ${TOOLS[i - 1].gen}</small>` : '';
       return `<div class="card row ${owned ? 'owned' : ''}">
         <div class="card-ico">${toolIcon(t.id, owned ? skin.color : '#c8b49c', owned ? skin.accent : '#6e5a45')}</div>
-        <div class="card-main"><b>${t.name}</b><small>Ур. ${t.tier} · радиус ${Math.round(t.radius * 100)} · сила ${t.strength}</small><small>${layers}</small></div>
+        <div class="card-main"><b>${t.name}</b><small>Ур. ${t.tier} · радиус ${Math.round(t.radius * 100)} · сила ${t.strength}</small><small>${layers}</small>${lockLine}</div>
         <div class="card-act">${action}</div>
       </div>`;
     }).join('');
@@ -551,11 +564,18 @@ export class Ui {
 
   private albumHtml(s: GameState): string {
     const ac = albumCount(s);
+    // the next item in line is the same one the goal names (nextLockedItem); it shows its name and silhouette
+    const next = nextLockedItem(s.restored);
     const cards = ITEMS.map((it) => {
       const e = s.album[it.id];
-      if (!e) {
+      if (!e && next && it.id === next.id) {
+        const sil = this.a.silhouette(it.id);
         const left = Math.max(0, it.unlockAt - s.restored);
-        return `<div class="acard locked"><div class="acard-ico">${ICONS.lock}</div><b>???</b><small>${left > 0 ? `через ${left} предм.` : 'уже в очереди'}</small></div>`;
+        return `<div class="acard next" data-id="${it.id}"><div class="acard-sil">${sil ? `<img src="${sil}" alt="">` : ICONS.lock}</div><b>${it.name}</b><small>через ${left} предм.</small></div>`;
+      }
+      if (!e) {
+        const unlocked = it.unlockAt <= s.restored;
+        return `<div class="acard locked"><div class="acard-ico">${ICONS.lock}</div><b>???</b><small>${unlocked ? 'уже попадается' : 'позже'}</small></div>`;
       }
       const r = rarityById(e.best);
       return `<div class="acard" style="--rc:${r.color}"><div class="acard-ico">${ICONS.sparkle}</div><b>${it.name}</b>

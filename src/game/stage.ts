@@ -21,6 +21,8 @@ const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler(0, 0, 0, 'XYZ');
 const camTarget = new THREE.Vector3();
 const hitLocal = new THREE.Vector3();
+const scratchScreen = { x: 0, y: 0 };
+const scratchRect = { left: 0, top: 0, right: 0, bottom: 0 };
 
 export interface ScreenPoint {
   x: number;
@@ -50,6 +52,8 @@ export class Stage {
   private pedestal = new THREE.Group();
   private tableMap: THREE.Texture | null = null;
   private turnTo: { yaw: number; pitch: number } | null = null;
+  /** Screen rects (canvas px) of HUD the item must not sit under — the item is framed to stay clear of them. */
+  private hudZones: { left: number; top: number; right: number; bottom: number }[] = [];
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -185,6 +189,76 @@ export class Stage {
     // never so close that rotating swings the item far out of the frame
     const bySphere = Math.max(1 / (0.75 * t), 1 / (1.05 * t * this.camera.aspect));
     this.baseDist = Math.max(byBox, bySphere * 0.75);
+    // step back until the item's projected box (initial pose) clears the HUD zones (corner helper widget, goals)
+    if (this.item && this.hudZones.length) {
+      for (let i = 0; i < 30 && this.hudOverlap(); i++) this.baseDist *= 1.04;
+    }
+  }
+
+  setHudZones(z: { left: number; top: number; right: number; bottom: number }[]) {
+    this.hudZones = z;
+    this.fitCamera();
+  }
+
+  /** Projected bounding box of the item in its current pose (canvas px). */
+  itemRect(out = { left: 0, top: 0, right: 0, bottom: 0 }) {
+    if (!this.item) return out;
+    const saveTurn = this.turnTo;
+    this.update(0);
+    this.turnTo = saveTurn;
+    this.pivot.updateMatrixWorld(true);
+    const b = this.item.box;
+    out.left = out.top = Infinity;
+    out.right = out.bottom = -Infinity;
+    for (let i = 0; i < 8; i++) {
+      corner.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(this.pivot.matrixWorld);
+      const p = this.toScreen(corner, scratchScreen);
+      out.left = Math.min(out.left, p.x);
+      out.right = Math.max(out.right, p.x);
+      out.top = Math.min(out.top, p.y);
+      out.bottom = Math.max(out.bottom, p.y);
+    }
+    return out;
+  }
+
+  private hudOverlap(): boolean {
+    const r = this.itemRect(scratchRect);
+    return this.hudZones.some((z) => r.left < z.right && r.right > z.left && r.top < z.bottom && r.bottom > z.top);
+  }
+
+  /** Dark silhouette of an item (album "next" card), rendered off-screen. */
+  silhouette(meshes: THREE.Mesh[], box: THREE.Box3, size = 112): string {
+    const scene = new THREE.Scene();
+    const mat = new THREE.MeshBasicMaterial({ color: 0x3b2616, side: THREE.DoubleSide });
+    const g = new THREE.Group();
+    for (const m of meshes) g.add(new THREE.Mesh(m.geometry, mat));
+    g.rotation.set(0.15, 0.55, 0, 'XYZ');
+    scene.add(g);
+    const sz = box.getSize(new THREE.Vector3());
+    const half = Math.max(sz.x, sz.y, sz.z) * 0.5;
+    const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.1, 10);
+    cam.position.set(0, 0, 4);
+    cam.lookAt(0, 0, 0);
+    const rt = new THREE.WebGLRenderTarget(size, size);
+    const prevTarget = this.renderer.getRenderTarget();
+    const prevClear = this.renderer.getClearColor(new THREE.Color());
+    const prevAlpha = this.renderer.getClearAlpha();
+    this.renderer.setRenderTarget(rt);
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.clear();
+    this.renderer.render(scene, cam);
+    const px = new Uint8Array(size * size * 4);
+    this.renderer.readRenderTargetPixels(rt, 0, 0, size, size, px);
+    this.renderer.setRenderTarget(prevTarget);
+    this.renderer.setClearColor(prevClear, prevAlpha);
+    rt.dispose();
+    mat.dispose();
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const img = c.getContext('2d')!.createImageData(size, size);
+    for (let y = 0; y < size; y++) img.data.set(px.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4); // GL rows are bottom-up
+    c.getContext('2d')!.putImageData(img, 0, 0);
+    return c.toDataURL('image/png');
   }
 
   /** Real scale: the pedestal and bench planks keep their real size relative to the item; small items get more room. */
