@@ -12,7 +12,7 @@ import path from 'node:path';
 const argv = process.argv.slice(2);
 const CHECK = argv.includes('--check');
 const positional = argv.filter((a) => !a.startsWith('--'));
-const URL_ = positional[0] ?? 'http://localhost:5173/';
+const URL_RAW = positional[0] ?? 'http://localhost:5173/';
 const OUT = positional[1] ?? 'docs/screenshots';
 const MAX_PASSES = 40;
 /** GPU flags: the platform's, or the CI software renderer when E2E_GPU=swiftshader (to reproduce CI locally). */
@@ -22,8 +22,15 @@ const T = GPU_PLATFORM === 'linux' ? 4 : 1;
 /** Software rendering: device pixel ratio 1 (4× fewer pixels; CSS layout is the same). */
 const DPR = T > 1 ? 1 : 2;
 const t0run = Date.now();
+/** On software GL the game runs with ?quality=low (no MSAA / shadows): frames are what costs there, logic is the same. */
+const URL_ = T > 1 ? URL_RAW + (URL_RAW.includes('?') ? '&' : '?') + 'quality=low' : URL_RAW;
 /** Elapsed time per step in the log (CI shows where the time goes). */
-const step = (name) => console.log(`[e2e ${((Date.now() - t0run) / 1000).toFixed(0).padStart(4)}s] ${name}`);
+const step = (name, notice = false) => {
+  const line = `[e2e ${((Date.now() - t0run) / 1000).toFixed(0).padStart(4)}s] ${name}`;
+  console.log(line);
+  // GitHub annotations are readable through the API without signing in (logs are not): key steps only (≤ 10 per step)
+  if (notice && process.env.GITHUB_ACTIONS) console.log(`::notice title=e2e::${line}`);
+};
 
 export function findChrome(env = process.env, platform = process.platform, exists = existsSync) {
   if (env.CHROME) return env.CHROME;
@@ -90,7 +97,7 @@ async function cleanItem(page, { shotAt, shotName } = {}) {
     }
     await page.touchscreen.touchEnd();
     const after = await info(page);
-    if (process.env.DEBUG) console.log('pass', pass, after.item, after.phase, after.progress.toFixed(3));
+    if (process.env.DEBUG || T > 1) console.log('pass', pass, after.item, after.phase, after.progress.toFixed(3));
     if (after.phase !== 'clean') return { ...after, passes: pass + 1 };
     if (after.progress > 0.85) {
       // pause like a player: the game turns the dirtiest side towards us
@@ -404,11 +411,13 @@ async function run(browser, vw, vh, tag, full) {
   step(`${tag}: open`);
   await page.goto(URL_, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60000 * T });
-  step(`${tag}: first item ready`);
+  step(`${tag}: first item ready`, true);
   await sleep(900);
   await shot(page, `${tag}-01-first-run.png`);
   const report = { tag, items: [] };
   const t0 = Date.now();
+  // slow software GL (CI): real touch cleaning is checked at 375×667; the 430×932 run is about layout and texts
+  if (T > 1 && !full) await page.evaluate(() => window.__shine.debugCleanAll());
   const first = await cleanItem(page, { shotAt: 0.4, shotName: `${tag}-02-cleaning.png` });
   report.items.push({ item: first.item, passes: first.passes });
   report.firstItemSeconds = Math.round((Date.now() - t0) / 1000);
@@ -459,11 +468,11 @@ async function run(browser, vw, vh, tag, full) {
       const r = await cleanAndSell(page, tag, i === 2 ? '07-second-before-after' : '');
       report.items.push({ item: r.item, passes: r.passes });
     }
-    step('items cleaned'); await checkTimeAndSessions(page);
+    step('items cleaned', true); await checkTimeAndSessions(page);
     step('time/sessions checked'); await checkSheetsAndQuality(page);
-    step('sheets/quality checked'); await checkTexts(page, tag);
+    step('sheets/quality checked', true); await checkTexts(page, tag);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
-    step('widget overlap checked (26 items)'); report.uvItems = (await checkUvMask(page)).length;
+    step('widget overlap checked (26 items)', true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked');
     await page.click('[data-sheet="album"]');
     await sleep(400);
@@ -510,9 +519,9 @@ async function run(browser, vw, vh, tag, full) {
     report.fps = Math.round(d.fps);
     report.debug = d;
     report.events = await page.evaluate(() => window.__shine.log.events.map((e) => e.type));
-    step('offline checked'); await checkContextLoss(page);
+    step('offline checked', true); await checkContextLoss(page);
     step('context loss checked'); await checkReset(page);
-    step('reset checked');
+    step('reset checked', true);
   }
   await page.close();
   return report;
@@ -526,16 +535,18 @@ if (isMain) {
   try {
     const a = await run(browser, 375, 667, '375x667', true);
     const b = await run(browser, 430, 932, '430x932', false);
-    step('430x932 done'); await checkNoWebgl();
+    step('430x932 done', true); await checkNoWebgl();
     step('no-webgl checked');
     console.log(JSON.stringify({ a: { ...a, events: undefined }, b, eventTypes: [...new Set(a.events)] }, null, 2));
     console.log(errors.length ? `CONSOLE ERRORS:\n${errors.join('\n')}` : 'console: no errors');
     if (failures.length) console.log(`FAILURES:\n${failures.join('\n')}`);
     if (CHECK && (errors.length || failures.length)) code = 1;
+    if (process.env.GITHUB_ACTIONS) for (const f of [...errors, ...failures].slice(0, 10)) console.log(`::error title=e2e::${f}`);
   } catch (e) {
     console.error(e);
     if (errors.length) console.log(`CONSOLE ERRORS:\n${errors.join('\n')}`);
     if (failures.length) console.log(`FAILURES (before the crash):\n${failures.join('\n')}`);
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=e2e crash::${String(e?.message ?? e).split('\n')[0]} | ${failures.slice(0, 3).join(' | ')}`);
     code = 1;
   } finally {
     await browser.close();
