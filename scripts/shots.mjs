@@ -15,6 +15,9 @@ const positional = argv.filter((a) => !a.startsWith('--'));
 const URL_RAW = positional[0] ?? 'http://localhost:5173/';
 const OUT = positional[1] ?? 'docs/screenshots';
 const MAX_PASSES = 40;
+/** Slow software GL (CI): real touches only for this many passes, then the item is finished programmatically. */
+const SOFT_PASSES = 3;
+const SOFT_MIN_PROGRESS = 0.15;
 /** GPU flags: the platform's, or the CI software renderer when E2E_GPU=swiftshader (to reproduce CI locally). */
 const GPU_PLATFORM = process.env.E2E_GPU === 'swiftshader' ? 'linux' : process.platform;
 /** Software WebGL (SwiftShader on CI) is several times slower: every timeout is scaled. */
@@ -99,6 +102,13 @@ async function cleanItem(page, { shotAt, shotName } = {}) {
     const after = await info(page);
     if (process.env.DEBUG || T > 1) console.log('pass', pass, after.item, after.phase, after.progress.toFixed(3));
     if (after.phase !== 'clean') return { ...after, passes: pass + 1 };
+    if (T > 1 && pass + 1 === SOFT_PASSES) {
+      // a few frames per second: touches are coalesced, so a full clean takes ages; check that touches clean at all
+      if (after.progress < SOFT_MIN_PROGRESS) failures.push(`${after.item}: real touches cleaned only ${(after.progress * 100).toFixed(1)}% in ${SOFT_PASSES} passes`);
+      await page.evaluate(() => window.__shine.debugCleanAll());
+      await page.waitForFunction(() => window.__shine.debugInfo().phase !== 'clean', { timeout: 20000 * T });
+      return { ...(await info(page)), passes: SOFT_PASSES };
+    }
     if (after.progress > 0.85) {
       // pause like a player: the game turns the dirtiest side towards us
       await sleep(2700);
@@ -120,7 +130,7 @@ async function cleanItem(page, { shotAt, shotName } = {}) {
 
 /**
  * Cleans the current item and sells it; returns how many passes it took. On slow software GL (CI) the extra items
- * are finished programmatically — the first item of every viewport is always cleaned with real touches.
+ * are finished programmatically; the first item at 375×667 gets real touches (on software GL only SOFT_PASSES passes).
  */
 async function cleanAndSell(page, tag, shotName) {
   if (T > 1) {
@@ -248,10 +258,15 @@ async function brokenText(page, selector) {
         const re = /\S+/g;
         for (let m = re.exec(n.data); m; m = re.exec(n.data)) {
           const r = document.createRange();
-          r.setStart(n, m.index);
-          r.setEnd(n, m.index + m[0].length);
-          const lines = new Set([...r.getClientRects()].map((q) => Math.round(q.top)));
-          if (lines.size > 1) bad.push(`broken word: "${m[0]}"`);
+          // a compound word may wrap after its hyphen ("Робот-" / "полировщик"); each part must stay on one line
+          let at = m.index;
+          for (const part of m[0].split(/(?<=-)/)) {
+            r.setStart(n, at);
+            r.setEnd(n, at + part.length);
+            at += part.length;
+            const lines = new Set([...r.getClientRects()].map((q) => Math.round(q.top)));
+            if (lines.size > 1) bad.push(`broken word: "${m[0]}"`);
+          }
         }
       }
     }
