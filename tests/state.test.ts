@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GOLDEN_EVERY, addPendingOffline, collectPendingOffline, itemById, nextLockedItem, buyHelper, buySkin, buyTool, collectOffline, completeItem, createState, currentPrice, drawGolden,
+  GOLDEN_EVERY, PUTTY, addPendingOffline, collectPendingOffline, itemById, nextLockedItem, buyHelper, buySkin, buyTool, collectOffline, completeItem, createState, currentPrice, drawGolden,
   goals, helperById, helperCycle, sellCurrent, startNextItem, tickHelpers,
 } from '../src/core';
 
@@ -72,6 +72,19 @@ describe('shop', () => {
     expect(buyTool(s, 'brush')).toEqual({ ok: false, reason: 'owned' });
     expect(buyTool(s, 'washer').ok).toBe(true);
     expect(s.economy.coins).toBe(1000 - 55 - 600);
+  });
+  it('the putty brush is in the shop from item #35, any tool in hand, and is never put in hand', () => {
+    const s = createState(1);
+    s.economy.coins = 1000;
+    s.restored = 33;
+    expect(buyTool(s, 'putty')).toEqual({ ok: false, reason: 'locked' });
+    s.restored = 34; // the next item is #35
+    expect(buyTool(s, 'putty')).toEqual({ ok: true, cost: PUTTY.cost });
+    expect(s.tool).toBe('sponge');
+    expect(s.toolsOwned).toContain('putty');
+    expect(buyTool(s, 'putty')).toEqual({ ok: false, reason: 'owned' });
+    // the chain is not affected: the brush is still the next one
+    expect(buyTool(s, 'brush').ok).toBe(true);
   });
   it('skins cost coins', () => {
     const s = createState(1);
@@ -158,6 +171,12 @@ describe('goals', () => {
     expect(g[0].id).toBe('brush');
     expect(g[1].id).toBe('teacup');
     s.toolsOwned = ['sponge', 'brush', 'washer', 'laser'];
+    s.restored = 33;
+    expect(goals(s)[0].kind).toBe('helper');
+    // from item #35 the putty brush is the tool goal until bought
+    s.restored = 34;
+    expect(goals(s)[0]).toMatchObject({ kind: 'tool', id: 'putty' });
+    s.toolsOwned.push('putty');
     s.restored = 999;
     expect(goals(s)[0].kind).toBe('helper');
   });

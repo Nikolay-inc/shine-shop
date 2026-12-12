@@ -215,6 +215,27 @@ export class Sound {
     s.stop(t + 0.3);
   }
 
+  /** Putty smoothed into a crack: a soft, low, damp smear, 0..1 by how much was filled. */
+  putty(k: number) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const s = ctx.createBufferSource();
+    s.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(700 + Math.random() * 300, t);
+    f.frequency.exponentialRampToValueAtTime(380, t + 0.12);
+    f.Q.value = 3;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.05 + 0.07 * k, t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    s.connect(f).connect(g).connect(this.master);
+    s.start(t, Math.random());
+    s.stop(t + 0.18);
+  }
+
   /** Paper coming off: a short, soft crackle while pulling, 0..1 by finger speed. */
   peel(k: number) {
     if (!this.ctx) return;

@@ -5,7 +5,7 @@ import {
   addPendingOffline, collectPendingOffline, completeItem, currentPrice, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
-  introKey, introTip, layerById, needsIntro, type Gesture, type LayerId,
+  introKey, introTip, layerById, needsIntro, PUTTY, type Gesture, type LayerId,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { Ui, type TabId, type UiActions } from '../ui/ui';
@@ -82,6 +82,15 @@ export class Game {
   private strokeLen = 0;
   /** Throttles for the cobweb rustle and the peel crackle. */
   private rustleT = 0;
+  /** This stroke started on a crack (putty brush owned): it fills the crack along the finger and rubs nothing. */
+  private puttyStroke = false;
+  private puttyOwned = false;
+  private puttyT = 0;
+  private puttyToldThisSession = false;
+  private puttyLast = new THREE.Vector3();
+  private puttyHas = false;
+  /** The intro hand's trace along a crack: screen points, re-projected twice a second. */
+  private tracePx: { x: number; y: number }[] = [];
   private peelT = 0;
   /**
    * Teaching the layer that is new on this item (docs/PLAN.md): the hand shows the gesture until the player starts,
@@ -200,6 +209,9 @@ export class Game {
     this.curTool = toolById(this.state.tool);
     if (this.state.current) this.curDef = itemById(this.state.current.itemId);
     this.skinColor = SKINS.find((k) => k.id === this.state.skin)!.color;
+    // cracks count only once the putty brush is bought (before that they never block the item)
+    this.puttyOwned = this.state.toolsOwned.includes(PUTTY.id);
+    this.cleaner.optional[CRACK_I] = this.puttyOwned ? 0 : 1;
   }
 
   // ---------- items ----------
@@ -230,7 +242,7 @@ export class Game {
     item.uniforms.uDirt2.value = dirt.texture2;
     item.uniforms.uGold.value = c.golden ? 1 : 0;
     item.uniforms.uSeed.value = (c.n % 17) * 1.37;
-    this.cleaner.reset(item.raster, itemLayers(def), dirt.amounts, dirt.stickers);
+    this.cleaner.reset(item.raster, itemLayers(def), dirt.amounts, dirt.stickers, dirt.cracks);
     this.teach = null;
     this.ui.refresh();
     this.updateHudZones(); // goals may have changed height (two-line names)
@@ -247,22 +259,35 @@ export class Game {
     c.startedAt ??= Date.now();
     c.activeSeconds ??= 0;
     this.phase = 'clean';
-    // something new on this item: the «Новое» card first (once per player), then the hand and the pulse.
-    // Usually that is the intro item; a player who got past it before the layer existed (an older save) meets it
-    // on the first item that has it.
+    await this.introduceNew(def);
+    // warm up upcoming models in the background
+    for (const it of ITEMS) if (it.unlockAt <= this.state.restored + 8) this.factory.preload(it);
+  }
+
+  /**
+   * Something new on this item: the «Новое» card first (once per player), then the hand and the pulse. Usually that
+   * is the intro item; a player who got past it before the layer existed (an older save) meets it on the first item
+   * that has it. Cracks are introduced once the putty brush is in hand (on buying it, if the item has cracks).
+   */
+  private async introduceNew(def: ItemDef) {
+    const c = this.state.current;
+    // cracks without the brush: say where it is (once per session; they never block the item)
+    if (this.cleaner.cracks.length && !this.puttyOwned && !this.puttyToldThisSession) {
+      this.puttyToldThisSession = true;
+      this.ui.toast(t('toast.cracks_putty'));
+    }
     const tips = this.data.profile.tipsSeen;
-    const unseen = itemLayers(def).filter((l) => needsIntro(l) && dirt.amounts[l.id] && !tips.includes(introTip(l.id)));
+    const ready = (id: LayerId) => this.cleaner.has(id) && (id !== 'crack' || (this.puttyOwned && this.cleaner.cracks.length > 0));
+    const unseen = itemLayers(def).filter((l) => needsIntro(l) && ready(l.id) && !tips.includes(introTip(l.id)));
     for (const l of unseen) {
       await this.showIntro(l.id);
       tips.push(introTip(l.id));
       this.save();
     }
-    const teachId = def.intro && dirt.amounts[def.intro] ? def.intro : unseen[0]?.id;
-    if (teachId && this.state.current === c) {
+    const teachId = def.intro && ready(def.intro) && (unseen.length || !this.teach) ? def.intro : unseen[0]?.id;
+    if (teachId && this.state.current === c && this.phase === 'clean' && !this.cleaner.gestureDone(teachId)) {
       this.teach = { id: teachId, gesture: layerById(teachId).gesture, t: 0, stuckT: 0, done: 0, hand: true, spotT: 0, spot: { x: 0, y: 0, z: 0 } };
     }
-    // warm up upcoming models in the background
-    for (const it of ITEMS) if (it.unlockAt <= this.state.restored + 8) this.factory.preload(it);
   }
 
   // ---------- cleaning ----------
@@ -309,12 +334,20 @@ export class Game {
     this.sound.unlock();
     this.stage.stopInertia();
     this.strokeLen = 0;
-    // a finger on a sticker takes hold of it: pulling peels it, no rubbing in this stroke
-    const hit = this.cleaner.stickers.length ? this.stage.pick(x, y) : null;
-    const s = hit ? this.cleaner.stickerAt(hit.local.x, hit.local.y, hit.local.z) : -1;
+    // a finger on a sticker takes hold of it: pulling peels it, no rubbing in this stroke;
+    // a finger on a crack (with the putty brush) fills it along the line, no rubbing either
+    const crack = this.puttyOwned && this.cleaner.cracks.length > 0 && this.cleaner.layerDone('crack') < 1;
+    const hit = this.cleaner.stickers.length || crack ? this.stage.pick(x, y) : null;
+    const s = hit && this.cleaner.stickers.length ? this.cleaner.stickerAt(hit.local.x, hit.local.y, hit.local.z) : -1;
     if (hit && s >= 0) {
       this.cleaner.peelBegin(s, hit.local.x, hit.local.y, hit.local.z);
       this.lastHit = null;
+    } else if (hit && crack && this.cleaner.crackAt(hit.local.x, hit.local.y, hit.local.z, PUTTY_REACH)) {
+      this.puttyStroke = true;
+      this.puttyLast.copy(hit.local);
+      this.puttyHas = true;
+      this.lastHit = null;
+      this.ui.setCursorTool(PUTTY.id, this.state.skin);
     } else this.dabAt(x, y);
     if (!this.handTipSeen()) this.ui.showHint(false);
     if (this.teach?.hand) this.hideTeachHand();
@@ -326,6 +359,10 @@ export class Game {
     this.strokeLen += dist;
     if (this.cleaner.peeling >= 0) {
       this.peelMove(x1, y1, dist);
+      return;
+    }
+    if (this.puttyStroke) {
+      this.puttyMove(x0, y0, x1, y1, dist);
       return;
     }
     const spacing = Math.max(5, this.curTool.radius * BRUSH_SCALE * this.itemPx.r * 0.65);
@@ -343,6 +380,41 @@ export class Game {
       if (this.rustleT <= 0) {
         this.sound.rustle(Math.min(1, this.cleaner.gained[wi] / 60));
         this.rustleT = 0.12;
+      }
+    }
+  }
+
+  /**
+   * The putty brush along a crack: a narrow brush that fills only the crack, by how far the finger moved (holding
+   * still fills nothing), so the line is filled by tracing it.
+   */
+  private puttyMove(x0: number, y0: number, x1: number, y1: number, dist: number) {
+    const rates = this.cleaner.rates;
+    const r = Math.max(1, this.itemPx.r);
+    const radius = PUTTY.radius * BRUSH_SCALE;
+    const steps = Math.min(8, Math.max(1, Math.ceil(dist / Math.max(3, radius * r * 0.5))));
+    this.cleaner.gained[CRACK_I] = 0;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const hit = this.stage.pick(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+      if (!hit) continue;
+      // fill by the distance moved over the surface (item units: the same at a grazing angle as face-on)
+      const last = this.puttyLast;
+      const moved = this.puttyHas ? hit.local.distanceTo(last) : 0;
+      last.copy(hit.local);
+      this.puttyHas = true;
+      const k = Math.min(1, moved / 0.03);
+      if (k <= 0) continue;
+      for (let j = 0; j < LAYERS.length; j++) rates[j] = j === CRACK_I ? 0.8 * k : 0;
+      this.cleaner.dab(hit.local.x, hit.local.y, hit.local.z, radius);
+    }
+    const g = this.cleaner.gained[CRACK_I];
+    if (g > 0.5) {
+      this.painted = true;
+      if (Math.random() < 0.5) this.fx.stroke(PUTTY.id, x1, y1, this.skinColor);
+      if (this.puttyT <= 0) {
+        this.sound.putty(Math.min(1, g / 20));
+        this.puttyT = 0.09;
       }
     }
   }
@@ -384,6 +456,11 @@ export class Game {
   }
 
   private cleanEnd() {
+    this.puttyHas = false;
+    if (this.puttyStroke) {
+      this.puttyStroke = false;
+      this.ui.setCursorTool(this.state.tool, this.state.skin);
+    }
     this.lastHit = null;
     this.fx.beam = null;
     this.fx.flap = null;
@@ -398,6 +475,7 @@ export class Game {
   private hideTeachHand() {
     if (!this.teach) return;
     this.teach.hand = false;
+    this.teach.stuckT = 0; // 8 s from when the player took over
     this.ui.showHint(false);
   }
 
@@ -442,6 +520,10 @@ export class Game {
       this.ui.showHint(false);
       return;
     }
+    if (tc.gesture === 'trace') {
+      this.traceHand(tc, dt);
+      return;
+    }
     // the hand sits on what is left of the layer, on a spot the player can see (re-picked twice a second)
     tc.spotT -= dt;
     if (tc.spotT <= 0) {
@@ -450,6 +532,21 @@ export class Game {
     }
     const s = this.stage.itemToScreen(tc.spot, this.teachPx);
     this.ui.showHint(true, s.x, s.y, tc.gesture);
+  }
+
+  /** The intro hand leads along what is left of a crack (2 s along the line, a short pause, again). */
+  private traceHand(tc: NonNullable<Game['teach']>, dt: number) {
+    tc.spotT -= dt;
+    if (tc.spotT <= 0) {
+      tc.spotT = 0.5;
+      this.tracePx = this.visibleCrackPx();
+    }
+    const pts = this.tracePx;
+    if (!pts.length) return;
+    const u = Math.min(1, (tc.t % 2.6) / 2) * (pts.length - 1);
+    const i = Math.min(pts.length - 2, Math.floor(u));
+    const a = pts[Math.max(0, i)], b = pts[Math.max(0, i) + 1] ?? a, f = u - Math.max(0, i);
+    this.ui.showHint(true, a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, 'trace');
   }
 
   /** Б17: share of mask texels shared by distant surface points, per item, before / after repacking (e2e, ?debug=uv). */
@@ -553,13 +650,45 @@ export class Game {
     return { x: c.x, y: c.y, ex: e.x, ey: e.y };
   }
 
-  /** e2e: a screen point that is on the item and not on a sticker (the item's centre may be empty space). */
+  /**
+   * Screen points (canvas px) along what is left of a crack that the player can see: the longest run of the crack's
+   * unfilled points that are not hidden behind the item. [] if none is in sight (then the stuck help turns the item).
+   */
+  private visibleCrackPx(): { x: number; y: number }[] {
+    const path = this.cleaner.crackPath(this.stage.viewDir(tmpView));
+    if (!path) return [];
+    let best: { x: number; y: number }[] = [];
+    let run: { x: number; y: number }[] = [];
+    for (const p of path) {
+      const s = this.stage.itemToScreen({ x: p[0], y: p[1], z: p[2] }, { x: 0, y: 0 });
+      const hit = this.stage.pick(s.x, s.y);
+      if (hit && hit.local.distanceToSquared(tmpView.set(p[0], p[1], p[2])) < 0.04 * 0.04) run.push(s);
+      else run = [];
+      if (run.length > best.length) best = run;
+    }
+    return best.slice();
+  }
+
+  /** e2e: screen points (canvas px) along the visible rest of a crack (where the hand leads); [] if none. */
+  debugCrack(): { x: number; y: number }[] {
+    return this.visibleCrackPx();
+  }
+
+  /** e2e: give the putty brush without buying it (the shop flow is checked separately). */
+  debugGivePutty() {
+    if (!this.state.toolsOwned.includes(PUTTY.id)) this.state.toolsOwned.push(PUTTY.id);
+    this.syncCaches();
+    this.ui.refresh();
+  }
+
+  /** e2e: a screen point that is on the item, not on a sticker or a crack (the item's centre may be empty space). */
   debugItemPoint(): { x: number; y: number } | null {
     const c = this.stage.itemScreen({ x: 0, y: 0, r: 0 });
     for (let k = 0; k <= 10; k++) for (let a = 0; a < 16; a++) {
       const x = c.x + Math.cos((a / 16) * Math.PI * 2) * c.r * k * 0.08, y = c.y + Math.sin((a / 16) * Math.PI * 2) * c.r * k * 0.08;
       const hit = this.stage.pick(x, y);
-      if (hit && this.cleaner.stickerAt(hit.local.x, hit.local.y, hit.local.z) < 0) return { x, y };
+      // not on a sticker (a pull) or a crack (a putty stroke)
+      if (hit && this.cleaner.stickerAt(hit.local.x, hit.local.y, hit.local.z) < 0 && !this.cleaner.crackAt(hit.local.x, hit.local.y, hit.local.z, PUTTY_REACH)) return { x, y };
     }
     return null;
   }
@@ -628,6 +757,9 @@ export class Game {
       pulse: this.item ? this.item.uniforms.uPulse2.value.length() : 0,
       hint: this.ui.hintState(),
       stickers: this.cleaner.stickers.length,
+      cracks: this.cleaner.cracks.length,
+      putty: this.puttyOwned,
+      puttyStroke: this.puttyStroke,
       /** WebGL frames drawn so far (stays still while another tab is in front). */
       renders: this.stage.renderer.info.render.frame,
     };
@@ -712,12 +844,16 @@ export class Game {
         if (!r.ok) return;
         this.logEvent('buy_tool', { tool: id, cost: r.cost });
         this.syncCaches();
-        this.sound.setTool(id);
         this.sound.chime();
-        this.ui.setCursorTool(id, this.state.skin);
+        if (id !== PUTTY.id) {
+          this.sound.setTool(id);
+          this.ui.setCursorTool(id, this.state.skin);
+        }
         this.ui.toast(t('toast.new_tool', { tool: tk(`tool.${id}`) }));
         this.ui.refresh();
         this.save();
+        // the putty brush on an item with cracks: its card and the hand right away
+        if (id === PUTTY.id && this.phase === 'clean' && this.curDef) void this.introduceNew(this.curDef);
       },
       buySkin: (id: string) => {
         const r = buySkin(this.state, id);
@@ -1024,6 +1160,7 @@ export class Game {
         if (d) this.stage.faceDirection(d);
       }
       this.rustleT -= dt;
+      this.puttyT -= dt;
       this.peelT -= dt;
       this.teachFrame(dt, c.playSeconds);
       if (!this.handTipSeen() && !this.teach && this.cleaner.progress < 0.03 && !this.input.cleaning) {
@@ -1065,6 +1202,9 @@ export class Game {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tmpView = new THREE.Vector3();
+const CRACK_I = LAYERS.findIndex((l) => l.id === 'crack');
+/** How close to a crack a stroke must start to become a putty stroke, item units (a fingertip's tolerance). */
+const PUTTY_REACH = 0.12;
 const ORIGIN = { x: 0, y: 0, z: 0 };
 const peelTip = { x: 0, y: 0, z: 0 };
 const START_VIEW = startViewDir();

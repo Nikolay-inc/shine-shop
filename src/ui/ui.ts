@@ -1,7 +1,7 @@
 // HTML/CSS interface over the canvas: HUD, goals, helper widget, tabs (workshop / store / collection / profile),
 // sheets on the workshop (shop, helpers), modals.
 import {
-  HELPERS, ITEMS, RARITIES, SKINS, TOOLS, albumCount, goals, helperCost, helperCycle, helperRate, nextLockedItem,
+  HELPERS, ITEMS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem,
   layerRate, rarityById, totalHelperRate, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
@@ -560,7 +560,7 @@ export class Ui {
     const kind = this.sheet!;
     // re-render only when something relevant changed (avoids flicker while helpers earn)
     // the set of actions: owned / selected / levels (affordability changes are applied in place, see updatePriceButtons)
-    const stamp = JSON.stringify([kind, s.toolsOwned, s.tool, s.skin, s.skinsOwned, s.helpers]);
+    const stamp = JSON.stringify([kind, s.toolsOwned, s.tool, s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored))]);
     if (!force && stamp === this.sheetStamp) return;
     this.sheetStamp = stamp;
     this.sheetRenders++;
@@ -614,6 +614,16 @@ export class Ui {
         <div class="card-act">${action}</div>
       </div>`;
     }).join('');
+    // special tools (the putty brush): in the shop once their item number is reached, never "in hand"
+    const special = SPECIAL_TOOLS.filter((tool) => s.toolsOwned.includes(tool.id) || specialAvailable(tool, s.restored)).map((tool) => {
+      const owned = s.toolsOwned.includes(tool.id);
+      const action = owned ? `<span class="tag">${t('shop.owned')}</span>` : this.priceBtn(tool.cost, s.economy.coins, 'buy-tool', tool.id);
+      return `<div class="card row ${owned ? 'owned' : ''}">
+        <div class="card-ico">${toolIcon(tool.id, owned ? skin.color : '#c8b49c', owned ? skin.accent : '#6e5a45')}</div>
+        <div class="card-main"><b>${nm('tool', tool.id)}</b><small>${t('shop.special')}</small><small>${t('shop.layers_crack')}</small></div>
+        <div class="card-act">${action}</div>
+      </div>`;
+    }).join('');
     const skins = SKINS.map((k) => {
       const owned = s.skinsOwned.includes(k.id);
       const act = owned
@@ -623,7 +633,7 @@ export class Ui {
         : this.priceBtn(k.cost, s.economy.coins, 'buy-skin', k.id);
       return `<div class="card skin ${s.skin === k.id ? 'owned' : ''}"><div class="card-ico">${toolIcon(s.tool, k.color, k.accent)}</div><b>${nm('skin', k.id)}</b>${act}</div>`;
     }).join('');
-    return `<h3>${t('shop.tools')}</h3>${tools}<h3>${t('shop.skins')}</h3><div class="skins">${skins}</div>`;
+    return `<h3>${t('shop.tools')}</h3>${tools}${special}<h3>${t('shop.skins')}</h3><div class="skins">${skins}</div>`;
   }
 
   private helpersHtml(s: GameState): string {

@@ -77,8 +77,9 @@ vec3 ssDustCol = mix(vec3(0.07, 0.055, 0.04), vec3(0.30, 0.25, 0.19), smoothstep
 vec4 ssDirt2 = texture2D(uDirt2, vMaskUv);
 vec4 ssMask2 = texture2D(uMask2, vMaskUv);
 // order from the surface up: crack, rust, sticker (paper, then its sticky trace), dust, cobweb
-float ssCrack = ssDirt2.b * (1.0 - smoothstep(0.0, 0.8, ssMask2.b));
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.06, 0.05), ssCrack * 0.9);
+// crack: a crisp dark line with a ragged edge; filled with putty it takes the base colour
+float ssCrack = smoothstep(0.3, 0.62, ssDirt2.b + (ssB - 0.5) * 0.3) * (1.0 - smoothstep(0.0, 0.8, ssMask2.b));
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.04, 0.03), ssCrack * 0.92);
 diffuseColor.rgb = mix(diffuseColor.rgb, ssRustCol, ssRust);
 vec4 ssPaper = vec4(0.0);
 if (ssDirt2.g > 0.02) {
@@ -153,6 +154,6 @@ export function patchMaterial(src: THREE.Material, u: DirtUniforms): THREE.MeshS
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.0, ssDirty * 0.9);\nmetalnessFactor = mix(metalnessFactor, 1.0, uGold * 0.6);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.86, 0.6) * uShine * (1.0 - ssDirty) * 0.5;\ntotalEmissiveRadiance += vec3(1.0, 0.85, 0.55) * (ssWebAmt * uPulse2.x + ssSticker * uPulse2.y + ssCrack * uPulse2.z) * 0.6;');
   };
-  m.customProgramCacheKey = () => 'shine-dirt-v3';
+  m.customProgramCacheKey = () => 'shine-dirt-v4';
   return m;
 }

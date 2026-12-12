@@ -60,6 +60,10 @@ export class Fx {
       case 'laser':
         this.add({ x, y, vx: (r() - 0.5) * 200, vy: (r() - 0.5) * 200, life: 0, max: 0.25 + r() * 0.25, size: 1 + r() * 2, color, kind: 'spark' });
         break;
+      case 'putty':
+        // small crumbs of putty
+        this.add({ x, y, vx: (r() - 0.5) * 50, vy: -10 - r() * 30, life: 0, max: 0.5 + r() * 0.3, size: 1.5 + r() * 2, color: r() < 0.5 ? '#e8dcc4' : '#cdbb98', kind: 'dust' });
+        break;
     }
   }
 

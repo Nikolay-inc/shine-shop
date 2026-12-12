@@ -35,6 +35,9 @@ export function toolIcon(id: string, color: string, accent: string): string {
       return svg(`<path d="M6 18h22l4-4h6v10h-6l-4-3h-8l-3 15h-8l2-15H6z" fill="${color}" stroke="${accent}" stroke-width="2.5" stroke-linejoin="round"/><path d="M38 19h5M40 14l3-2M40 24l3 2" stroke="#6ab7ff" stroke-width="2.5" stroke-linecap="round"/>`);
     case 'laser':
       return svg(`<rect x="6" y="20" width="26" height="10" rx="4" fill="${color}" stroke="${accent}" stroke-width="2.5"/><rect x="32" y="22" width="5" height="6" fill="${accent}"/><path d="M38 25h8" stroke="#ff4b4b" stroke-width="3" stroke-linecap="round"/><circle cx="14" cy="25" r="2" fill="#ff4b4b"/>`);
+    case 'putty':
+      // a narrow brush with a dab of putty on its tip
+      return svg(`<path d="M30 8l8 8-14 14-8-8z" fill="${color}" stroke="${accent}" stroke-width="2.5" stroke-linejoin="round"/><path d="M16 22l8 8-5 5c-3 3-8 4-11 3 0-4 1-8 3-11z" fill="${accent}" opacity=".85"/><path d="M8 38c2-1 4-1 6 1" stroke="#efe4cc" stroke-width="3.5" stroke-linecap="round"/><circle cx="11" cy="36" r="3" fill="#efe4cc"/>`);
     default:
       return '';
   }

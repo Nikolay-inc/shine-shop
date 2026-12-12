@@ -1,7 +1,7 @@
 // Rules for introducing new things to the player (docs/PLAN.md, «Новые слои реставрации и обучение новичка»):
 // each layer appears no earlier than its intro item, and anything beyond rubbing has a tutorial (card + hand).
 // Checked statically here and on real sim runs (scripts/sim.ts --check = npm run verify).
-import { ITEMS, LAYERS, TOOLS, type ItemDef, type LayerDef, type LayerId } from './config';
+import { ITEMS, LAYERS, SPECIAL_TOOLS, TOOLS, type ItemDef, type LayerDef, type LayerId } from './config';
 
 /** On the intro item only light dust may come with the new layer. */
 export const INTRO_MAX_DUST = 0.8;
@@ -18,7 +18,7 @@ export const needsIntro = (l: LayerDef) => l.from > 1 || l.gesture !== 'rub';
  */
 export function introErrors(items: readonly ItemDef[] = ITEMS, layers: readonly LayerDef[] = LAYERS, hasText: (key: string) => boolean = () => true): string[] {
   const errors: string[] = [];
-  const toolIds = new Set(TOOLS.map((t) => t.id));
+  const toolIds = new Set([...TOOLS, ...SPECIAL_TOOLS].map((t) => t.id));
   for (const l of layers) {
     for (const id of Object.keys(l.tools)) if (!toolIds.has(id)) errors.push(`layer ${l.id}: unknown tool ${id}`);
     if (!Object.values(l.tools).some((v) => v > 0)) errors.push(`layer ${l.id}: no tool removes it`);

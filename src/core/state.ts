@@ -1,8 +1,8 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
-import { GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, TOOLS, type RarityId } from './config';
+import { GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, SPECIAL_TOOLS, TOOLS, type RarityId } from './config';
 import {
   helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
-  introItemAt, offlineEarnings, pickItem, rollRarity, toolById,
+  introItemAt, offlineEarnings, pickItem, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
 
@@ -174,16 +174,21 @@ function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline'
 
 export type BuyResult = { ok: true; cost: number } | { ok: false; reason: 'owned' | 'coins' | 'locked' | 'max' };
 
-/** Tools are bought in order (губка → щётка → мойка → лазер). Buying selects it. */
+/**
+ * Tools are bought in order (губка → щётка → мойка → лазер). Buying selects it.
+ * A special tool (the putty brush) is bought once it is in the shop and is never put in hand.
+ */
 export function buyTool(s: GameState, id: string): BuyResult {
   const t = toolById(id);
   if (s.toolsOwned.includes(id)) return { ok: false, reason: 'owned' };
-  const prev = TOOLS.find((x) => x.tier === t.tier - 1);
+  const special = SPECIAL_TOOLS.includes(t);
+  if (special && !specialAvailable(t, s.restored)) return { ok: false, reason: 'locked' };
+  const prev = special ? undefined : TOOLS.find((x) => x.tier === t.tier - 1);
   if (prev && !s.toolsOwned.includes(prev.id)) return { ok: false, reason: 'locked' };
   if (s.economy.coins < t.cost) return { ok: false, reason: 'coins' };
   s.economy.coins -= t.cost;
   s.toolsOwned.push(id);
-  s.tool = id;
+  if (!special) s.tool = id;
   return { ok: true, cost: t.cost };
 }
 
@@ -272,7 +277,8 @@ export interface Goal {
 /** The nearest goals shown at the top: next tool (coins) and next album item (restored count). */
 export function goals(s: GameState): Goal[] {
   const out: Goal[] = [];
-  const nextTool = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
+  // the putty brush once it is in the shop (cheap, and cracks wait for it), else the next tool in the chain
+  const nextTool = SPECIAL_TOOLS.find((t) => !s.toolsOwned.includes(t.id) && specialAvailable(t, s.restored)) ?? TOOLS.find((t) => !s.toolsOwned.includes(t.id));
   if (nextTool) out.push({ kind: 'tool', id: nextTool.id, have: Math.min(s.economy.coins, nextTool.cost), need: nextTool.cost });
   else {
     const h = HELPERS.map((d) => ({ d, c: helperCost(d, s.helpers[d.id] ?? 0) })).filter((x) => isFinite(x.c)).sort((a, b) => a.c - b.c)[0];

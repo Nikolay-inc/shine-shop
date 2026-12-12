@@ -113,6 +113,17 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     out.push(...(await audit(page, `${lang} ${sheet}`)));
     await closeSheet(page);
   }
+  // item #35: the putty brush in the goal and in the shop
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.state.restored = 34;
+    g.ui.refresh();
+  });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} hud (putty goal)`)));
+  await openSheet(page, 'shop');
+  out.push(...(await audit(page, `${lang} shop (putty)`)));
+  await closeSheet(page);
   // tabs: store and profile placeholders, the collection, statistics in the profile
   for (const tab of ['store', 'collection', 'profile']) {
     await openTab(page, tab);

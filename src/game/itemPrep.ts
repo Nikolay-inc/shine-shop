@@ -8,7 +8,7 @@ import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-
 import type { ItemLayers } from '../core';
 import { MIN_BRUSH_RADIUS } from './brush';
 import type { LayerAmounts } from './cleaner';
-import { placeStickers, placeWeb, type Sticker } from './layerGen';
+import { placeCracks, placeStickers, placeWeb, type Crack, type Sticker } from './layerGen';
 import { createDirtUniforms, patchMaterial, type DirtUniforms } from './dirtMaterial';
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -621,6 +621,8 @@ export interface DirtMap {
   amounts: LayerAmounts;
   /** Stickers on this item (where, which look, their texels). */
   stickers: Sticker[];
+  /** Crack lines on this item (points along each, their texels). */
+  cracks: Crack[];
 }
 
 function dataTexture(data: Uint8Array, S: number) {
@@ -679,16 +681,24 @@ export function makeDirt(raster: Raster, layers: ItemLayers, seed: number, face?
     sticker = new Float32Array(N);
     for (const st of stickers) for (const k of st.texels) sticker[k] = 1;
   }
+  const cracks = (layers.crack ?? 0) > 0 ? placeCracks(raster, Math.round(layers.crack!), seed, face, sticker) : [];
+  let crack: Float32Array | null = null;
+  if (cracks.length) {
+    crack = new Float32Array(N);
+    for (const c of cracks) for (const k of c.texels) crack[k] = 1;
+  }
   for (let k = 0; k < N; k++) {
     if (!raster.covered[k]) continue;
     data2[k * 4] = web ? Math.round(web[k] * 255) : 0;
     data2[k * 4 + 1] = sticker ? sticker[k] * 255 : 0;
+    data2[k * 4 + 2] = crack ? crack[k] * 255 : 0;
     data2[k * 4 + 3] = 255;
   }
   if (web) amounts.web = web;
   if (sticker) amounts.sticker = sticker;
+  if (crack) amounts.crack = crack;
   dilate(data2, S, 2);
-  return { texture: dataTexture(data, S), texture2: dataTexture(data2, S), amounts, stickers };
+  return { texture: dataTexture(data, S), texture2: dataTexture(data2, S), amounts, stickers, cracks };
 }
 
 /** Grows covered texels into empty neighbours so bilinear sampling near UV seams stays consistent. */

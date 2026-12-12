@@ -83,12 +83,22 @@ export class IntroPreview {
     this.color = ['rgb(255,0,0)', 'rgb(0,255,0)', 'rgb(0,0,255)'][l.channel];
     // dirt: only this layer, everywhere on the tile
     const data = [new Uint8Array(TEX * TEX * 4), new Uint8Array(TEX * TEX * 4)];
+    // (a crack is a thin line where the hand will trace)
+    const line: { x: number; y: number }[] = [];
+    if (l.id === 'crack') for (let i = 0; i <= 40; i++) line.push(gesturePoint('trace', i / 40, { x: 0, y: 0 }));
     for (let k = 0; k < TEX * TEX; k++) {
       data[0][k * 4 + 3] = data[1][k * 4 + 3] = 255;
-      data[l.mask][k * 4 + l.channel] = l.id === 'dust' ? 235 : 255;
+      let v = l.id === 'dust' ? 235 : 255;
+      if (line.length) {
+        const x = ((k % TEX) + 0.5) / TEX, y = (Math.floor(k / TEX) + 0.5) / TEX;
+        const d = Math.min(...line.map((p) => Math.hypot(p.x - x, p.y - y)));
+        v = Math.round(255 * Math.max(0, Math.min(1, (0.03 - d) / 0.015)));
+      }
+      data[l.mask][k * 4 + l.channel] = v;
     }
     this.dirt = data.map((d) => {
       const t = new THREE.DataTexture(d, TEX, TEX, THREE.RGBAFormat);
+      t.magFilter = t.minFilter = THREE.LinearFilter;
       t.needsUpdate = true;
       return t;
     });

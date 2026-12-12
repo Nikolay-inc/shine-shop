@@ -440,8 +440,9 @@ async function checkIntroCards(page, tag, safe) {
  * progress on it the hand comes back; the gesture itself (one long sweep / pull) removes the layer.
  */
 async function checkLayerIntros(page, tag) {
-  for (const [n, id, item, gesture] of [[12, 'web', 'goblet', 'swipe'], [20, 'sticker', 'oilcan', 'peel']]) {
+  for (const [n, id, item, gesture] of [[12, 'web', 'goblet', 'swipe'], [20, 'sticker', 'oilcan', 'peel'], [35, 'crack', 'metaljug', 'trace']]) {
     const label = `[${tag}] intro #${n} ${id}`;
+    if (id === 'crack') await buyPutty(page, label);
     void page.evaluate((n) => window.__shine.debugJump(n), n); // resolves after the card is closed
     await page.waitForSelector('#intro-ok', { visible: true, timeout: 30000 * T });
     const text = await page.$eval('#modal .modal-text', (e) => e.innerHTML);
@@ -459,10 +460,16 @@ async function checkLayerIntros(page, tag) {
     } catch {
       failures.push(`${label}: no hand with the ${gesture} gesture (${JSON.stringify((await info(page)).hint)})`);
     }
-    // the hand sits on the layer
-    const spot = await page.evaluate((id) => window.__shine.debugLayerSpot(id), id);
+    // the hand sits on the layer (a crack: the hand moves along it)
     d = await info(page);
-    if (spot && d.hint && Math.hypot(d.hint.x - spot.x, d.hint.y - spot.y) > 40) failures.push(`${label}: hand at ${d.hint.x | 0},${d.hint.y | 0}, layer at ${spot.x | 0},${spot.y | 0}`);
+    if (id === 'crack') {
+      const line = await page.evaluate(() => window.__shine.debugCrack());
+      const near = line.length && d.hint ? Math.min(...line.map((q) => Math.hypot(d.hint.x - q.x, d.hint.y - q.y))) : Infinity;
+      if (near > 40) failures.push(`${label}: the hand is not on the crack (${near | 0} px off, ${line.length} points)`);
+    } else {
+      const spot = await page.evaluate((id) => window.__shine.debugLayerSpot(id), id);
+      if (spot && d.hint && Math.hypot(d.hint.x - spot.x, d.hint.y - spot.y) > 40) failures.push(`${label}: hand at ${d.hint.x | 0},${d.hint.y | 0}, layer at ${spot.x | 0},${spot.y | 0}`);
+    }
     await shot(page, `${tag}-layer-${id}-hand.png`);
     // a touch somewhere else: the hand goes; 8 s without progress on the layer — it comes back
     const on = (await page.evaluate(() => window.__shine.debugItemPoint())) ?? d;
@@ -483,7 +490,31 @@ async function checkLayerIntros(page, tag) {
     await shot(page, `${tag}-layer-${id}-stuck.png`);
     // the gesture
     const before = (await info(page)).layers[id];
-    if (id === 'web') {
+    const cracklog = [];
+    if (id === 'crack') {
+      // trace the visible rest of a crack with the finger; turn the item when none is in sight
+      let last = -1;
+      for (let pass = 0; pass < 8 && (await info(page)).teach; pass++) {
+        let line = await page.evaluate(() => window.__shine.debugCrack());
+        const now = (await info(page)).layers.crack;
+        // nothing in sight, or the rest is at the outline (the last pass did nothing): turn that side to the player
+        if (line.length < 2 || now <= last + 0.001) {
+          await page.evaluate(() => window.__shine.debugFaceLayer('crack'));
+          await sleep(1500);
+          line = await page.evaluate(() => window.__shine.debugCrack());
+        }
+        if (line.length < 2) break;
+        cracklog.push(`${line.length}pt ${((await info(page)).layers.crack * 100).toFixed(1)}%`);
+        await page.touchscreen.touchStart(line[0].x, line[0].y);
+        if (pass === 0 && !(await info(page)).puttyStroke) failures.push(`${label}: a touch on the crack is not a putty stroke`);
+        last = now;
+        // the first pass a little off the line (a finger is not precise), then right on it
+        const off = pass === 0 ? 2 : 0;
+        for (let i = 1; i < line.length; i++) await page.touchscreen.touchMove(line[i].x + off, line[i].y - off);
+        await page.touchscreen.touchEnd();
+        await sleep(300);
+      }
+    } else if (id === 'web') {
       const s = await page.evaluate(() => window.__shine.debugLayerSpot('web'));
       if (!s) failures.push(`${label}: no cobweb spot to sweep`);
       else {
@@ -511,13 +542,58 @@ async function checkLayerIntros(page, tag) {
       if (!(after >= 0.6)) failures.push(`${label}: the pull did not peel the sticker (${(after * 100) | 0}%)`);
       if (d.teach) failures.push(`${label}: teaching goes on after the sticker came off`);
     }
+    if (id === 'crack') {
+      if (!(after >= 0.9)) failures.push(`${label}: tracing filled ${(after * 100) | 0}% of the cracks`);
+      if (d.teach) failures.push(`${label}: teaching goes on after the cracks were filled (${(after * 100).toFixed(1)}%; passes: ${cracklog.join(', ')})`);
+      // rubbing never fills a crack: checked in tests/cleaner.test.ts
+    }
     if (d.phase !== 'clean') failures.push(`${label}: phase ${d.phase}`);
   }
-  // finish and sell the oilcan: the checks after this one start on an ordinary item
+  // finish and sell the last intro item: the checks after this one start on an ordinary item
   await page.evaluate(() => window.__shine.debugCleanAll());
   await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
   await page.click('#sell-btn');
   await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 60000 * T });
+}
+
+/**
+ * 3.3: the putty brush is in the shop from item #35 only; buying it does not take it in hand and does not touch the
+ * tool chain; the goal shows it until bought.
+ */
+async function buyPutty(page, label) {
+  const before = await page.evaluate(() => {
+    const g = window.__shine;
+    g.state.restored = 33;
+    g.state.economy.coins = 1000;
+    g.ui.refresh();
+    return { tool: g.state.tool };
+  });
+  await page.click('[data-sheet="shop"]');
+  await sleep(300);
+  if (await page.$('[data-action="buy-tool"][data-id="putty"]')) failures.push(`${label}: the putty brush is in the shop before item #35`);
+  await page.click('#sheet-close');
+  await sleep(200);
+  await page.evaluate(() => {
+    const g = window.__shine;
+    g.state.restored = 34;
+    g.ui.refresh();
+  });
+  const goal = await page.$eval('#goals', (e) => e.textContent);
+  if (!/Замазка/.test(goal)) failures.push(`${label}: the goal does not show the putty brush (${goal.trim()})`);
+  await page.click('[data-sheet="shop"]');
+  await sleep(300);
+  const btn = await page.$('[data-action="buy-tool"][data-id="putty"]');
+  if (!btn) failures.push(`${label}: no putty brush in the shop at item #35`);
+  else {
+    await btn.click();
+    await sleep(300);
+    await smallText(page, `${label} shop`);
+  }
+  await page.click('#sheet-close');
+  await sleep(200);
+  const st = await page.evaluate(() => ({ owned: window.__shine.state.toolsOwned.includes('putty'), tool: window.__shine.state.tool }));
+  if (!st.owned) failures.push(`${label}: the putty brush was not bought`);
+  if (st.tool !== before.tool) failures.push(`${label}: buying the putty brush put it in hand (${st.tool})`);
 }
 
 /** 2.1: the shared window closes by the cross and by a backdrop tap (and resolves as "cancel"). */
@@ -640,8 +716,10 @@ async function checkContextLoss(page) {
   const before = (await info(page)).progress;
   await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 20000 * T });
   const d = await info(page);
-  await page.touchscreen.touchStart(d.x, d.y);
-  for (let k = 0; k < 20; k++) await page.touchscreen.touchMove(d.x - d.r * 0.5 + (k * d.r) / 20, d.y);
+  // from a point on the item (the centre of some items is empty space)
+  const on = (await page.evaluate(() => window.__shine.debugItemPoint())) ?? d;
+  await page.touchscreen.touchStart(on.x, on.y);
+  for (let k = 0; k < 20; k++) await page.touchscreen.touchMove(on.x - d.r * 0.25 + (k * d.r) / 40, on.y + (k % 2 ? 6 : -6));
   await page.touchscreen.touchEnd();
   await sleep(300);
   const after = (await info(page)).progress;
@@ -829,7 +907,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step('widget overlap checked (26 items)', true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked'); await checkLayerIntros(page, tag);
-    step('new layers checked (cobweb #12, sticker #20)', true);
+    step('new layers checked (cobweb #12, sticker #20, crack #35)', true);
     await page.click('[data-tab="collection"]');
     await sleep(400);
     await shot(page, `${tag}-08-album.png`);
@@ -862,7 +940,8 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     await page.waitForSelector('#collect-btn', { visible: true, timeout: 30000 * T });
     const o2 = await snap();
     if (o2.base !== o1.base || o2.offline !== o1.offline) failures.push(`offline coins credited before «Забрать» (${o1.base}/${o1.offline} → ${o2.base}/${o2.offline})`);
-    if (o2.pending < o1.pending || o2.pending > o1.pending + 50) failures.push(`offline reward after reload ${o2.pending} (was ${o1.pending})`);
+    // the reload itself adds its own seconds of helper work (more of them on slow software GL: ×T)
+    if (o2.pending < o1.pending || o2.pending > o1.pending + 50 * T) failures.push(`offline reward after reload ${o2.pending} (was ${o1.pending})`);
     await page.click('#collect-btn');
     await sleep(2000);
     const o3 = await page.evaluate(() => ({ coins: window.__shine.state.economy.coins, pending: window.__shine.state.pendingOffline, logged: window.__shine.log.count('offline_collect'), offline: window.__shine.state.stats.coinsOffline }));

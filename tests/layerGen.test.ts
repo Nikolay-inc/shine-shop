@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { insideSticker, peelOrder, placeStickers, placeWeb, stickerLocal, type LayerRaster } from '../src/game/layerGen';
+import { insideSticker, peelOrder, placeCracks, placeStickers, placeWeb, stickerLocal, type LayerRaster } from '../src/game/layerGen';
 
 /**
  * A synthetic raster: a flat plate (z = 0) from −1 to 1, texel (x, y) ↔ point (x, y).
@@ -112,3 +112,60 @@ describe('peeling', () => {
     expect(Math.max(...at)).toBeCloseTo(length, 5);
   });
 });
+
+describe('cracks', () => {
+  it('are long continuous lines on open surface, deterministic, apart from each other and from stickers', () => {
+    const r = bigPlate();
+    for (const count of [1, 2, 3]) {
+      const cr = placeCracks(r, count, 11 + count, [0, 0, 1]);
+      expect(cr.length).toBe(count);
+      for (const c of cr) {
+        let len = 0;
+        for (let i = 1; i < c.pts.length; i++) {
+          const d = Math.hypot(c.pts[i][0] - c.pts[i - 1][0], c.pts[i][1] - c.pts[i - 1][1], c.pts[i][2] - c.pts[i - 1][2]);
+          expect(d).toBeLessThan(0.08); // no jumps
+          len += d;
+        }
+        expect(len).toBeGreaterThan(0.2);
+        expect(c.texels.length).toBeGreaterThan(20);
+        for (const k of c.texels) expect(r.covered[k]).toBe(1);
+      }
+      // no texel is shared by two cracks
+      const all = cr.flatMap((c) => [...c.texels]);
+      expect(new Set(all).size).toBe(all.length);
+    }
+    expect(placeCracks(r, 2, 5)).toEqual(placeCracks(r, 2, 5));
+    // a sticker area is avoided
+    const avoid = new Float32Array(r.size * r.size);
+    for (let k = 0; k < avoid.length; k++) if (r.pos[k * 3] > 0) avoid[k] = 1;
+    for (const c of placeCracks(r, 2, 3, undefined, avoid)) for (const k of c.texels) expect(avoid[k]).toBe(0);
+    // nothing on an inner wall (facing the item's axis)
+    const inner = { ...r, lowNrm: r.lowNrm.map((v, i) => (i % 3 === 2 ? -v : v)) };
+    expect(placeCracks(inner, 2, 1)).toEqual([]);
+    // nothing on hidden surface
+    const hidden = { ...r, covered: r.covered.map(() => 2) };
+    expect(placeCracks(hidden, 2, 1)).toEqual([]);
+  });
+});
+
+/** A plate with real texel density (256² over 2×2 units ≈ 0.008 per texel, like a 512² mask on an item). */
+function bigPlate(): LayerRaster {
+  const S = 256, LOW = 64, B = S / LOW;
+  const N = S * S;
+  const pos = new Float32Array(N * 3);
+  const covered = new Uint8Array(N).fill(1);
+  const visDirs = new Uint8Array(N).fill(30);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const k = y * S + x;
+    pos[k * 3] = ((x + 0.5) / S) * 2 - 1;
+    pos[k * 3 + 1] = ((y + 0.5) / S) * 2 - 1;
+    pos[k * 3 + 2] = 1; // the front of an item, facing out (+z)
+  }
+  const low = new Int32Array(LOW * LOW);
+  const lowNrm = new Float32Array(LOW * LOW * 3);
+  for (let by = 0; by < LOW; by++) for (let bx = 0; bx < LOW; bx++) {
+    low[by * LOW + bx] = by * B * S + bx * B;
+    lowNrm.set([0, 0, 1], (by * LOW + bx) * 3);
+  }
+  return { size: S, pos, covered, low, lowNrm, visDirs, visTotal: 40 };
+}

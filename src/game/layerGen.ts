@@ -269,3 +269,103 @@ export function inPlane(s: Sticker, d: V3): V3 | null {
   const l = Math.hypot(p[0], p[1], p[2]);
   return l < 1e-6 ? null : [p[0] / l, p[1] / l, p[2] / l];
 }
+
+export interface Crack {
+  /** Points along the crack, item space, about CRACK_STEP apart (the hand follows them on the intro). */
+  pts: V3[];
+  /** Mask texels of the crack line. */
+  texels: Int32Array;
+  /** The path texel at each of `pts` (filled or not). */
+  at: Int32Array;
+}
+
+/** Spacing of Crack.pts, item units. */
+export const CRACK_STEP = 0.03;
+
+/**
+ * `count` cracks: random walks over the mask raster (a slowly turning direction with an occasional kink) on open,
+ * visible surface, not on the bottom, preferring the side towards `face`; each about 0.45–0.75 item units long,
+ * a line ~2 texels wide. A walk stops at the edge of a UV island (no jumping across seams) and at `avoid` texels
+ * (stickers). Too short walks are dropped and another start is tried.
+ */
+export function placeCracks(r: LayerRaster, count: number, seed: number, face?: V3, avoid?: Float32Array | null): Crack[] {
+  const out: Crack[] = [];
+  if (count <= 0) return out;
+  const S = r.size;
+  const rand = rng(seed * 4099 + 31);
+  const P = r.pos;
+  const LOWS = Math.round(Math.sqrt(r.low.length)), B = S / LOWS;
+  // on the outside only: the block normal points away from the item's axis (not the inside of a cup or a funnel)
+  const outward = (k: number) => {
+    const bi = Math.floor(Math.floor(k / S) / B) * LOWS + Math.floor((k % S) / B);
+    if (r.low[bi] < 0) return true;
+    const px = P[k * 3], pz = P[k * 3 + 2], l = Math.hypot(px, pz);
+    return l < 0.15 || (r.lowNrm[bi * 3] * px + r.lowNrm[bi * 3 + 2] * pz) / l > 0.2;
+  };
+  const ok = (k: number) => r.covered[k] === 1 && !(avoid && avoid[k] > 0) && r.visDirs[k] >= r.visTotal * 0.25 && outward(k);
+  const d3 = (a: number, b: number) => Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]);
+  const cand: number[] = [];
+  for (let i = 0; i < r.low.length; i++) {
+    const k = r.low[i];
+    if (k >= 0 && ok(k) && r.visDirs[k] >= r.visTotal * 0.4 && Math.abs(r.lowNrm[i * 3 + 1]) < 0.6) cand.push(i);
+  }
+  // the side towards the player first; the walls rather than the shoulders
+  const key = new Map(cand.map((i) => [i, (face ? r.lowNrm[i * 3] * face[0] + r.lowNrm[i * 3 + 2] * face[2] : 0) - Math.abs(r.lowNrm[i * 3 + 1]) + rand() * 0.9]));
+  cand.sort((a, b) => key.get(b)! - key.get(a)!);
+  const used = new Uint8Array(S * S);
+  for (let t = 0; t < Math.min(cand.length, 300) && out.length < count; t++) {
+    const k0 = r.low[cand[t]];
+    if (out.some((c) => Math.hypot(c.pts[0][0] - P[k0 * 3], c.pts[0][1] - P[k0 * 3 + 1], c.pts[0][2] - P[k0 * 3 + 2]) < 0.35)) continue;
+    // texel spacing here: a step farther than a few of these crosses a UV seam
+    const nb = k0 % S < S - 1 && r.covered[k0 + 1] ? k0 + 1 : k0 - 1;
+    const jump = Math.max(0.02, 5 * d3(k0, nb));
+    const target = 0.8 + 0.4 * rand(); // along the texel staircase: ~0.6–0.9 item units as the crow flies
+    let x = (k0 % S) + 0.5, y = Math.floor(k0 / S) + 0.5;
+    let th = rand() * Math.PI * 2;
+    let prev = k0, len = 0, since = 0;
+    const path = [k0];
+    const pts: V3[] = [[P[k0 * 3], P[k0 * 3 + 1], P[k0 * 3 + 2]]];
+    const at = [k0];
+    for (let step = 0; step < 3000 && len < target; step++) {
+      th += (rand() - 0.5) * 0.3;
+      if (rand() < 0.03) th += (rand() < 0.5 ? -1 : 1) * (0.5 + rand() * 0.5);
+      let next = -1;
+      for (const turn of [0, 0.5, -0.5, 1, -1]) {
+        const a = th + turn;
+        const nx = x + Math.cos(a) * 0.7, ny = y + Math.sin(a) * 0.7;
+        if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
+        const k = Math.floor(ny) * S + Math.floor(nx);
+        if (k !== prev && (!ok(k) || used[k] || d3(prev, k) > jump)) continue;
+        th = a;
+        x = nx;
+        y = ny;
+        next = k;
+        break;
+      }
+      if (next < 0) break;
+      if (next === prev) continue;
+      const d = d3(prev, next);
+      len += d;
+      since += d;
+      prev = next;
+      path.push(next);
+      if (since >= CRACK_STEP) {
+        since = 0;
+        pts.push([P[next * 3], P[next * 3 + 1], P[next * 3 + 2]]);
+        at.push(next);
+      }
+    }
+    if (len < 0.35) continue;
+    // the line: the path and a texel around it (≈ 3 texels wide)
+    const set = new Set<number>();
+    for (const k of path) {
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const n = k + dy * S + dx;
+        if (n >= 0 && n < S * S && r.covered[n] === 1 && !(avoid && avoid[n] > 0) && d3(k, n) < jump) set.add(n);
+      }
+    }
+    for (const k of set) used[k] = 1;
+    out.push({ pts, texels: Int32Array.from(set), at: Int32Array.from(at) });
+  }
+  return out;
+}

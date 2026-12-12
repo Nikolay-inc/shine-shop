@@ -574,6 +574,14 @@ button {
   width: 220px;
   animation: trail 2s ease-in-out infinite;
 }
+#hint[data-g='trace'] .hand {
+  /* the game moves the hand along the crack; it only presses */
+  animation: none;
+  transform: translate(0, 4px) scale(0.94);
+}
+#hint[data-g='trace'] .trail {
+  display: none;
+}
 #hint[data-g='peel'] .hand {
   animation: pull 2s ease-in-out infinite;
 }

@@ -7,11 +7,12 @@
 import * as THREE from 'three';
 import { LAYERS, PEELED, type LayerDef, type LayerId } from '../core';
 import { GRID, type Raster } from './itemPrep';
-import { inPlane, peelOrder, stickerLocal, type Sticker } from './layerGen';
+import { inPlane, peelOrder, stickerLocal, type Crack, type Sticker } from './layerGen';
 
 /** Removed ≥ 80 % counts as clean — the shader shows no dirt from that point either. */
 const CLEAN_AT = 0.8;
 const NL = LAYERS.length;
+const CRACK = LAYERS.findIndex((l) => l.id === 'crack');
 
 function maskCanvas(size: number) {
   const canvas = document.createElement('canvas');
@@ -50,6 +51,13 @@ export class Cleaner {
   readonly gained = new Float32Array(NL);
   /** Done share (0..1) of each spot layer, from the last computeProgress(); 1 if the item does not have it. */
   readonly done = new Float32Array(NL).fill(1);
+  /**
+   * 1 = the layer is on the item but does not count for progress (cracks before the putty brush is bought): it never
+   * blocks the item and goes with the auto-finish like the rest.
+   */
+  readonly optional = new Uint8Array(NL);
+  /** Crack lines on this item. */
+  cracks: Crack[] = [];
   progress = 0;
   /** Stickers on this item; `peeled[i]` — fully peeled. */
   stickers: Sticker[] = [];
@@ -70,9 +78,10 @@ export class Cleaner {
   }
 
   /** `layers` — the layers present on the item; `amounts` — where they lie (dust may be omitted: it covers everything). */
-  reset(raster: Raster, layers: readonly LayerDef[], amounts: LayerAmounts, stickers: Sticker[] = []) {
-    this.last = { raster, layers, amounts, stickers };
+  reset(raster: Raster, layers: readonly LayerDef[], amounts: LayerAmounts, stickers: Sticker[] = [], cracks: Crack[] = []) {
+    this.last = { raster, layers, amounts, stickers, cracks };
     this.raster = raster;
+    this.cracks = cracks;
     this.stickers = stickers;
     this.peeled = stickers.map(() => false);
     this.peel = null;
@@ -105,11 +114,55 @@ export class Cleaner {
     this.flush();
   }
 
-  private last: { raster: Raster; layers: readonly LayerDef[]; amounts: LayerAmounts; stickers: Sticker[] } | null = null;
+  private last: { raster: Raster; layers: readonly LayerDef[]; amounts: LayerAmounts; stickers: Sticker[]; cracks: Crack[] } | null = null;
 
   /** The same item dirty again (scripts/perf.mjs cleans for 30 s). */
   restart() {
-    if (this.last) this.reset(this.last.raster, this.last.layers, this.last.amounts, this.last.stickers);
+    const l = this.last;
+    if (l) this.reset(l.raster, l.layers, l.amounts, l.stickers, l.cracks);
+  }
+
+  // ---------- cracks: the putty brush along the line ----------
+
+  /** Is there an unfilled part of a crack within `radius` of item-space point (x, y, z)? */
+  crackAt(x: number, y: number, z: number, radius: number): boolean {
+    const li = CRACK;
+    if (!this.cracks.length || !this.active.includes(li)) return false;
+    const R = this.removed[li];
+    const r2 = radius * radius;
+    for (const c of this.cracks) {
+      for (let i = 0; i < c.pts.length; i++) {
+        if (R[c.at[i]] >= CLEAN_AT) continue;
+        const p = c.pts[i];
+        if ((p[0] - x) ** 2 + (p[1] - y) ** 2 + (p[2] - z) ** 2 < r2) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The crack the hand should lead along: the one with most unfilled points facing `view` (unit, item space);
+   * its unfilled points in order (the hand traces them), or null.
+   */
+  crackPath(view: { x: number; y: number; z: number }): readonly (readonly number[])[] | null {
+    const li = CRACK;
+    if (!this.active.includes(li) || !this.raster) return null;
+    const R = this.removed[li];
+    let best: (readonly number[])[] | null = null;
+    let bestScore = -Infinity;
+    for (const c of this.cracks) {
+      const left = c.pts.filter((_, i) => R[c.at[i]] < CLEAN_AT);
+      if (!left.length) continue;
+      // facing: the crack's middle from the item centre (cracks lie on the outside)
+      const m = left[left.length >> 1];
+      const l = Math.hypot(m[0], m[1], m[2]) || 1;
+      const score = left.length * 0.02 + (m[0] * view.x + m[1] * view.y + m[2] * view.z) / l;
+      if (score > bestScore) {
+        bestScore = score;
+        best = left;
+      }
+    }
+    return best;
   }
 
   /** Is this layer on the current item? */
@@ -251,6 +304,8 @@ export class Cleaner {
    */
   gestureDone(id: LayerId): boolean {
     if (id === 'sticker') return this.peeled.every(Boolean);
+    // cracks: a few stray texels of the line's edge may sit at a seam or a grazing angle — the line is done
+    if (id === 'crack') return this.layerDone(id) >= 0.97;
     return this.layerDone(id) >= 0.999;
   }
 
@@ -273,6 +328,15 @@ export class Cleaner {
       this.stickers.forEach((s, i) => {
         if (!this.peeled[i]) scored.push({ f: s.n[0] * view.x + s.n[1] * view.y + s.n[2] * view.z, x: s.c[0], y: s.c[1], z: s.c[2] });
       });
+    } else if (id === 'crack') {
+      // thin lines: their own points (the low-res samples would miss them), facing like from the item centre
+      const R = this.removed[li];
+      for (const c of this.cracks) for (let i = 0; i < c.pts.length; i += 3) {
+        if (R[c.at[i]] >= CLEAN_AT) continue;
+        const p = c.pts[i];
+        const l = Math.hypot(p[0], p[1], p[2]) || 1;
+        scored.push({ f: (p[0] * view.x + p[1] * view.y + p[2] * view.z) / l, x: p[0], y: p[1], z: p[2] });
+      }
     } else {
       const a = this.amount[li];
       const R = this.removed[li];
@@ -357,7 +421,7 @@ export class Cleaner {
       const c = R >= CLEAN_AT ? 1 : R / CLEAN_AT;
       const a = this.amount[li];
       if (L.kind === 'surface') clean *= a === null ? c : 1 - a[k] * (1 - c);
-      else if (a) spot += a[k] * (1 - c) * 4;
+      else if (a && !this.optional[li]) spot += a[k] * (1 - c) * 4;
     }
     return 1 - clean + spot;
   }
@@ -422,8 +486,8 @@ export class Cleaner {
           have += a[k];
           done += a[k] * (R[k] >= CLEAN_AT ? 1 : R[k] / CLEAN_AT);
         }
-        if (have <= 0) {
-          this.done[li] = 1; // the layer ended up on hidden texels only
+        if (have <= 0 || this.optional[li]) {
+          this.done[li] = have <= 0 ? 1 : done / have; // only on hidden texels / does not count (no putty brush yet)
           continue;
         }
         wSum += LAYERS[li].weight;

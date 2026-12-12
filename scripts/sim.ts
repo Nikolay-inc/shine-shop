@@ -2,7 +2,7 @@
 // npm run sim            — timeline for one seed + summary over many seeds
 // npm run sim -- --check — exit 1 if pacing target fails (new purchase every 1–3 min in first 15 min)
 import {
-  HELPERS, ITEM_OVERHEAD_SECONDS, TOOLS, buyHelper, buyTool, cleanSeconds, completeItem, createState,
+  HELPERS, ITEM_OVERHEAD_SECONDS, SPECIAL_TOOLS, TOOLS, buyHelper, specialAvailable, buyTool, cleanSeconds, completeItem, createState,
   helperCost, introErrors, introSequenceErrors, itemById, sellCurrent, startNextItem, tickHelpers, toolById,
   totalHelperRate, type GameState,
 } from '../src/core';
@@ -34,6 +34,10 @@ function options(s: GameState): Option[] {
   const out: Option[] = [];
   const nextTool = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
   if (nextTool) out.push({ what: name('tool', nextTool.id), kind: 'tool', cost: nextTool.cost, buy: () => buyTool(s, nextTool.id).ok });
+  for (const sp of SPECIAL_TOOLS) {
+    if (s.toolsOwned.includes(sp.id) || !specialAvailable(sp, s.restored)) continue;
+    out.push({ what: name('tool', sp.id), kind: 'tool', cost: sp.cost, buy: () => buyTool(s, sp.id).ok });
+  }
   for (const h of HELPERS) {
     const lvl = s.helpers[h.id] ?? 0;
     const cost = helperCost(h, lvl);
@@ -54,7 +58,8 @@ export function simulate(seed: number) {
     const cur = startNextItem(s);
     sequence.push(cur.itemId);
     if (cur.golden) golden++;
-    const dur = cleanSeconds(itemById(cur.itemId), toolById(s.tool)) + ITEM_OVERHEAD_SECONDS;
+    // cracks take time only once the putty brush is bought (before that they do not count)
+    const dur = cleanSeconds(itemById(cur.itemId), toolById(s.tool), s.toolsOwned) + ITEM_OVERHEAD_SECONDS;
     // time over the item's layers (cleanSeconds sums them); helpers work while the player cleans
     for (let left = dur; left > 0; left -= 1) tickHelpers(s, Math.min(1, left));
     t += dur;

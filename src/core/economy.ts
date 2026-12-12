@@ -1,6 +1,6 @@
 // Pure economy formulas. No Three.js, no DOM.
 import {
-  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, LAYERS, NO_REPEAT, OFFLINE_CAP_SECONDS, RARITIES, TOOLS, layerById,
+  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, LAYERS, NO_REPEAT, OFFLINE_CAP_SECONDS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
   type HelperDef, type IntroId, type ItemDef, type LayerDef, type LayerId, type RarityId, type ToolDef,
 } from './config';
 
@@ -10,7 +10,7 @@ export const itemById = (id: string): ItemDef => {
   return it;
 };
 export const toolById = (id: string): ToolDef => {
-  const t = TOOLS.find((x) => x.id === id);
+  const t = TOOLS.find((x) => x.id === id) ?? SPECIAL_TOOLS.find((x) => x.id === id);
   if (!t) throw new Error(`unknown tool ${id}`);
   return t;
 };
@@ -53,11 +53,30 @@ export function itemLayers(item: ItemDef): LayerDef[] {
 }
 
 /** Estimated seconds of active scrubbing for a player (used by sim and balancing): the sum over the item's layers. */
-export function cleanSeconds(item: ItemDef, tool: ToolDef): number {
+export function cleanSeconds(item: ItemDef, tool: ToolDef, owned: readonly string[] = ALL_SPECIAL): number {
   const p = toolPower(tool);
   let sec = 0;
-  for (const l of itemLayers(item)) sec += (BASE_CLEAN_SECONDS * item.layers[l.id]! * l.effort) / ((l.usesPower ? p : 1) * layerRate(l, tool));
+  for (const l of itemLayers(item)) {
+    // a layer the tool in hand does not take is done with an owned special tool (cracks: the putty brush);
+    // without one it does not count (it never blocks the item)
+    let rate = layerRate(l, tool);
+    let power = p;
+    if (!rate) {
+      const sp = SPECIAL_TOOLS.find((t) => owned.includes(t.id) && layerRate(l, t) > 0);
+      if (!sp) continue;
+      rate = layerRate(l, sp);
+      power = toolPower(sp);
+    }
+    sec += (BASE_CLEAN_SECONDS * item.layers[l.id]! * l.effort) / ((l.usesPower ? power : 1) * rate);
+  }
   return sec;
+}
+
+const ALL_SPECIAL = SPECIAL_TOOLS.map((t) => t.id);
+
+/** Is the special tool `t` in the shop already (item number = restored + 1)? */
+export function specialAvailable(t: ToolDef, restored: number): boolean {
+  return t.id === PUTTY.id ? restored + 1 >= PUTTY_FROM : true;
 }
 
 /** Item number (1-based) on which an intro happens. */

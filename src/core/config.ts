@@ -59,6 +59,8 @@ export const LAYERS: LayerDef[] = [
   { id: 'web', mask: 1, channel: 0, tools: ALL_TOOLS(1), gesture: 'swipe', kind: 'spot', weight: 0.1, effort: 2.2, usesPower: false, from: 12 },
   // paper stickers on flat spots: hold and pull; the sticky trace is rubbed off like thick dust; amount = how many (1–3)
   { id: 'sticker', mask: 1, channel: 1, tools: ALL_TOOLS(1), gesture: 'peel', kind: 'spot', weight: 0.12, effort: 0.5, usesPower: false, from: 20, residue: 1.6 },
+  // cracks: dark lines; only the putty brush fills them, along the line; amount = how many lines (1–3)
+  { id: 'crack', mask: 1, channel: 2, tools: { putty: 1 }, gesture: 'trace', kind: 'spot', weight: 0.12, effort: 0.45, usesPower: false, from: 35 },
 ];
 
 export const layerById = (id: LayerId): LayerDef => {
@@ -69,7 +71,7 @@ export const layerById = (id: LayerId): LayerDef => {
 
 /**
  * Amount of each layer on an item: dust = thickness (1 = baseline, more = more passes), rust and web = share of the
- * surface, sticker = how many stickers (1–3).
+ * surface, sticker and crack = how many stickers / crack lines (1–3).
  */
 export type ItemLayers = Partial<Record<LayerId, number>> & { dust: number };
 
@@ -115,17 +117,18 @@ export const ITEMS: ItemDef[] = [
   { id: 'wrench', price: 42, layers: { dust: 1.3, rust: 0.55 }, unlockAt: 23, sizeCm: 25, shape: 'wrench', model: 'wrench', look: 'iron' },
   { id: 'teapot', price: 48, layers: { dust: 1.2, web: 0.15, sticker: 1 }, unlockAt: 26, sizeCm: 20, shape: 'kettle', model: 'teaset', nodes: [`${TEA}teapot_01`, `${TEA}teapot_01_lid`], look: 'porcelain' },
   { id: 'binocular', price: 55, layers: { dust: 1.4, rust: 0.4, sticker: 2 }, unlockAt: 30, sizeCm: 20, shape: 'camera', model: 'binocular', look: 'brass' },
-  { id: 'metaljug', price: 63, layers: { dust: 1.5, rust: 0.5 }, unlockAt: 34, sizeCm: 29, shape: 'jug', model: 'metaljug', look: 'copper' },
+  // #35: cracks for the first time (the putty brush shows up in the shop then)
+  { id: 'metaljug', price: 63, layers: { dust: 0.8, crack: 2 }, intro: 'crack', unlockAt: 34, sizeCm: 29, shape: 'jug', model: 'metaljug', look: 'copper' },
   { id: 'kettle', price: 72, layers: { dust: 1.5, rust: 0.45, web: 0.15 }, unlockAt: 38, sizeCm: 37, shape: 'kettle', model: 'kettle', look: 'brass' },
-  { id: 'horse', price: 82, layers: { dust: 1.5, rust: 0.5 }, unlockAt: 43, sizeCm: 22, shape: 'vase', model: 'horse', look: 'copper' },
+  { id: 'horse', price: 82, layers: { dust: 1.3, crack: 2 }, unlockAt: 43, sizeCm: 22, shape: 'vase', model: 'horse', look: 'copper' },
   { id: 'vase', price: 94, layers: { dust: 1.6, rust: 0.2, web: 0.2, sticker: 2 }, unlockAt: 48, sizeCm: 44, shape: 'vase', model: 'vase', look: 'ceramic' },
   { id: 'lantern', price: 108, layers: { dust: 1.6, rust: 0.5, web: 0.2 }, unlockAt: 54, sizeCm: 29, shape: 'lantern', model: 'lantern', look: 'brass' },
-  { id: 'camera', price: 124, layers: { dust: 1.7, rust: 0.45, sticker: 2 }, unlockAt: 60, sizeCm: 26, shape: 'camera', model: 'camera', look: 'brass' },
-  { id: 'drill', price: 142, layers: { dust: 1.7, rust: 0.55 }, unlockAt: 67, sizeCm: 49, shape: 'wrench', model: 'drill', look: 'iron' },
+  { id: 'camera', price: 124, layers: { dust: 1.7, rust: 0.45, sticker: 2, crack: 1 }, unlockAt: 60, sizeCm: 26, shape: 'camera', model: 'camera', look: 'brass' },
+  { id: 'drill', price: 142, layers: { dust: 1.7, rust: 0.55, crack: 2 }, unlockAt: 67, sizeCm: 49, shape: 'wrench', model: 'drill', look: 'iron' },
   { id: 'microscope', price: 162, layers: { dust: 1.7, rust: 0.45, web: 0.15 }, unlockAt: 74, sizeCm: 40, shape: 'lantern', model: 'microscope', look: 'brass' },
   { id: 'mantelclock', price: 185, layers: { dust: 1.8, rust: 0.4, web: 0.15, sticker: 3 }, unlockAt: 82, sizeCm: 48, shape: 'camera', model: 'mantelclock', look: 'brass' },
-  { id: 'oillamp', price: 212, layers: { dust: 1.8, rust: 0.5 }, unlockAt: 90, sizeCm: 80, shape: 'lantern', model: 'oillamp', look: 'brass' },
-  { id: 'chest', price: 245, layers: { dust: 1.9, rust: 0.5, web: 0.2, sticker: 3 }, unlockAt: 100, sizeCm: 96, shape: 'camera', model: 'chest', look: 'iron' },
+  { id: 'oillamp', price: 212, layers: { dust: 1.8, rust: 0.5, web: 0.15, crack: 2 }, unlockAt: 90, sizeCm: 80, shape: 'lantern', model: 'oillamp', look: 'brass' },
+  { id: 'chest', price: 245, layers: { dust: 1.9, rust: 0.5, web: 0.2, sticker: 3, crack: 3 }, unlockAt: 100, sizeCm: 96, shape: 'camera', model: 'chest', look: 'iron' },
 ];
 
 /** How many recent items are not repeated when choosing the next one. */
@@ -141,12 +144,23 @@ export interface ToolDef {
   strength: number;
 }
 
+/** The cleaning tools, bought in order (each one replaces the previous in hand). */
 export const TOOLS: ToolDef[] = [
   { id: 'sponge', tier: 1, cost: 0, radius: 0.1, strength: 1.0 },
   { id: 'brush', tier: 2, cost: 55, radius: 0.1, strength: 1.5 },
   { id: 'washer', tier: 3, cost: 600, radius: 0.15, strength: 1.9 },
   { id: 'laser', tier: 4, cost: 3200, radius: 0.13, strength: 2.9 },
 ];
+
+/**
+ * «Кисть с замазкой»: not a cleaning tool and not in the chain above. Once bought, a stroke that starts on a crack
+ * becomes a narrow putty stroke that fills the crack along the finger (nothing else); it is never "in hand".
+ * In the shop from item number PUTTY_FROM (the crack layer's `from`).
+ */
+export const PUTTY: ToolDef = { id: 'putty', tier: 0, cost: 150, radius: 0.08, strength: 1 };
+export const PUTTY_FROM = 35;
+/** Tools outside the chain. */
+export const SPECIAL_TOOLS: ToolDef[] = [PUTTY];
 
 export interface SkinDef {
   id: string;

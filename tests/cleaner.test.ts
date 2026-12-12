@@ -152,3 +152,80 @@ describe('cleaner with cobwebs and stickers', async () => {
     expect(c.layerDirection('web')).not.toBeNull();
   });
 });
+
+describe('cleaner with cracks', async () => {
+  const { Cleaner } = await import('../src/game/cleaner');
+
+  /** A straight crack along y = 0.3 from x = −0.6 to 0.6 (texels within one texel of the line). */
+  function crackOn(r: Raster) {
+    const S = r.size;
+    const texels: number[] = [];
+    const pts: [number, number, number][] = [];
+    const at: number[] = [];
+    for (let k = 0; k < S * S; k++) {
+      const x = r.pos[k * 3], y = r.pos[k * 3 + 1];
+      if (Math.abs(y - 0.3) < 0.03 && x > -0.6 && x < 0.6) texels.push(k);
+    }
+    for (let x = -0.58; x <= 0.58; x += 0.03) {
+      const k = texels.reduce((b, t) => (Math.hypot(r.pos[t * 3] - x, r.pos[t * 3 + 1] - 0.3) < Math.hypot(r.pos[b * 3] - x, r.pos[b * 3 + 1] - 0.3) ? t : b), texels[0]);
+      pts.push([r.pos[k * 3], r.pos[k * 3 + 1], 0]);
+      at.push(k);
+    }
+    const amount = new Float32Array(S * S);
+    for (const k of texels) amount[k] = 1;
+    return { crack: { pts, texels: Int32Array.from(texels), at: Int32Array.from(at) }, amount };
+  }
+
+  it('rubbing never fills a crack; with the brush owned the item waits for the putty along the line', () => {
+    const r = plate();
+    const c = new Cleaner(r.size);
+    const { crack, amount } = crackOn(r);
+    c.reset(r, itemLayers(item({ dust: 1, crack: 1 })), { crack: amount }, [], [crack]);
+    rubAll(c, r, 3);
+    expect(c.computeProgress()).toBeCloseTo(1 - LAYERS[li('crack')].weight, 2);
+    expect(c.computeProgress()).toBeLessThan(AUTO_FINISH);
+    expect(c.crackAt(0, 0.3, 0, 0.1)).toBe(true);
+    expect(c.crackAt(0, -0.5, 0, 0.1)).toBe(false);
+    // putty dabs off the line fill nothing
+    c.rates.fill(0);
+    c.rates[li('crack')] = 1;
+    for (let x = -0.6; x <= 0.6; x += 0.02) c.dab(x, -0.2, 0, 0.11);
+    c.computeProgress();
+    expect(c.layerDone('crack')).toBe(0);
+    // along the line: filled, the item can finish
+    for (let x = -0.6; x <= 0.6; x += 0.02) c.dab(x, 0.3, 0, 0.11);
+    expect(c.computeProgress()).toBeGreaterThan(0.99);
+    expect(c.gestureDone('crack')).toBe(true);
+    expect(c.crackAt(0, 0.3, 0, 0.1)).toBe(false);
+  });
+
+  it('without the brush (optional) cracks do not count, and the auto-finish fills them', () => {
+    const r = plate();
+    const c = new Cleaner(r.size);
+    const { crack, amount } = crackOn(r);
+    c.reset(r, itemLayers(item({ dust: 1, crack: 1 })), { crack: amount }, [], [crack]);
+    c.optional[li('crack')] = 1;
+    rubAll(c, r, 3);
+    expect(c.computeProgress()).toBeGreaterThan(0.99);
+    c.fillAll(1);
+    c.optional[li('crack')] = 0;
+    c.computeProgress();
+    expect(c.layerDone('crack')).toBe(1);
+  });
+
+  it('the hand path is the unfilled part of the crack, in order', () => {
+    const r = plate();
+    const c = new Cleaner(r.size);
+    const { crack, amount } = crackOn(r);
+    c.reset(r, itemLayers(item({ dust: 1, crack: 1 })), { crack: amount }, [], [crack]);
+    const full = c.crackPath({ x: 0, y: 0, z: 1 })!;
+    expect(full.length).toBe(crack.pts.length);
+    c.rates.fill(0);
+    c.rates[li('crack')] = 1;
+    for (let x = -0.6; x <= 0; x += 0.02) c.dab(x, 0.3, 0, 0.11);
+    const rest = c.crackPath({ x: 0, y: 0, z: 1 })!;
+    expect(rest.length).toBeLessThan(full.length * 0.6);
+    expect(rest.every((p) => p[0] > -0.1)).toBe(true);
+    for (let i = 1; i < rest.length; i++) expect(rest[i][0]).toBeGreaterThan(rest[i - 1][0]);
+  });
+});
