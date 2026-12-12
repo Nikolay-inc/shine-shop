@@ -274,8 +274,96 @@ async function brokenText(page, selector) {
   }, selector);
 }
 
+/** 2.1: no visible text in the HUD, sheets and windows is smaller than the caption threshold (13 px). */
+async function smallText(page, label) {
+  const bad = await page.evaluate(() => {
+    const out = [];
+    const walker = document.createTreeWalker(document.querySelector('#app'), NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement;
+      if (!n.data.trim() || !el || el.closest('#uv-report, canvas')) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || el.closest('.hidden')) continue;
+      const fs = parseFloat(getComputedStyle(el).fontSize);
+      if (fs < 13 - 0.01) out.push(`"${n.data.trim().slice(0, 30)}" ${fs}px`);
+    }
+    return [...new Set(out)];
+  });
+  if (bad.length) failures.push(`[${label}] text under 13 px: ${bad.slice(0, 6).join('; ')}`);
+}
+
+/** 2.1: with a notch and a home indicator (?safe=top,bottom) nothing goes under them. */
+const SAFE = { top: 47, bottom: 34 };
+async function checkSafeArea(page, label) {
+  // a sheet / window still sliding in (slow software GL) is measured where it ends up
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null))));
+  const bad = await page.evaluate(({ top, bottom }) => {
+    const H = document.querySelector('#app').getBoundingClientRect().height;
+    const sel = '#hud .top > *, #goals, #helper-widget, #item-info, #tools, #nav, #toasts > *, #sheet .sheet-head, #sheet-body, #modal .modal-card';
+    const out = [];
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || el.closest('.hidden') || getComputedStyle(el).visibility === 'hidden') continue;
+      if (r.top < top - 0.5 || r.bottom > H - bottom + 0.5) out.push(`${el.id || el.className || el.tagName} ${Math.round(r.top)}…${Math.round(r.bottom)}`);
+    }
+    return out;
+  }, SAFE);
+  if (bad.length) failures.push(`[${label}] under the notch / home indicator (safe ${SAFE.top}/${SAFE.bottom}): ${bad.join('; ')}`);
+}
+
+/** 2.1: reset confirmation and offline windows: text size and safe area; closing the offline one still pays. */
+async function checkOtherWindows(page, label, safe) {
+  await page.click('#btn-stats');
+  await sleep(400);
+  await page.click('[data-action="reset"]');
+  await sleep(400);
+  await shot(page, `${label}-11-confirm.png`);
+  await smallText(page, `${label} confirm`);
+  if (safe) await checkSafeArea(page, `${label} confirm`);
+  await page.click('#confirm-cancel');
+  await sleep(200);
+  await page.click('#sheet-close');
+  await sleep(200);
+  const before = await page.evaluate(() => {
+    const g = window.__shine;
+    g.state.pendingOffline = { coins: 12345, seconds: 9000 };
+    void g.offerOffline();
+    return g.state.stats.coinsOffline;
+  });
+  await page.waitForSelector('#collect-btn', { visible: true });
+  await sleep(400);
+  await shot(page, `${label}-12-offline.png`);
+  await smallText(page, `${label} offline`);
+  if (safe) await checkSafeArea(page, `${label} offline`);
+  await page.click('#modal .modal-x');
+  await sleep(400);
+  const after = await page.evaluate(() => ({ offline: window.__shine.state.stats.coinsOffline, pending: window.__shine.state.pendingOffline }));
+  if (after.offline - before !== 12345 || after.pending) failures.push(`[${label}] closing the offline window by the cross did not collect the reward (${after.offline - before})`);
+}
+
+/** 2.1: the shared window closes by the cross and by a backdrop tap (and resolves as "cancel"). */
+async function checkModalClose(page, label) {
+  const restored = await page.evaluate(() => window.__shine.state.restored);
+  for (const how of ['cross', 'backdrop']) {
+    await page.click('#btn-stats');
+    await sleep(400);
+    await page.click('[data-action="reset"]');
+    await sleep(300);
+    if (how === 'cross') await page.click('#modal .modal-x');
+    else await page.mouse.click(6, 6);
+    await sleep(300);
+    const st = await page.evaluate(() => ({ open: window.__shine.ui.modalOpen, restored: window.__shine.state.restored }));
+    if (st.open) failures.push(`[${label}] confirmation did not close by the ${how}`);
+    if (st.restored !== restored) failures.push(`[${label}] closing the confirmation by the ${how} reset the progress`);
+    if (await page.$('#sheet:not(.hidden)')) await page.click('#sheet-close');
+    await sleep(200);
+  }
+}
+
 /** Б8, Б10, Б11, Б12: shop/helpers cards wrap by words, goals are not cut, album "next" = goal, one new-card notice. */
-async function checkTexts(page, tag) {
+async function checkTexts(page, tag, safe = false) {
+  const hudBad = await brokenText(page, '#helper-widget b, #helper-widget small, #item-info .item-line');
+  if (hudBad.length) failures.push(`[${tag}] hud: ${hudBad.join('; ')}`);
   const goalsBad = await brokenText(page, '#goals .gt span');
   if (goalsBad.length) failures.push(`[${tag}] goals: ${goalsBad.join('; ')}`);
   // a state where locks and long names show up: brush owned, washer and laser locked/affordable mixes
@@ -288,8 +376,19 @@ async function checkTexts(page, tag) {
   for (const sheet of ['shop', 'helpers']) {
     await page.click(`[data-sheet="${sheet}"]`);
     await sleep(300);
+    await smallText(page, `${tag} ${sheet}`);
+    if (safe) await checkSafeArea(page, `${tag} ${sheet}`);
     const bad = await brokenText(page, '#sheet-body .card-main, #sheet-body .card-act');
     if (bad.length) failures.push(`[${tag}] ${sheet} cards: ${bad.join('; ')}`);
+    // buttons and texts stay inside their card (a long price button must not stick out of it)
+    const out = await page.$$eval('#sheet-body .card', (cards) => cards.flatMap((c) => {
+      const r = c.getBoundingClientRect();
+      return [...c.querySelectorAll('*')].filter((e) => {
+        const q = e.getBoundingClientRect();
+        return q.width && (q.left < r.left - 1 || q.right > r.right + 1);
+      }).map((e) => `"${e.textContent.trim().slice(0, 24)}"`);
+    }));
+    if (out.length) failures.push(`[${tag}] ${sheet}: sticks out of its card: ${[...new Set(out)].join('; ')}`);
     const narrow = await page.$$eval('#sheet-body .card-main', (els) => els.filter((e) => e.getBoundingClientRect().width < 120).length);
     if (narrow) failures.push(`[${tag}] ${sheet}: ${narrow} card descriptions squeezed under 120 px`);
     if (sheet === 'shop') {
@@ -305,6 +404,8 @@ async function checkTexts(page, tag) {
   const goalItem = await page.$eval('#goals .goal[data-kind="album"]', (e) => e.dataset.id).catch(() => null);
   await page.click('[data-sheet="album"]');
   await sleep(1500); // silhouette renders async
+  await smallText(page, `${tag} album`);
+  if (safe) await checkSafeArea(page, `${tag} album`);
   const next = await page.$eval('#sheet-body .acard.next', (e) => ({ id: e.dataset.id, text: e.textContent, img: !!e.querySelector('img') })).catch(() => null);
   await page.click('#sheet-close');
   if (goalItem && (!next || next.id !== goalItem)) failures.push(`[${tag}] album next card (${next?.id}) ≠ goal item (${goalItem})`);
@@ -409,7 +510,7 @@ async function checkUvMask(page) {
   return rows;
 }
 
-async function run(browser, vw, vh, tag, full) {
+async function run(browser, vw, vh, tag, full, safe = false) {
   const page = await browser.newPage();
   page.setDefaultTimeout(30_000 * T);
   page.setDefaultNavigationTimeout(60_000 * T);
@@ -424,10 +525,12 @@ async function run(browser, vw, vh, tag, full) {
     }
   });
   step(`${tag}: open`);
-  await page.goto(URL_, { waitUntil: 'load' });
+  await page.goto(safe ? `${URL_}${URL_.includes('?') ? '&' : '?'}safe=${SAFE.top},${SAFE.bottom}` : URL_, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60000 * T });
   step(`${tag}: first item ready`, true);
   await sleep(900);
+  await smallText(page, `${tag} hud`);
+  if (safe) await checkSafeArea(page, `${tag} hud`);
   await shot(page, `${tag}-01-first-run.png`);
   const report = { tag, items: [] };
   const t0 = Date.now();
@@ -440,6 +543,8 @@ async function run(browser, vw, vh, tag, full) {
     await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
     await sleep(500);
     await shot(page, `${tag}-03-before-after.png`);
+    await smallText(page, `${tag} before/after`);
+    if (safe) await checkSafeArea(page, `${tag} before/after`);
     const newLine = await page.$('.new-card');
     // record every toast that appears from now on (they fade out after ~2.7 s)
     await page.evaluate(() => {
@@ -459,7 +564,11 @@ async function run(browser, vw, vh, tag, full) {
     if (!newLine) failures.push(`[${tag}] no "new card" line in the before/after window`);
     if (/Новая карточка/.test(toast)) failures.push(`[${tag}] new card announced twice (toast: ${toast})`);
   }
-  if (!full) await checkTexts(page, tag);
+  if (!full) {
+    await checkTexts(page, tag, safe);
+    await checkModalClose(page, tag);
+    await checkOtherWindows(page, tag, safe);
+  }
   if (full) {
     // give coins to look at shop / helpers / album states, then items with the brush
     await page.evaluate(() => {
@@ -549,7 +658,7 @@ if (isMain) {
   let code = 0;
   try {
     const a = await run(browser, 375, 667, '375x667', true);
-    const b = await run(browser, 430, 932, '430x932', false);
+    const b = await run(browser, 430, 932, '430x932', false, true);
     step('430x932 done', true); await checkNoWebgl();
     step('no-webgl checked');
     console.log(JSON.stringify({ a: { ...a, events: undefined }, b, eventTypes: [...new Set(a.events)] }, null, 2));

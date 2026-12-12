@@ -4,6 +4,7 @@ import {
   rarityById, totalHelperRate, type GameEvent, type GameState, type RarityId,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
+import { Modal } from './modal';
 
 export interface UiActions {
   selectTool(id: string): void;
@@ -54,9 +55,8 @@ export class Ui {
   private hwBarPct = -1;
   private coinsShown = 0;
   private goalsKey = '';
-  private modal!: HTMLElement;
+  private modal!: Modal;
   private el!: Record<'coins' | 'rate' | 'goals' | 'tools' | 'hw' | 'hwTitle' | 'hwSub' | 'hwBar' | 'cursor' | 'shopBtn' | 'helpersBtn' | 'sheetBody', HTMLElement>;
-  private modalResolve: (() => void) | null = null;
 
   constructor(private root: HTMLElement, private a: UiActions, private getState: () => GameState) {
     this.build();
@@ -98,14 +98,13 @@ export class Ui {
         <div class="sheet-head"><h2 id="sheet-title"></h2><button class="icon-btn" id="sheet-close" aria-label="Закрыть">${ICONS.close}</button></div>
         <div id="sheet-body"></div>
       </section>
-      <div id="modal" class="hidden"><div class="modal-card" id="modal-card"></div></div>
       <div id="toasts"></div>
       <div id="loading" class="hidden"><div class="spinner"></div></div>
     `,
     );
     this.helperCanvas = $<HTMLCanvasElement>('#helper-widget canvas', this.root);
     this.helperCtx = this.helperCanvas.getContext('2d')!;
-    this.modal = $('#modal', this.root);
+    this.modal = new Modal(this.root);
     this.el = {
       coins: $('#coins', this.root),
       rate: $('#rate', this.root),
@@ -145,7 +144,7 @@ export class Ui {
   }
 
   get modalOpen() {
-    return !this.modal.classList.contains('hidden');
+    return this.modal.isOpen;
   }
 
   // ---------- HUD ----------
@@ -390,86 +389,55 @@ export class Ui {
     setTimeout(() => el.remove(), 2700);
   }
 
-  // ---------- modals ----------
-
-  private openModal(html: string, cls = ''): HTMLElement {
-    const m = $('#modal', this.root);
-    const card = $('#modal-card', this.root);
-    card.className = `modal-card ${cls}`;
-    card.innerHTML = html;
-    m.classList.remove('hidden');
-    return card;
-  }
+  // ---------- modals (one window component: src/ui/modal.ts) ----------
 
   closeModal() {
-    $('#modal', this.root).classList.add('hidden');
-    const r = this.modalResolve;
-    this.modalResolve = null;
-    r?.();
+    this.modal.close(null);
   }
 
-  /** "До/после" card with price; resolves when the player taps "Продать". */
-  showFinish(opts: { before: string; after: string; name: string; rarity: RarityId; golden: boolean; price: number; isNew: boolean }): Promise<void> {
+  /** "До/после" card with price; resolves when the player taps "Продать" (no cross: the item has to be sold). */
+  async showFinish(opts: { before: string; after: string; name: string; rarity: RarityId; golden: boolean; price: number; isNew: boolean }): Promise<void> {
     const r = rarityById(opts.rarity);
-    const card = this.openModal(
-      `
-      <div class="finish-title">${opts.golden ? '✦ Золотая находка! ✦' : 'Как новенькая!'}</div>
-      <div class="finish-name">${opts.name} <span class="badge" style="background:${opts.golden ? 'linear-gradient(90deg,#ffd84d,#ffb627)' : r.color}">${opts.golden ? '×5' : r.name}</span></div>
-      <div class="ba">
-        <figure><img src="${opts.before}" alt="до"/><figcaption>До</figcaption></figure>
-        <div class="ba-arrow">→</div>
-        <figure><img src="${opts.after}" alt="после"/><figcaption>После</figcaption></figure>
-      </div>
-      ${opts.isNew ? `<div class="new-card">${ICONS.album} Новая карточка в альбоме!</div>` : ''}
-      <button class="btn primary big" id="sell-btn">Продать <span class="ico">${ICONS.coin}</span>${fmt(opts.price)}</button>
-    `,
-      `finish ${opts.golden ? 'golden' : ''}`,
-    );
-    return new Promise((resolve) => {
-      this.modalResolve = resolve;
-      $('#sell-btn', card).addEventListener('click', () => this.closeModal(), { once: true });
+    await this.modal.open({
+      cls: `finish ${opts.golden ? 'golden' : ''}`,
+      closable: false,
+      title: opts.golden ? '✦ Золотая находка! ✦' : 'Как новенькая!',
+      subtitle: `${opts.name} <span class="badge" style="background:${opts.golden ? 'linear-gradient(90deg,#ffd84d,#ffb627)' : r.color}">${opts.golden ? '×5' : r.name}</span>`,
+      body: `
+        <div class="ba">
+          <figure><img src="${opts.before}" alt="до"/><figcaption>До</figcaption></figure>
+          <div class="ba-arrow">→</div>
+          <figure><img src="${opts.after}" alt="после"/><figcaption>После</figcaption></figure>
+        </div>
+        ${opts.isNew ? `<div class="new-card">${ICONS.album} Новая карточка в альбоме!</div>` : ''}`,
+      buttons: [{ id: 'sell-btn', kind: 'primary', big: true, html: `Продать <span class="ico">${ICONS.coin}</span>${fmt(opts.price)}` }],
     });
   }
 
-  showOffline(coins: number, seconds: number): Promise<void> {
-    const card = this.openModal(
-      `
-      <div class="offline-ico">${ICONS.helper}</div>
-      <div class="finish-title">Пока тебя не было</div>
-      <div class="offline-sum"><span class="ico">${ICONS.coin}</span>+${fmt(coins)} монет</div>
-      <p class="muted">Помощники работали ${fmtDuration(Math.min(seconds, 7200))}${seconds > 7200 ? ' (максимум 2 часа)' : ''}</p>
-      <button class="btn primary big" id="collect-btn">Забрать</button>
-    `,
-      'offline',
-    );
-    return new Promise((resolve) => {
-      this.modalResolve = resolve;
-      $('#collect-btn', card).addEventListener('click', () => this.closeModal(), { once: true });
+  /** Offline reward; resolves on "Забрать" or when closed — either way the reward is collected, never lost. */
+  async showOffline(coins: number, seconds: number): Promise<void> {
+    await this.modal.open({
+      cls: 'offline',
+      image: ICONS.helper,
+      title: 'Пока тебя не было',
+      body: `<div class="offline-sum"><span class="ico">${ICONS.coin}</span>+${fmt(coins)} монет</div>
+        <p class="modal-text">Помощники работали ${fmtDuration(Math.min(seconds, 7200))}${seconds > 7200 ? ' (максимум 2 часа)' : ''}</p>`,
+      buttons: [{ id: 'collect-btn', kind: 'primary', big: true, html: 'Забрать' }],
     });
   }
 
-  /** Game-styled confirmation dialog; resolves true for OK. */
-  confirm(o: { title: string; text: string; ok: string; cancel: string }): Promise<boolean> {
-    const card = this.openModal(
-      `
-      <div class="finish-title">${o.title}</div>
-      <p class="muted">${o.text}</p>
-      <div class="confirm-actions">
-        <button class="btn" id="confirm-cancel">${o.cancel}</button>
-        <button class="btn danger" id="confirm-ok">${o.ok}</button>
-      </div>
-    `,
-      'confirm',
-    );
-    return new Promise((resolve) => {
-      let result = false;
-      this.modalResolve = () => resolve(result);
-      $('#confirm-ok', card).addEventListener('click', () => {
-        result = true;
-        this.closeModal();
-      }, { once: true });
-      $('#confirm-cancel', card).addEventListener('click', () => this.closeModal(), { once: true });
+  /** Game-styled confirmation dialog; resolves true for OK, false for cancel, the cross or a backdrop tap. */
+  async confirm(o: { title: string; text: string; ok: string; cancel: string }): Promise<boolean> {
+    const r = await this.modal.open({
+      cls: 'confirm',
+      title: o.title,
+      text: o.text,
+      buttons: [
+        { id: 'confirm-cancel', html: o.cancel },
+        { id: 'confirm-ok', kind: 'danger', html: o.ok },
+      ],
     });
+    return r === 'confirm-ok';
   }
 
   /** "Restoring the picture…" while the WebGL context is lost. */
