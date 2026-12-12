@@ -12,6 +12,12 @@ export const ICONS = {
   lock: svg('<rect x="12" y="21" width="24" height="18" rx="3" fill="currentColor"/><path d="M17 21v-5a7 7 0 0114 0v5" stroke="currentColor" stroke-width="4" fill="none"/>'),
   close: svg('<path d="M14 14l20 20M34 14L14 34" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>'),
   sparkle: svg('<path d="M24 4l4 16 16 4-16 4-4 16-4-16-16-4 16-4z" fill="currentColor"/>'),
+  /** Shine (the second currency): a golden four-point star. */
+  shine: svg('<path d="M24 3l5 16 16 5-16 5-5 16-5-16-16-5 16-5z" fill="#ffd84d" stroke="#b9861a" stroke-width="2.5" stroke-linejoin="round"/><path d="M24 13l2 9" stroke="#fff6c8" stroke-width="2.5" stroke-linecap="round"/>'),
+  /** Tabs: workshop (brush), antique store (awning), profile (person). */
+  workshop: svg('<rect x="21" y="5" width="6" height="20" rx="3" fill="currentColor"/><path d="M14 25h20v6H14z" fill="currentColor"/><path d="M15 31h18l-2 12H17z" fill="currentColor"/><path d="M20 34v7M24 34v7M28 34v7" stroke="#fff4e3" stroke-width="2"/>'),
+  store: svg('<path d="M6 18l4-10h28l4 10z" fill="currentColor"/><path d="M6 18a4.5 4.5 0 009 0 4.5 4.5 0 009 0 4.5 4.5 0 009 0 4.5 4.5 0 009 0" fill="currentColor" stroke="#fff4e3" stroke-width="2"/><rect x="9" y="24" width="30" height="17" rx="2" fill="currentColor"/><rect x="14" y="29" width="8" height="12" rx="1" fill="#fff4e3"/><rect x="26" y="29" width="9" height="7" rx="1" fill="#fff4e3"/>'),
+  profile: svg('<circle cx="24" cy="16" r="9" fill="currentColor"/><path d="M7 42c1-9 8-14 17-14s16 5 17 14z" fill="currentColor"/>'),
   hand: svg(
     '<path d="M26 58c-6 0-10-3-13-8l-8-13c-1.5-2.5 1-5 3.5-4l6 4V12a4 4 0 018 0v16-4a4 4 0 018 0v4-2a4 4 0 018 0v3a4 4 0 018 0v13c0 10-7 18-17 18z" fill="#fff" stroke="#3b2616" stroke-width="3" stroke-linejoin="round"/>',
     '0 0 64 64',

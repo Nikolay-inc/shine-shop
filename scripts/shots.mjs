@@ -301,7 +301,7 @@ async function checkSafeArea(page, label) {
   await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null))));
   const bad = await page.evaluate(({ top, bottom }) => {
     const H = document.querySelector('#app').getBoundingClientRect().height;
-    const sel = '#hud .top > *, #goals, #helper-widget, #item-info, #tools, #nav, #toasts > *, #sheet .sheet-head, #sheet-body, #modal .modal-card';
+    const sel = '#hud .top > *, #goals, #helper-widget, #item-info, #tools, #nav, #tabs button, #toasts > *, #sheet .sheet-head, #sheet-body, #screen .screen-panel, #modal .modal-card';
     const out = [];
     for (const el of document.querySelectorAll(sel)) {
       const r = el.getBoundingClientRect();
@@ -315,7 +315,7 @@ async function checkSafeArea(page, label) {
 
 /** 2.1: reset confirmation and offline windows: text size and safe area; closing the offline one still pays. */
 async function checkOtherWindows(page, label, safe) {
-  await page.click('#btn-stats');
+  await page.click('[data-tab="profile"]');
   await sleep(400);
   await page.click('[data-action="reset"]');
   await sleep(400);
@@ -324,7 +324,7 @@ async function checkOtherWindows(page, label, safe) {
   if (safe) await checkSafeArea(page, `${label} confirm`);
   await page.click('#confirm-cancel');
   await sleep(200);
-  await page.click('#sheet-close');
+  await page.click('[data-tab="workshop"]');
   await sleep(200);
   const before = await page.evaluate(() => {
     const g = window.__shine;
@@ -343,11 +343,63 @@ async function checkOtherWindows(page, label, safe) {
   if (after.offline - before !== 12345 || after.pending) failures.push(`[${label}] closing the offline window by the cross did not collect the reward (${after.offline - before})`);
 }
 
+/**
+ * 2.4: tabs. Another tab pauses WebGL rendering (same canvas and context, no re-creation), does not count as active
+ * cleaning time, and helpers keep earning; the workshop resumes rendering. Each screen: text size and safe area.
+ */
+async function checkTabs(page, tag, safe) {
+  const info = () => page.evaluate(() => {
+    const d = window.__shine.debugInfo();
+    return { renders: d.renders, active: d.itemActiveSeconds, coins: window.__shine.state.economy.coins, tab: d.tab, sameCanvas: window.__canvas0 === document.querySelector('#app canvas'), lost: d.contextLost };
+  });
+  await page.evaluate(() => {
+    const g = window.__shine;
+    g.state.helpers.bench = Math.max(g.state.helpers.bench, 6);
+    g.ui.refresh();
+    window.__canvas0 = document.querySelector('#app canvas');
+  });
+  await page.click('[data-tab="store"]');
+  await sleep(500);
+  const a = await info();
+  await sleep(2500 * Math.min(T, 2));
+  const b = await info();
+  if (a.tab !== 'store') failures.push(`[${tag}] store tab did not open (${a.tab})`);
+  if (b.renders - a.renders > 1) failures.push(`[${tag}] workshop kept rendering behind the store tab (${b.renders - a.renders} frames)`);
+  if (b.active - a.active > 0.05) failures.push(`[${tag}] the store tab counted as active cleaning (+${(b.active - a.active).toFixed(2)} s)`);
+  if (!(b.coins > a.coins)) failures.push(`[${tag}] helpers stopped earning on the store tab (${a.coins} → ${b.coins})`);
+  if (await page.$eval('#tools', (e) => e.offsetParent !== null)) failures.push(`[${tag}] workshop HUD visible on the store tab`);
+  for (const tab of ['store', 'collection', 'profile']) {
+    await page.click(`[data-tab="${tab}"]`);
+    await sleep(400);
+    await shot(page, `${tag}-tab-${tab}.png`);
+    await smallText(page, `${tag} ${tab}`);
+    if (safe) await checkSafeArea(page, `${tag} ${tab}`);
+    const bad = await brokenText(page, '#tabs span, #screen-title');
+    if (bad.length) failures.push(`[${tag}] ${tab}: ${bad.join('; ')}`);
+  }
+  const selected = await page.$$eval('#tabs [aria-selected="true"]', (l) => l.map((e) => e.dataset.tab));
+  if (selected.join() !== 'profile') failures.push(`[${tag}] tab selection did not follow (${selected})`);
+  await page.click('[data-tab="collection"]');
+  await sleep(300);
+  if ((await page.$$eval('#screen-body .acard', (l) => l.length)) !== 26) failures.push(`[${tag}] collection tab does not show 26 cards`);
+  await page.click('[data-tab="profile"]');
+  await sleep(300);
+  if (!(await page.$('#screen-body table.stats')) || !(await page.$('#screen-body [data-action="reset"]'))) failures.push(`[${tag}] profile tab has no statistics / reset`);
+  await page.click('[data-tab="workshop"]');
+  await sleep(700);
+  const c = await info();
+  await sleep(500);
+  const d = await info();
+  if (d.renders <= c.renders) failures.push(`[${tag}] workshop did not resume rendering`);
+  if (!d.sameCanvas || d.lost) failures.push(`[${tag}] switching tabs re-created the WebGL canvas`);
+  if (await page.$eval('#tools', (e) => e.offsetParent === null)) failures.push(`[${tag}] workshop HUD hidden after coming back`);
+}
+
 /** 2.1: the shared window closes by the cross and by a backdrop tap (and resolves as "cancel"). */
 async function checkModalClose(page, label) {
   const restored = await page.evaluate(() => window.__shine.state.restored);
   for (const how of ['cross', 'backdrop']) {
-    await page.click('#btn-stats');
+    await page.click('[data-tab="profile"]');
     await sleep(400);
     await page.click('[data-action="reset"]');
     await sleep(300);
@@ -357,7 +409,7 @@ async function checkModalClose(page, label) {
     const st = await page.evaluate(() => ({ open: window.__shine.ui.modalOpen, restored: window.__shine.state.restored }));
     if (st.open) failures.push(`[${label}] confirmation did not close by the ${how}`);
     if (st.restored !== restored) failures.push(`[${label}] closing the confirmation by the ${how} reset the progress`);
-    if (await page.$('#sheet:not(.hidden)')) await page.click('#sheet-close');
+    await page.click('[data-tab="workshop"]');
     await sleep(200);
   }
 }
@@ -404,12 +456,12 @@ async function checkTexts(page, tag, safe = false) {
   }
   // album "next" card names the same item as the goal
   const goalItem = await page.$eval('#goals .goal[data-kind="album"]', (e) => e.dataset.id).catch(() => null);
-  await page.click('[data-sheet="album"]');
+  await page.click('[data-tab="collection"]');
   await sleep(1500); // silhouette renders async
   await smallText(page, `${tag} album`);
   if (safe) await checkSafeArea(page, `${tag} album`);
-  const next = await page.$eval('#sheet-body .acard.next', (e) => ({ id: e.dataset.id, text: e.textContent, img: !!e.querySelector('img') })).catch(() => null);
-  await page.click('#sheet-close');
+  const next = await page.$eval('#screen-body .acard.next', (e) => ({ id: e.dataset.id, text: e.textContent, img: !!e.querySelector('img') })).catch(() => null);
+  await page.click('[data-tab="workshop"]');
   if (goalItem && (!next || next.id !== goalItem)) failures.push(`[${tag}] album next card (${next?.id}) ≠ goal item (${goalItem})`);
   if (next && !/через \d+ предмет/.test(next.text)) failures.push(`[${tag}] album next card has no "через N предметов"`);
   if (next && !next.img) failures.push(`[${tag}] album next card has no silhouette`);
@@ -468,7 +520,7 @@ async function checkReset(page) {
     void dlg.dismiss();
   };
   page.on('dialog', onDialog);
-  await page.click('#btn-stats');
+  await page.click('[data-tab="profile"]');
   await sleep(400);
   await page.click('[data-action="reset"]');
   await sleep(300);
@@ -607,6 +659,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
   }
   if (!full) {
     await checkTexts(page, tag, safe);
+    await checkTabs(page, tag, safe);
     await checkModalClose(page, tag);
     await checkOtherWindows(page, tag, safe);
   }
@@ -635,18 +688,18 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     }
     step('items cleaned', true); await checkTimeAndSessions(page);
     step('time/sessions checked'); await checkSheetsAndQuality(page);
-    step('sheets/quality checked', true); await checkTexts(page, tag);
+    step('sheets/quality checked', true); await checkTexts(page, tag); await checkTabs(page, tag, false);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step('widget overlap checked (26 items)', true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked');
-    await page.click('[data-sheet="album"]');
+    await page.click('[data-tab="collection"]');
     await sleep(400);
     await shot(page, `${tag}-08-album.png`);
-    await page.click('#sheet-close');
-    await page.click('#btn-stats');
+    await page.click('[data-tab="profile"]');
     await sleep(400);
     await shot(page, `${tag}-09-stats.png`);
-    await page.click('#sheet-close');
+    await page.click('[data-tab="workshop"]');
+    await sleep(300);
     // leave the game (session_end + save), then pretend it happened 3 hours ago
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     await page.evaluate(() => {

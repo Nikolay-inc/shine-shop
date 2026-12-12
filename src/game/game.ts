@@ -7,7 +7,7 @@ import {
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
 } from '../core';
 import { Sound } from '../audio/sound';
-import { Ui } from '../ui/ui';
+import { Ui, type TabId, type UiActions } from '../ui/ui';
 import { fmtDec, fmtDuration, fmtNum, t, tk } from '../i18n';
 import { showWebglScreen } from '../ui/fatal';
 import { BRUSH_SCALE, DAB } from './brush';
@@ -61,6 +61,8 @@ export class Game {
   private resetting = false;
   private finishT = 0;
   private sheetOpen = false;
+  /** Another tab (store / collection / profile) is in front: no rendering, no cleaning, no active time. */
+  private away = false;
   /** Rolling FPS for the stats screen / tests. */
   fps = 60;
   private frames = 0;
@@ -98,7 +100,7 @@ export class Game {
     this.fx = new Fx(fxc);
     this.ui = new Ui(this.root, this.uiActions(), () => this.state);
     this.input = new Input(gl, {
-      enabled: () => this.phase === 'clean' && !this.sheetOpen && !this.ui.modalOpen,
+      enabled: () => this.phase === 'clean' && !this.sheetOpen && !this.away && !this.ui.modalOpen,
       hitsItem: (x, y) => !!this.stage.pick(x, y),
       cleanStart: (x, y) => this.cleanStart(x, y),
       cleanMove: (x0, y0, x1, y1) => this.cleanMove(x0, y0, x1, y1),
@@ -173,7 +175,7 @@ export class Game {
     void this.factory.build(itemById(itemId)).then(({ item }) => {
       this.silhouettes.set(itemId, this.stage.silhouette(item.meshes, item.box));
       for (const m of item.meshes) (m.material as THREE.Material).dispose();
-      this.ui.rerenderSheet('album');
+      this.ui.rerenderCollection();
     });
     return null;
   }
@@ -338,6 +340,9 @@ export class Game {
       audio: this.sound.state,
       pendingOffline: this.state.pendingOffline?.coins ?? 0,
       contextLost: this.stage.contextLost,
+      tab: this.ui.tab,
+      /** WebGL frames drawn so far (stays still while another tab is in front). */
+      renders: this.stage.renderer.info.render.frame,
     };
   }
 
@@ -400,7 +405,7 @@ export class Game {
 
   // ---------- economy actions ----------
 
-  private uiActions() {
+  private uiActions(): UiActions {
     return {
       selectTool: (id: string) => {
         this.state.tool = id;
@@ -466,6 +471,17 @@ export class Game {
         location.reload();
       },
       silhouette: (id: string) => this.silhouette(id),
+      tabChanged: (tab: TabId) => {
+        this.away = tab !== 'workshop';
+        if (this.away) {
+          this.input.cancel();
+          this.sound.stopScrub();
+          this.fx.beam = null;
+          this.ui.showHint(false);
+        }
+        // the store / collection / profile screens are HTML over the paused canvas: no fps window spans the pause
+        this.qWin.hidden = true;
+      },
       sheetChanged: (open: boolean) => {
         this.sheetOpen = open;
         if (open) this.input.cancel();
@@ -579,7 +595,7 @@ export class Game {
     if (c.playSeconds > 0) {
       this.state.stats.playSeconds += c.playSeconds;
       const cur = this.state.current;
-      if (cur && isCleaningActive(this.phase, this.sheetOpen, this.ui.modalOpen, document.hidden)) {
+      if (cur && isCleaningActive(this.phase, this.sheetOpen || this.away, this.ui.modalOpen, document.hidden)) {
         cur.activeSeconds = (cur.activeSeconds ?? 0) + c.playSeconds;
       }
     }
@@ -592,6 +608,11 @@ export class Game {
   /** Coin pops for helper payouts; many at once (after a pause) become one pop. */
   private payHelpers(pays: readonly { id: string; coins: number }[]) {
     if (!pays.length) return;
+    if (this.away) {
+      // the widget is hidden behind another tab: just the coin counter in the header
+      this.ui.refreshLight();
+      return;
+    }
     const w = this.root.querySelector('#helper-widget')!.getBoundingClientRect();
     const r = this.root.getBoundingClientRect();
     const x = w.left - r.left + w.width / 2, y = w.top - r.top + 30;
@@ -667,6 +688,15 @@ export class Game {
       this.qWin.hidden = false;
     }
 
+    if (this.away) {
+      // another tab: the WebGL context and the item stay as they are, only rendering pauses; helpers keep earning
+      // (credit above) and the coin counter in the header stays live
+      this.qWin.hidden = true;
+      this.ui.refreshCoins();
+      this.tickSave(dt);
+      return;
+    }
+
     this.ui.drawHelper(dt);
 
     // cleaning: scrub-in-place while holding, sound by finger speed, progress
@@ -727,12 +757,16 @@ export class Game {
     this.stage.render();
     this.fx.update(dt);
 
+    this.tickSave(dt);
+  };
+
+  private tickSave(dt: number) {
     this.saveTimer += dt;
     if (this.saveTimer > 5) {
       this.saveTimer = 0;
       this.save();
     }
-  };
+  }
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

@@ -1,4 +1,5 @@
-// HTML/CSS interface over the canvas: HUD, goals, helper widget, sheets (shop, helpers, album, stats), modals.
+// HTML/CSS interface over the canvas: HUD, goals, helper widget, tabs (workshop / store / collection / profile),
+// sheets on the workshop (shop, helpers), modals.
 import {
   HELPERS, ITEMS, RARITIES, SKINS, TOOLS, albumCount, goals, helperCost, helperCycle, helperRate, nextLockedItem,
   rarityById, totalHelperRate, type GameEvent, type GameState, type RarityId,
@@ -20,11 +21,16 @@ export interface UiActions {
   statsData(): { rows: [string, string][]; counts: [string, number][]; events: GameEvent[] };
   resetProgress(): void;
   sheetChanged(open: boolean): void;
+  /** Another tab is in front of the workshop (the game pauses rendering and active time; helpers keep working). */
+  tabChanged(tab: TabId): void;
   /** Dark silhouette (data URL) of an item for the album's "next" card; null until it is rendered. */
   silhouette(itemId: string): string | null;
 }
 
-type SheetKind = 'shop' | 'helpers' | 'album' | 'stats';
+type SheetKind = 'shop' | 'helpers';
+export type TabId = 'workshop' | 'store' | 'collection' | 'profile';
+export const TABS: readonly TabId[] = ['workshop', 'store', 'collection', 'profile'];
+const TAB_ICON: Record<TabId, string> = { workshop: ICONS.workshop, store: ICONS.store, collection: ICONS.album, profile: ICONS.profile };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 
@@ -38,6 +44,9 @@ const nm = (kind: 'item' | 'tool' | 'tool_short' | 'tool_gen' | 'skin' | 'helper
 
 export class Ui {
   private sheet: SheetKind | null = null;
+  /** The tab in front; everything but the workshop is an HTML screen over the paused canvas. */
+  tab: TabId = 'workshop';
+  private screenStamp = '';
   private sheetStamp = '';
   /** How many times the open sheet was fully re-rendered (e2e asserts it stays low while coins tick). */
   sheetRenders = 0;
@@ -48,7 +57,7 @@ export class Ui {
   private coinsShown = 0;
   private goalsKey = '';
   private modal!: Modal;
-  private el!: Record<'coins' | 'rate' | 'goals' | 'tools' | 'hw' | 'hwTitle' | 'hwSub' | 'hwBar' | 'cursor' | 'shopBtn' | 'helpersBtn' | 'sheetBody', HTMLElement>;
+  private el!: Record<'coins' | 'rate' | 'shine' | 'goals' | 'tools' | 'hw' | 'hwTitle' | 'hwSub' | 'hwBar' | 'cursor' | 'shopBtn' | 'helpersBtn' | 'sheetBody', HTMLElement>;
 
   constructor(private root: HTMLElement, private a: UiActions, private getState: () => GameState) {
     this.build();
@@ -60,27 +69,34 @@ export class Ui {
       `
       <div id="hud">
         <header class="top">
-          <div class="pill coins" id="coins-pill"><span class="ico">${ICONS.coin}</span><b id="coins">0</b><small id="rate"></small></div>
+          <div class="wallet">
+            <div class="pill coins" id="coins-pill" aria-label="${t('hud.coins')}"><span class="ico">${ICONS.coin}</span><b id="coins">0</b><small id="rate"></small></div>
+            <div class="pill shine" id="shine-pill" aria-label="${t('hud.shine')}"><span class="ico">${ICONS.shine}</span><b id="shine">0</b></div>
+          </div>
           <div class="top-actions">
             <button class="icon-btn" id="btn-sound" aria-label="${t('hud.sound')}"></button>
-            <button class="icon-btn" id="btn-stats" aria-label="${t('hud.stats')}">${ICONS.stats}</button>
           </div>
         </header>
-        <div id="goals"></div>
-        <button id="helper-widget" aria-label="${t('hud.helpers')}">
+        <div id="goals" class="ws"></div>
+        <button id="helper-widget" class="ws" aria-label="${t('hud.helpers')}">
           <canvas width="128" height="96"></canvas>
           <div class="hw-text"><b id="hw-title"></b><small id="hw-sub"></small></div>
           <div class="bar"><i id="hw-bar"></i></div>
         </button>
-        <div id="item-info">
+        <div id="item-info" class="ws">
           <div class="item-line"><span id="item-name"></span><span id="item-badge" class="badge"></span></div>
           <div class="progress"><i id="progress-fill"></i><span id="progress-text">0%</span></div>
         </div>
-        <div id="tools"></div>
-        <nav id="nav">
+        <div id="tools" class="ws"></div>
+        <nav id="nav" class="ws">
           <button data-sheet="shop">${ICONS.shop}<span>${t('nav.shop')}</span></button>
           <button data-sheet="helpers">${ICONS.helper}<span>${t('nav.helpers')}</span></button>
-          <button data-sheet="album">${ICONS.album}<span>${t('nav.album')}</span><em id="album-count"></em></button>
+        </nav>
+        <section id="screen" class="hidden" aria-labelledby="screen-title">
+          <div class="screen-panel"><h2 id="screen-title"></h2><div id="screen-body"></div></div>
+        </section>
+        <nav id="tabs" role="tablist">
+          ${TABS.map((id) => `<button role="tab" data-tab="${id}" aria-selected="${id === 'workshop'}">${TAB_ICON[id]}<span>${t(`tab.${id}`)}</span>${id === 'collection' ? '<em id="album-count"></em>' : ''}</button>`).join('')}
         </nav>
       </div>
       <div id="cursor"></div>
@@ -99,6 +115,7 @@ export class Ui {
     this.modal = new Modal(this.root);
     this.el = {
       coins: $('#coins', this.root),
+      shine: $('#shine', this.root),
       rate: $('#rate', this.root),
       goals: $('#goals', this.root),
       tools: $('#tools', this.root),
@@ -113,10 +130,13 @@ export class Ui {
     };
     this.el.goals.addEventListener('click', (e) => {
       const g = (e.target as HTMLElement).closest<HTMLElement>('.goal');
-      if (g) this.openSheet(g.dataset.kind === 'album' ? 'album' : g.dataset.kind === 'helper' ? 'helpers' : 'shop');
+      if (!g) return;
+      if (g.dataset.kind === 'album') this.setTab('collection');
+      else this.openSheet(g.dataset.kind === 'helper' ? 'helpers' : 'shop');
     });
     $('#btn-sound', this.root).addEventListener('click', () => this.a.toggleSound());
-    $('#btn-stats', this.root).addEventListener('click', () => this.openSheet('stats'));
+    this.root.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.addEventListener('click', () => this.setTab(b.dataset.tab as TabId)));
+    $('#screen-body', this.root).addEventListener('click', (e) => this.onSheetClick(e));
     $('#helper-widget', this.root).addEventListener('click', () => this.openSheet('helpers'));
     $('#sheet-close', this.root).addEventListener('click', () => this.closeSheet());
     $('#sheet-backdrop', this.root).addEventListener('click', () => this.closeSheet());
@@ -189,6 +209,7 @@ export class Ui {
     const s = this.getState();
     this.coinsShown = s.economy.coins;
     this.el.coins.textContent = fmt(s.economy.coins);
+    this.el.shine.textContent = fmt(s.economy.shine);
     const rate = totalHelperRate(s.helpers);
     const rateText = rate > 0 ? t('hud.rate', { rate: fmtRate(rate) }) : '';
     this.el.rate.textContent = rateText;
@@ -462,9 +483,49 @@ export class Ui {
     this.a.sheetChanged(false);
   }
 
-  /** Re-renders the open sheet if it is `kind` (e.g. the album when a silhouette becomes ready). */
-  rerenderSheet(kind: SheetKind) {
-    if (this.sheet === kind) this.renderSheet(true);
+  /** Re-renders the collection screen if it is in front (e.g. when a silhouette becomes ready). */
+  rerenderCollection() {
+    if (this.tab === 'collection') this.renderScreen(true);
+  }
+
+  // ---------- tabs ----------
+
+  /** Switches the tab: the workshop HUD hides, a screen shows over the paused canvas; sheets close. */
+  setTab(tab: TabId) {
+    if (this.sheet) this.closeSheet();
+    const changed = tab !== this.tab;
+    this.tab = tab;
+    $('#hud', this.root).classList.toggle('away', tab !== 'workshop');
+    this.root.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+    $('#screen', this.root).classList.toggle('hidden', tab === 'workshop');
+    if (tab !== 'workshop') {
+      $('#screen', this.root).dataset.screen = tab;
+      this.renderScreen(true);
+      if (changed) $('#screen-body', this.root).scrollTop = 0;
+    }
+    if (changed) this.a.tabChanged(tab);
+  }
+
+  private renderScreen(force: boolean) {
+    const s = this.getState();
+    const tab = this.tab;
+    const stamp = JSON.stringify([tab, tab === 'collection' ? [s.album, s.restored] : 0]);
+    if (!force && stamp === this.screenStamp) return;
+    this.screenStamp = stamp;
+    $('#screen-title', this.root).textContent = t(`tab.${tab}`);
+    $('#screen-body', this.root).innerHTML =
+      tab === 'collection' ? this.albumHtml(s) : tab === 'profile' ? this.profileHtml() : tab === 'store' ? this.storeHtml() : '';
+  }
+
+  /** Antique store: a placeholder until stage 5 (halls, furniture, orders). */
+  private storeHtml(): string {
+    return `<div class="stub"><div class="stub-ico">${ICONS.store}</div><p>${t('store.soon')}</p></div>`;
+  }
+
+  /** Profile: name / language / volume come in later steps; statistics moved here from the header. */
+  private profileHtml(): string {
+    return `<div class="stub"><div class="stub-ico">${ICONS.profile}</div><p>${t('profile.soon')}</p></div>
+      <h3>${t('sheet.stats')}</h3>${this.statsHtml()}`;
   }
 
   private renderSheet(force: boolean) {
@@ -472,16 +533,14 @@ export class Ui {
     const kind = this.sheet!;
     // re-render only when something relevant changed (avoids flicker while helpers earn)
     // the set of actions: owned / selected / levels (affordability changes are applied in place, see updatePriceButtons)
-    const stamp = JSON.stringify([kind, s.toolsOwned, s.tool, s.skin, s.skinsOwned, s.helpers, kind === 'album' ? [s.album, s.restored] : 0]);
+    const stamp = JSON.stringify([kind, s.toolsOwned, s.tool, s.skin, s.skinsOwned, s.helpers]);
     if (!force && stamp === this.sheetStamp) return;
-    // keep stats static while open (it is a snapshot; copy button reads fresh data)
-    if (!force && kind === 'stats') return;
     this.sheetStamp = stamp;
     this.sheetRenders++;
     $('#sheet-title', this.root).textContent = t(`sheet.${kind}`);
     const body = $('#sheet-body', this.root);
     const scroll = body.scrollTop;
-    body.innerHTML = kind === 'shop' ? this.shopHtml(s) : kind === 'helpers' ? this.helpersHtml(s) : kind === 'album' ? this.albumHtml(s) : this.statsHtml();
+    body.innerHTML = kind === 'shop' ? this.shopHtml(s) : this.helpersHtml(s);
     body.scrollTop = scroll;
   }
 

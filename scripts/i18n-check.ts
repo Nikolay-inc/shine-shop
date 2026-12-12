@@ -67,9 +67,13 @@ async function audit(page: Page, label: string): Promise<string[]> {
 }
 
 async function openSheet(page: Page, sheet: string) {
-  if (sheet === 'stats') await page.click('#btn-stats');
-  else await page.click(`[data-sheet="${sheet}"]`);
+  await page.click(`[data-sheet="${sheet}"]`);
   await sleep(400);
+}
+
+async function openTab(page: Page, tab: string) {
+  await page.click(`[data-tab="${tab}"]`);
+  await sleep(300);
 }
 
 async function closeSheet(page: Page) {
@@ -104,18 +108,23 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   });
   await sleep(300);
   out.push(...(await audit(page, `${lang} hud (helper, goals)`)));
-  for (const sheet of ['shop', 'helpers', 'album', 'stats']) {
+  for (const sheet of ['shop', 'helpers']) {
     await openSheet(page, sheet);
     out.push(...(await audit(page, `${lang} ${sheet}`)));
-    if (sheet !== 'stats') await closeSheet(page);
+    await closeSheet(page);
   }
-  // reset confirmation (from the stats sheet)
+  // tabs: store and profile placeholders, the collection, statistics in the profile
+  for (const tab of ['store', 'collection', 'profile']) {
+    await openTab(page, tab);
+    out.push(...(await audit(page, `${lang} ${tab}`)));
+  }
+  // reset confirmation (from the profile)
   await page.click('[data-action="reset"]');
   await sleep(400);
   out.push(...(await audit(page, `${lang} confirm`)));
   await page.click('#confirm-cancel');
   await sleep(200);
-  await closeSheet(page);
+  await openTab(page, 'workshop');
   // offline window
   await page.evaluate(() => {
     const g = (window as any).__shine;
