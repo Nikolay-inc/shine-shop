@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GOLDEN_EVERY, HELPERS, TOOLS, addPendingOffline, collectPendingOffline, itemById, nextLockedItem, buyHelper, buySkin, buyTool, collectOffline, completeItem, createState, currentPrice, drawGolden,
+  GOLDEN_EVERY, addPendingOffline, collectPendingOffline, itemById, nextLockedItem, buyHelper, buySkin, buyTool, collectOffline, completeItem, createState, currentPrice, drawGolden,
   goals, helperById, helperCycle, sellCurrent, startNextItem, tickHelpers,
 } from '../src/core';
 
@@ -140,25 +140,22 @@ describe('pending offline reward (Б14)', () => {
 });
 
 describe('goals', () => {
-  it('use short names for tools and helpers (Б10) and name the same next item as the album (Б11)', () => {
+  // short names (Б10) are tool_short.<id> / helper_short.<id> in src/i18n — length checked in tests/i18n.test.ts
+  it('name the next tool / helper by id and the same next item as the album (Б11)', () => {
     const s = createState(1);
     s.toolsOwned = ['sponge', 'brush'];
-    expect(goals(s)[0]).toMatchObject({ kind: 'tool', id: 'washer', title: 'Мойка высокого давления', short: 'Мойка' });
+    expect(goals(s)[0]).toMatchObject({ kind: 'tool', id: 'washer' });
     s.toolsOwned = ['sponge', 'brush', 'washer', 'laser'];
     s.helpers.bench = 12;
-    expect(goals(s)[0]).toMatchObject({ kind: 'helper', id: 'polisher', short: 'Робот' });
+    expect(goals(s)[0]).toMatchObject({ kind: 'helper', id: 'polisher' });
     s.restored = 5;
     expect(goals(s)[1]).toMatchObject({ kind: 'album', id: nextLockedItem(5)!.id, need: nextLockedItem(5)!.unlockAt });
-  });
-  it('every tool and helper has a short name of at most 8 letters', () => {
-    for (const t of TOOLS) expect(t.short.length).toBeLessThanOrEqual(8);
-    for (const h of HELPERS) expect(h.short.length).toBeLessThanOrEqual(8);
   });
   it('always show the next tool and the next album item', () => {
     const s = createState(1);
     const g = goals(s);
     expect(g.map((x) => x.kind)).toEqual(['tool', 'album']);
-    expect(g[0].title).toBe('Щётка');
+    expect(g[0].id).toBe('brush');
     expect(g[1].id).toBe('teacup');
     s.toolsOwned = ['sponge', 'brush', 'washer', 'laser'];
     s.restored = 999;

@@ -1,0 +1,196 @@
+// npm run i18n-check — translations and layout in any language:
+//  1) static (scripts/i18nStatic.ts): the same keys in ru / en / uk, the same placeholders, every plural form,
+//     a text for every data id, no unused keys, no Russian text in src/**/*.ts;
+//  2) Chrome (puppeteer-core, like e2e) opens the HUD, every sheet and every window — and the "needs WebGL" screen —
+//     at 375×667 on the pseudo-locale qps (English +40 %, accents, [brackets]) and on en and uk; fails if any text
+//     does not fit its box (scrollWidth > clientWidth) or leaves the screen.
+// Flags: --static (no browser), --langs qps,en (own list; ru is covered by npm run e2e), --url http://… (a running
+// server; otherwise a Vite dev server on a free port is started and stopped), --shots <dir> (a screenshot of every
+// audited state), --inject <css> (extra CSS on every page: to see that the check catches a broken layout).
+
+import { mkdirSync } from 'node:fs';
+import net from 'node:net';
+import puppeteer, { type Browser, type Page } from 'puppeteer-core';
+import { createServer } from 'vite';
+import { staticErrors } from './i18nStatic';
+// @ts-expect-error plain JS module shared with e2e
+import { chromeArgs, findChrome } from './shots.mjs';
+
+const args = process.argv.slice(2);
+const flag = (name: string) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : undefined;
+};
+const errors: string[] = [];
+const SHOTS = flag('shots');
+const INJECT = flag('inject');
+
+errors.push(...staticErrors());
+console.log(errors.length ? `static: ${errors.length} problem(s)` : 'static: OK');
+
+const GPU_PLATFORM: string = process.env.E2E_GPU === 'swiftshader' ? 'linux' : process.platform;
+/** Software GL (CI): longer waits, no MSAA / shadows (layout is the same). */
+const T = GPU_PLATFORM === 'linux' ? 4 : 1;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Texts that do not fit their box or leave the play area; `label` says where. */
+async function audit(page: Page, label: string): Promise<string[]> {
+  if (INJECT) await page.addStyleTag({ content: INJECT });
+  // windows and sheets are measured where they end up, not mid-animation
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null))));
+  const bad: string[] = await page.evaluate(() => {
+    const out: string[] = [];
+    const app = document.querySelector('#app')!.getBoundingClientRect();
+    const walker = document.createTreeWalker(document.querySelector('#app')!, NodeFilter.SHOW_TEXT);
+    const seen = new Set<Element>();
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      let el = n.parentElement;
+      if (!el || !(n as Text).data.trim() || el.closest('#uv-report, .hidden, canvas')) continue;
+      // inline elements have no box of their own: check the nearest block around them
+      while (el && getComputedStyle(el).display === 'inline') el = el.parentElement;
+      if (!el || seen.has(el)) continue;
+      seen.add(el);
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const text = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 50);
+      const where = el.id ? `#${el.id}` : `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`;
+      if (el.scrollWidth > el.clientWidth + 1) out.push(`${where} "${text}" ${el.scrollWidth} > ${el.clientWidth}`);
+      else if (r.left < app.left - 1 || r.right > app.right + 1) out.push(`${where} "${text}" off screen (${Math.round(r.left)}…${Math.round(r.right)})`);
+    }
+    return out;
+  });
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await page.screenshot({ path: `${SHOTS}/${label.replace(/[^\w-]+/g, '_')}.png` });
+  }
+  return bad.map((b) => `[${label}] ${b}`);
+}
+
+async function openSheet(page: Page, sheet: string) {
+  if (sheet === 'stats') await page.click('#btn-stats');
+  else await page.click(`[data-sheet="${sheet}"]`);
+  await sleep(400);
+}
+
+async function closeSheet(page: Page) {
+  await page.click('#sheet-close');
+  await sleep(250);
+}
+
+async function checkLocale(browser: Browser, url: string, lang: string): Promise<string[]> {
+  const out: string[] = [];
+  const page = await browser.newPage();
+  page.setDefaultTimeout(30_000 * T);
+  page.on('pageerror', (e) => out.push(`[${lang}] page error: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && out.push(`[${lang}] console: ${m.text()}`));
+  await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: T > 1 ? 1 : 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+  await page.evaluateOnNewDocument(() => localStorage.clear());
+  const q = `lang=${lang}${T > 1 ? '&quality=low' : ''}`;
+  await page.goto(`${url}${url.includes('?') ? '&' : '?'}${q}`, { waitUntil: 'load', timeout: 60_000 * T });
+  await page.waitForFunction(() => (window as any).__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+  await sleep(600);
+  out.push(...(await audit(page, `${lang} hud`)));
+
+  // a state where every kind of card shows up: owned / locked / affordable tools, a helper, album cards
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    const s = g.state;
+    s.coins = 1234;
+    s.toolsOwned = ['sponge', 'brush'];
+    s.helpers = { bench: 3 };
+    s.restored = 12;
+    s.album = { watch: { count: 3, best: 'rare', golden: 1 }, compass: { count: 1, best: 'common', golden: 0 }, teacup: { count: 2, best: 'epic', golden: 0 } };
+    g.ui.refresh();
+  });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} hud (helper, goals)`)));
+  for (const sheet of ['shop', 'helpers', 'album', 'stats']) {
+    await openSheet(page, sheet);
+    out.push(...(await audit(page, `${lang} ${sheet}`)));
+    if (sheet !== 'stats') await closeSheet(page);
+  }
+  // reset confirmation (from the stats sheet)
+  await page.click('[data-action="reset"]');
+  await sleep(400);
+  out.push(...(await audit(page, `${lang} confirm`)));
+  await page.click('#confirm-cancel');
+  await sleep(200);
+  await closeSheet(page);
+  // offline window
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.state.pendingOffline = { coins: 123456, seconds: 9000 };
+    void g.offerOffline();
+  });
+  await page.waitForSelector('#collect-btn', { visible: true });
+  out.push(...(await audit(page, `${lang} offline`)));
+  await page.click('#collect-btn');
+  await sleep(800);
+  // before / after window (golden look has the longest title)
+  await page.evaluate(() => (window as any).__shine.debugCleanAll());
+  await page.waitForSelector('#sell-btn', { visible: true, timeout: 30_000 * T });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} before/after`)));
+  await page.click('#sell-btn');
+  await sleep(800);
+  await page.close();
+  return out;
+}
+
+/** "The game needs WebGL" screen in a browser without WebGL. */
+async function checkNoWebgl(url: string, lang: string): Promise<string[]> {
+  const b = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: [...chromeArgs(GPU_PLATFORM).filter((a: string) => !a.startsWith('--use-angle')), '--disable-webgl', '--disable-3d-apis'] });
+  try {
+    const page = await b.newPage();
+    await page.setViewport({ width: 375, height: 667, isMobile: true, hasTouch: true });
+    await page.goto(`${url}${url.includes('?') ? '&' : '?'}lang=${lang}`, { waitUntil: 'load' });
+    await page.waitForSelector('#fatal-screen', { timeout: 15_000 * T });
+    return await audit(page, `${lang} no-webgl`);
+  } finally {
+    await b.close();
+  }
+}
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.unref();
+    s.on('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const p = (s.address() as net.AddressInfo).port;
+      s.close(() => resolve(p));
+    });
+  });
+}
+
+if (!args.includes('--static')) {
+  const langs = (flag('langs') ?? 'qps,en,uk').split(',');
+  let url = flag('url');
+  const server = url ? null : await createServer({ logLevel: 'warn', server: { port: await freePort(), strictPort: true, host: '127.0.0.1' } });
+  if (server) {
+    await server.listen();
+    url = `http://127.0.0.1:${server.config.server.port}/`;
+  }
+  const browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: chromeArgs(GPU_PLATFORM), protocolTimeout: 600_000 });
+  try {
+    for (const lang of langs) {
+      const t0 = Date.now();
+      const bad = [...(await checkLocale(browser, url!, lang)), ...(await checkNoWebgl(url!, lang))];
+      console.log(`${lang}: ${bad.length ? `${bad.length} problem(s)` : 'OK'} (${Math.round((Date.now() - t0) / 1000)} s)`);
+      errors.push(...bad);
+    }
+  } catch (e) {
+    errors.push(`run failed: ${(e as Error).message}`);
+  } finally {
+    await browser.close();
+    await server?.close();
+  }
+}
+
+if (errors.length) {
+  console.log(`\nFAILURES:\n${errors.join('\n')}`);
+  if (process.env.GITHUB_ACTIONS) for (const f of errors.slice(0, 10)) console.log(`::error title=i18n-check::${f}`);
+  console.log('i18n-check: FAILED');
+  process.exit(1);
+}
+console.log('i18n-check: OK');

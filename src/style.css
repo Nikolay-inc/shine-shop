@@ -754,6 +754,13 @@ button {
   font-size: var(--fs-body);
   white-space: nowrap;
 }
+.btn .nobr {
+  /* the coin stays next to its price when a narrow button wraps */
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
 .btn .ico {
   display: inline-block;
   width: 18px;

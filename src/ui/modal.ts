@@ -4,6 +4,7 @@
 // ends on the backdrop, or Escape; a window without a cross waits for a button.
 
 import { ICONS } from './icons';
+import { t } from '../i18n';
 
 export interface ModalButton {
   /** Element id, and what open() resolves with. */
@@ -75,7 +76,7 @@ export class Modal {
     const btn = (b: ModalButton) =>
       `<button class="btn ${b.kind === 'plain' || !b.kind ? '' : b.kind} ${b.big ? 'big' : ''}" id="${b.id}" data-modal="${b.id}">${b.html}</button>`;
     this.card.innerHTML = `
-      ${this.closable ? `<button class="icon-btn modal-x" data-modal="x" aria-label="Закрыть">${ICONS.close}</button>` : ''}
+      ${this.closable ? `<button class="icon-btn modal-x" data-modal="x" aria-label="${t('common.close')}">${ICONS.close}</button>` : ''}
       ${o.image ? `<div class="modal-img">${o.image}</div>` : ''}
       ${o.title ? `<h2 class="modal-title" id="modal-title">${o.title}</h2>` : ''}
       ${o.subtitle ? `<div class="modal-sub">${o.subtitle}</div>` : ''}

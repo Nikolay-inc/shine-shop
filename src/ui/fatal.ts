@@ -1,4 +1,6 @@
 // Full-screen messages for when the game cannot run (no WebGL, lost GPU context, startup error).
+import { t } from '../i18n';
+
 export function hasWebGL(): boolean {
   try {
     const c = document.createElement('canvas');
@@ -16,7 +18,7 @@ function screen(root: HTMLElement, id: string, title: string, text: string) {
       <div class="fatal-card">
         <div class="fatal-title">${title}</div>
         <p>${text}</p>
-        <button class="btn primary big" id="fatal-reload">Обновить</button>
+        <button class="btn primary big" id="fatal-reload">${t('fatal.reload')}</button>
       </div>
     </div>`,
   );
@@ -24,12 +26,12 @@ function screen(root: HTMLElement, id: string, title: string, text: string) {
 }
 
 export function showWebglScreen(root: HTMLElement) {
-  screen(root, 'webgl', 'Игре нужен WebGL', 'Браузер не может показать 3D. Обновите страницу или откройте игру в Chrome или Safari; если не помогает — включите аппаратное ускорение в настройках браузера.');
+  screen(root, 'webgl', t('fatal.webgl_title'), t('fatal.webgl_text'));
 }
 
 export function showFatal(root: HTMLElement, e: unknown) {
   console.error(e);
-  screen(root, 'error', 'Не удалось запустить игру', 'Что-то пошло не так при загрузке. Обновите страницу — прогресс сохранён.');
+  screen(root, 'error', t('fatal.error_title'), t('fatal.error_text'));
 }
 
 /** three.js throws this when it cannot create a WebGL context. */

@@ -5,6 +5,7 @@ import {
 } from '../core';
 import { ICONS, toolIcon } from './icons';
 import { Modal } from './modal';
+import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
 
 export interface UiActions {
   selectTool(id: string): void;
@@ -25,24 +26,13 @@ type SheetKind = 'shop' | 'helpers' | 'album' | 'stats';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 
-export const fmt = (n: number) => {
-  n = Math.floor(n);
-  if (n < 10000) return String(n);
-  if (n < 1e6) return `${(n / 1000).toFixed(n < 1e5 ? 1 : 0)}K`;
-  return `${(n / 1e6).toFixed(1)}M`;
-};
+/** Counters and prices: short form (12,3 тыс. / 12.3K) by the current language. */
+export const fmt = fmtShort;
 
-const fmtRate = (r: number) => (r < 10 ? r.toFixed(1) : fmt(r));
+const fmtRate = (r: number) => (r < 10 ? fmtDec(r) : fmt(r));
 
-export function fmtDuration(sec: number): string {
-  sec = Math.round(sec);
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = sec % 60;
-  if (h) return `${h} ч ${m} мин`;
-  if (m) return `${m} мин ${s} с`;
-  return `${s} с`;
-}
+/** Name of a data entry in the current language: item.<id>, tool.<id>, … */
+const nm = (kind: 'item' | 'tool' | 'tool_short' | 'tool_gen' | 'skin' | 'helper' | 'helper_short' | 'rarity', id: string) => tk(`${kind}.${id}`);
 
 export class Ui {
   private sheet: SheetKind | null = null;
@@ -70,12 +60,12 @@ export class Ui {
         <header class="top">
           <div class="pill coins" id="coins-pill"><span class="ico">${ICONS.coin}</span><b id="coins">0</b><small id="rate"></small></div>
           <div class="top-actions">
-            <button class="icon-btn" id="btn-sound" aria-label="Звук"></button>
-            <button class="icon-btn" id="btn-stats" aria-label="Статистика">${ICONS.stats}</button>
+            <button class="icon-btn" id="btn-sound" aria-label="${t('hud.sound')}"></button>
+            <button class="icon-btn" id="btn-stats" aria-label="${t('hud.stats')}">${ICONS.stats}</button>
           </div>
         </header>
         <div id="goals"></div>
-        <button id="helper-widget" aria-label="Помощники">
+        <button id="helper-widget" aria-label="${t('hud.helpers')}">
           <canvas width="128" height="96"></canvas>
           <div class="hw-text"><b id="hw-title"></b><small id="hw-sub"></small></div>
           <div class="bar"><i id="hw-bar"></i></div>
@@ -86,16 +76,16 @@ export class Ui {
         </div>
         <div id="tools"></div>
         <nav id="nav">
-          <button data-sheet="shop">${ICONS.shop}<span>Магазин</span></button>
-          <button data-sheet="helpers">${ICONS.helper}<span>Помощники</span></button>
-          <button data-sheet="album">${ICONS.album}<span>Коллекция</span><em id="album-count"></em></button>
+          <button data-sheet="shop">${ICONS.shop}<span>${t('nav.shop')}</span></button>
+          <button data-sheet="helpers">${ICONS.helper}<span>${t('nav.helpers')}</span></button>
+          <button data-sheet="album">${ICONS.album}<span>${t('nav.album')}</span><em id="album-count"></em></button>
         </nav>
       </div>
       <div id="cursor"></div>
       <div id="hint" class="hidden"><div class="hand">${ICONS.hand}</div><div class="trail"></div></div>
       <div id="sheet-backdrop" class="hidden"></div>
       <section id="sheet" class="hidden" role="dialog" aria-modal="true">
-        <div class="sheet-head"><h2 id="sheet-title"></h2><button class="icon-btn" id="sheet-close" aria-label="Закрыть">${ICONS.close}</button></div>
+        <div class="sheet-head"><h2 id="sheet-title"></h2><button class="icon-btn" id="sheet-close" aria-label="${t('common.close')}">${ICONS.close}</button></div>
         <div id="sheet-body"></div>
       </section>
       <div id="toasts"></div>
@@ -163,7 +153,7 @@ export class Ui {
     this.el.tools.innerHTML = TOOLS.filter((t) => s.toolsOwned.includes(t.id) || t === next)
       .map((t) => {
         const owned = s.toolsOwned.includes(t.id);
-        return `<button data-tool="${t.id}" data-cost="${owned ? '' : t.cost}" class="tool ${s.tool === t.id ? 'active' : ''} ${owned ? '' : 'locked'}" aria-label="${t.name}">
+        return `<button data-tool="${t.id}" data-cost="${owned ? '' : t.cost}" class="tool ${s.tool === t.id ? 'active' : ''} ${owned ? '' : 'locked'}" aria-label="${nm('tool', t.id)}">
           ${toolIcon(t.id, owned ? skin.color : '#b9a68f', owned ? skin.accent : '#6e5a45')}
           ${owned ? '' : `<span class="price">${ICONS.coin}${fmt(t.cost)}</span>`}
         </button>`;
@@ -178,9 +168,9 @@ export class Ui {
       ownedCount++;
     }
     this.el.hw.classList.toggle('locked', ownedCount === 0);
-    if (top) this.el.hwTitle.textContent = ownedCount > 1 ? `${ownedCount} помощника` : `${top.short} ур.${s.helpers[top.id]}`;
+    if (top) this.el.hwTitle.textContent = ownedCount > 1 ? t('hud.helpers_count', { n: ownedCount }) : t('hud.helper_level', { name: nm('helper_short', top.id), level: s.helpers[top.id] });
     else {
-      this.el.hwTitle.textContent = 'Верстак';
+      this.el.hwTitle.textContent = nm('helper_short', HELPERS[0].id);
       this.el.hwSub.innerHTML = `${ICONS.coin}${fmt(HELPERS[0].unlockCost)}`;
     }
     this.goalsKey = '';
@@ -197,19 +187,22 @@ export class Ui {
     this.coinsShown = s.coins;
     this.el.coins.textContent = fmt(s.coins);
     const rate = totalHelperRate(s.helpers);
-    this.el.rate.textContent = rate > 0 ? `+${fmtRate(rate)}/с` : '';
-    if (rate > 0) this.el.hwSub.textContent = `+${fmtRate(rate)}/с`;
+    const rateText = rate > 0 ? t('hud.rate', { rate: fmtRate(rate) }) : '';
+    this.el.rate.textContent = rateText;
+    if (rate > 0) this.el.hwSub.textContent = rateText;
     this.el.hw.classList.toggle('afford', rate === 0 && s.coins >= HELPERS[0].unlockCost);
 
     // goals: rebuilt only when the goal itself changes; progress updated in place
     const gs = goals(s);
-    const key = gs.map((g) => g.kind + g.title + g.need).join('|');
+    const key = gs.map((g) => g.kind + g.id + g.need).join('|');
     if (key !== this.goalsKey) {
       this.goalsKey = key;
       this.el.goals.innerHTML = gs
         .map((g) => {
           const icon = g.kind === 'tool' ? toolIcon(g.id, '#f4c27a', '#8a5a2b') : g.kind === 'helper' ? ICONS.helper : ICONS.album;
-          return `<div class="goal" data-kind="${g.kind}" data-id="${g.id}" title="${g.title}"><span class="gi">${icon}</span><div class="gt"><span>${g.short}</span><div class="bar"><i></i></div></div><b></b></div>`;
+          const title = nm(g.kind === 'album' ? 'item' : g.kind, g.id);
+          const short = g.kind === 'album' ? title : nm(g.kind === 'tool' ? 'tool_short' : 'helper_short', g.id);
+          return `<div class="goal" data-kind="${g.kind}" data-id="${g.id}" title="${title}"><span class="gi">${icon}</span><div class="gt"><span>${short}</span><div class="bar"><i></i></div></div><b></b></div>`;
         })
         .join('');
     }
@@ -241,11 +234,11 @@ export class Ui {
     if (Math.floor(s.coins) !== Math.floor(this.coinsShown)) this.refreshLight();
   }
 
-  setItem(name: string, rarity: RarityId, golden: boolean, sizeCm?: number) {
-    $('#item-name', this.root).innerHTML = `${name}${sizeCm ? ` <small class="size">≈ ${sizeCm} см</small>` : ''}`;
+  setItem(id: string, rarity: RarityId, golden: boolean, sizeCm?: number) {
+    $('#item-name', this.root).innerHTML = `${nm('item', id)}${sizeCm ? ` <small class="size">${t('hud.item_size', { cm: sizeCm })}</small>` : ''}`;
     const b = $('#item-badge', this.root);
     const r = rarityById(rarity);
-    b.textContent = golden ? '✦ Золотая находка' : r.name;
+    b.textContent = golden ? t('hud.golden_find') : nm('rarity', r.id);
     b.style.background = golden ? 'linear-gradient(90deg,#ffd84d,#ffb627)' : r.color;
     b.classList.toggle('hidden', !golden && rarity === 'common');
     $('#item-info', this.root).classList.toggle('golden', golden);
@@ -396,21 +389,21 @@ export class Ui {
   }
 
   /** "До/после" card with price; resolves when the player taps "Продать" (no cross: the item has to be sold). */
-  async showFinish(opts: { before: string; after: string; name: string; rarity: RarityId; golden: boolean; price: number; isNew: boolean }): Promise<void> {
+  async showFinish(opts: { before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; isNew: boolean }): Promise<void> {
     const r = rarityById(opts.rarity);
     await this.modal.open({
       cls: `finish ${opts.golden ? 'golden' : ''}`,
       closable: false,
-      title: opts.golden ? '✦ Золотая находка! ✦' : 'Как новенькая!',
-      subtitle: `${opts.name} <span class="badge" style="background:${opts.golden ? 'linear-gradient(90deg,#ffd84d,#ffb627)' : r.color}">${opts.golden ? '×5' : r.name}</span>`,
+      title: opts.golden ? t('finish.golden_title') : t('finish.title'),
+      subtitle: `${nm('item', opts.id)} <span class="badge" style="background:${opts.golden ? 'linear-gradient(90deg,#ffd84d,#ffb627)' : r.color}">${opts.golden ? '×5' : nm('rarity', r.id)}</span>`,
       body: `
         <div class="ba">
-          <figure><img src="${opts.before}" alt="до"/><figcaption>До</figcaption></figure>
+          <figure><img src="${opts.before}" alt="${t('finish.before')}"/><figcaption>${t('finish.before')}</figcaption></figure>
           <div class="ba-arrow">→</div>
-          <figure><img src="${opts.after}" alt="после"/><figcaption>После</figcaption></figure>
+          <figure><img src="${opts.after}" alt="${t('finish.after')}"/><figcaption>${t('finish.after')}</figcaption></figure>
         </div>
-        ${opts.isNew ? `<div class="new-card">${ICONS.album} Новая карточка в альбоме!</div>` : ''}`,
-      buttons: [{ id: 'sell-btn', kind: 'primary', big: true, html: `Продать <span class="ico">${ICONS.coin}</span>${fmt(opts.price)}` }],
+        ${opts.isNew ? `<div class="new-card">${ICONS.album} ${t('finish.new_card')}</div>` : ''}`,
+      buttons: [{ id: 'sell-btn', kind: 'primary', big: true, html: `${t('finish.sell')} <span class="ico">${ICONS.coin}</span>${fmt(opts.price)}` }],
     });
   }
 
@@ -419,10 +412,10 @@ export class Ui {
     await this.modal.open({
       cls: 'offline',
       image: ICONS.helper,
-      title: 'Пока тебя не было',
-      body: `<div class="offline-sum"><span class="ico">${ICONS.coin}</span>+${fmt(coins)} монет</div>
-        <p class="modal-text">Помощники работали ${fmtDuration(Math.min(seconds, 7200))}${seconds > 7200 ? ' (максимум 2 часа)' : ''}</p>`,
-      buttons: [{ id: 'collect-btn', kind: 'primary', big: true, html: 'Забрать' }],
+      title: t('offline.title'),
+      body: `<div class="offline-sum"><span class="ico">${ICONS.coin}</span>${t('offline.coins', { coins: fmt(coins), n: Math.floor(coins) })}</div>
+        <p class="modal-text">${t(seconds > 7200 ? 'offline.worked_cap' : 'offline.worked', { time: fmtDuration(Math.min(seconds, 7200)) })}</p>`,
+      buttons: [{ id: 'collect-btn', kind: 'primary', big: true, html: t('offline.collect') }],
     });
   }
 
@@ -443,7 +436,7 @@ export class Ui {
   /** "Restoring the picture…" while the WebGL context is lost. */
   setGlLost(on: boolean) {
     const el = this.root.querySelector('#gl-lost');
-    if (on && !el) this.root.insertAdjacentHTML('beforeend', '<div id="gl-lost">Восстанавливаем картинку…</div>');
+    if (on && !el) this.root.insertAdjacentHTML('beforeend', `<div id="gl-lost">${t('gl.restoring')}</div>`);
     if (!on) el?.remove();
   }
 
@@ -482,8 +475,7 @@ export class Ui {
     if (!force && kind === 'stats') return;
     this.sheetStamp = stamp;
     this.sheetRenders++;
-    const titles: Record<SheetKind, string> = { shop: 'Магазин', helpers: 'Помощники', album: 'Коллекция', stats: 'Статистика' };
-    $('#sheet-title', this.root).textContent = titles[kind];
+    $('#sheet-title', this.root).textContent = t(`sheet.${kind}`);
     const body = $('#sheet-body', this.root);
     const scroll = body.scrollTop;
     body.innerHTML = kind === 'shop' ? this.shopHtml(s) : kind === 'helpers' ? this.helpersHtml(s) : kind === 'album' ? this.albumHtml(s) : this.statsHtml();
@@ -492,12 +484,12 @@ export class Ui {
 
   private priceBtn(cost: number, coins: number, action: string, id: string, label = '') {
     const ok = coins >= cost;
-    return `<button class="btn buy ${ok ? 'primary' : 'disabled'}" data-action="${action}" data-id="${id}" data-cost="${cost}" ${ok ? '' : 'aria-disabled="true"'}>${label}<span class="ico">${ICONS.coin}</span>${fmt(cost)}</button>`;
+    return `<button class="btn buy ${ok ? 'primary' : 'disabled'}" data-action="${action}" data-id="${id}" data-cost="${cost}" ${ok ? '' : 'aria-disabled="true"'}>${label}<span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(cost)}</span></button>`;
   }
 
   /** A price that cannot be bought yet (locked behind the previous tool): always disabled, never enabled in place. */
   private lockedPriceBtn(cost: number) {
-    return `<button class="btn buy disabled locked" aria-disabled="true">${ICONS.lock}<span class="ico">${ICONS.coin}</span>${fmt(cost)}</button>`;
+    return `<button class="btn buy disabled locked" aria-disabled="true">${ICONS.lock}<span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(cost)}</span></button>`;
   }
 
   /** Price buttons switch primary/disabled in place — the element under the finger is never replaced. */
@@ -514,21 +506,22 @@ export class Ui {
 
   private shopHtml(s: GameState): string {
     const skin = SKINS.find((k) => k.id === s.skin)!;
-    const tools = TOOLS.map((t, i) => {
-      const owned = s.toolsOwned.includes(t.id);
+    const tools = TOOLS.map((tool, i) => {
+      const owned = s.toolsOwned.includes(tool.id);
       const prevOwned = i === 0 || s.toolsOwned.includes(TOOLS[i - 1].id);
       const action = owned
-        ? s.tool === t.id
-          ? '<span class="tag">В руке</span>'
-          : `<button class="btn" data-action="select-tool" data-id="${t.id}">Взять</button>`
+        ? s.tool === tool.id
+          ? `<span class="tag">${t('shop.in_hand')}</span>`
+          : `<button class="btn" data-action="select-tool" data-id="${tool.id}">${t('shop.take')}</button>`
         : prevOwned
-          ? this.priceBtn(t.cost, s.coins, 'buy-tool', t.id)
-          : this.lockedPriceBtn(t.cost);
-      const layers = t.rust ? 'пыль + ржавчина' : 'только пыль (ржавчину — еле\u2011еле)';
-      const lockLine = !owned && !prevOwned ? `<small class="lock-line">${ICONS.lock}Откроется после ${TOOLS[i - 1].gen}</small>` : '';
+          ? this.priceBtn(tool.cost, s.coins, 'buy-tool', tool.id)
+          : this.lockedPriceBtn(tool.cost);
+      const layers = tool.rust ? t('shop.layers_rust') : t('shop.layers_dust');
+      const lockLine = !owned && !prevOwned ? `<small class="lock-line">${ICONS.lock}${t('shop.locked_after', { tool: nm('tool_gen', TOOLS[i - 1].id) })}</small>` : '';
+      const stats = t('shop.tool_stats', { tier: tool.tier, radius: Math.round(tool.radius * 100), strength: tool.strength });
       return `<div class="card row ${owned ? 'owned' : ''}">
-        <div class="card-ico">${toolIcon(t.id, owned ? skin.color : '#c8b49c', owned ? skin.accent : '#6e5a45')}</div>
-        <div class="card-main"><b>${t.name}</b><small>Ур. ${t.tier} · радиус ${Math.round(t.radius * 100)} · сила ${t.strength}</small><small>${layers}</small>${lockLine}</div>
+        <div class="card-ico">${toolIcon(tool.id, owned ? skin.color : '#c8b49c', owned ? skin.accent : '#6e5a45')}</div>
+        <div class="card-main"><b>${nm('tool', tool.id)}</b><small>${stats}</small><small>${layers}</small>${lockLine}</div>
         <div class="card-act">${action}</div>
       </div>`;
     }).join('');
@@ -536,12 +529,12 @@ export class Ui {
       const owned = s.skinsOwned.includes(k.id);
       const act = owned
         ? s.skin === k.id
-          ? '<span class="tag">Выбран</span>'
-          : `<button class="btn" data-action="select-skin" data-id="${k.id}">Выбрать</button>`
+          ? `<span class="tag">${t('shop.selected')}</span>`
+          : `<button class="btn" data-action="select-skin" data-id="${k.id}">${t('shop.select')}</button>`
         : this.priceBtn(k.cost, s.coins, 'buy-skin', k.id);
-      return `<div class="card skin ${s.skin === k.id ? 'owned' : ''}"><div class="card-ico">${toolIcon(s.tool, k.color, k.accent)}</div><b>${k.name}</b>${act}</div>`;
+      return `<div class="card skin ${s.skin === k.id ? 'owned' : ''}"><div class="card-ico">${toolIcon(s.tool, k.color, k.accent)}</div><b>${nm('skin', k.id)}</b>${act}</div>`;
     }).join('');
-    return `<h3>Инструменты</h3>${tools}<h3>Скины инструментов</h3><div class="skins">${skins}</div>`;
+    return `<h3>${t('shop.tools')}</h3>${tools}<h3>${t('shop.skins')}</h3><div class="skins">${skins}</div>`;
   }
 
   private helpersHtml(s: GameState): string {
@@ -550,15 +543,16 @@ export class Ui {
       const cost = helperCost(h, lvl);
       const rate = helperRate(h, lvl);
       const nextRate = helperRate(h, lvl + 1);
-      const act = !isFinite(cost) ? '<span class="tag">Макс.</span>' : this.priceBtn(cost, s.coins, 'buy-helper', h.id, lvl ? 'Быстрее ' : 'Купить ');
+      const act = !isFinite(cost) ? `<span class="tag">${t('helpers.max')}</span>` : this.priceBtn(cost, s.coins, 'buy-helper', h.id, `${t(lvl ? 'helpers.faster' : 'helpers.buy')} `);
+      const name = lvl ? t('helpers.level', { name: nm('helper', h.id), level: lvl }) : nm('helper', h.id);
       return `<div class="card row ${lvl ? 'owned' : ''}">
         <div class="card-ico helper-ico ${h.id}">${ICONS.helper}</div>
-        <div class="card-main"><b>${h.name}${lvl ? ` · ур.${lvl}` : ''}</b>
-          <small>${lvl ? `Сейчас +${fmtRate(rate)}/с · цикл ${helperCycle(h, lvl).toFixed(1)} с` : 'Сам чистит предметы и приносит монеты'}</small>
-          ${isFinite(cost) ? `<small>Дальше: +${fmtRate(nextRate)}/с</small>` : ''}</div>
+        <div class="card-main"><b>${name}</b>
+          <small>${lvl ? t('helpers.now', { rate: fmtRate(rate), cycle: fmtDec(helperCycle(h, lvl)) }) : t('helpers.desc')}</small>
+          ${isFinite(cost) ? `<small>${t('helpers.next', { rate: fmtRate(nextRate) })}</small>` : ''}</div>
         <div class="card-act">${act}</div>
       </div>`;
-    }).join('') + `<p class="muted center">Помощники работают и без тебя — до 2 часов.</p>`;
+    }).join('') + `<p class="muted center">${t('helpers.note')}</p>`;
   }
 
   private albumHtml(s: GameState): string {
@@ -570,19 +564,22 @@ export class Ui {
       if (!e && next && it.id === next.id) {
         const sil = this.a.silhouette(it.id);
         const left = Math.max(0, it.unlockAt - s.restored);
-        return `<div class="acard next" data-id="${it.id}"><div class="acard-sil">${sil ? `<img src="${sil}" alt="">` : ICONS.lock}</div><b>${it.name}</b><small>через ${left} предм.</small></div>`;
+        return `<div class="acard next" data-id="${it.id}"><div class="acard-sil">${sil ? `<img src="${sil}" alt="">` : ICONS.lock}</div><b>${nm('item', it.id)}</b><small>${t('album.next_in', { n: left })}</small></div>`;
       }
       if (!e) {
         const unlocked = it.unlockAt <= s.restored;
-        return `<div class="acard locked"><div class="acard-ico">${ICONS.lock}</div><b>???</b><small>${unlocked ? 'уже попадается' : 'позже'}</small></div>`;
+        return `<div class="acard locked"><div class="acard-ico">${ICONS.lock}</div><b>${t('album.unknown')}</b><small>${t(unlocked ? 'album.already' : 'album.later')}</small></div>`;
       }
       const r = rarityById(e.best);
-      return `<div class="acard" style="--rc:${r.color}"><div class="acard-ico">${ICONS.sparkle}</div><b>${it.name}</b>
-        <small>×${e.count} · лучшая: <span style="color:${r.color}">${r.name.toLowerCase()}</span></small>
-        ${e.golden ? `<small class="gold">✦ золотых: ${e.golden}</small>` : ''}</div>`;
+      const rarity = `<span style="color:${r.color}">${nm('rarity', r.id).toLocaleLowerCase()}</span>`;
+      return `<div class="acard" style="--rc:${r.color}"><div class="acard-ico">${ICONS.sparkle}</div><b>${nm('item', it.id)}</b>
+        <small>${t('album.count', { count: e.count, rarity })}</small>
+        ${e.golden ? `<small class="gold">${t('album.golden', { n: e.golden })}</small>` : ''}</div>`;
     }).join('');
-    const legend = RARITIES.map((r) => `<span><i style="background:${r.color}"></i>${r.name} ×${r.mul}</span>`).join('') + '<span><i style="background:#ffd84d"></i>Золотая ×5 (1 из 20)</span>';
-    return `<div class="album-head"><b>${ac.have} / ${ac.total}</b> карточек · восстановлено предметов: ${s.restored}</div><div class="legend">${legend}</div><div class="album">${cards}</div>`;
+    const legend =
+      RARITIES.map((r) => `<span><i style="background:${r.color}"></i>${t('album.rarity_mul', { name: nm('rarity', r.id), mul: r.mul })}</span>`).join('') +
+      `<span><i style="background:#ffd84d"></i>${t('album.legend_golden')}</span>`;
+    return `<div class="album-head">${t('album.head', { have: ac.have, total: ac.total, restored: s.restored })}</div><div class="legend">${legend}</div><div class="album">${cards}</div>`;
   }
 
   private statsHtml(): string {
@@ -593,16 +590,16 @@ export class Ui {
       .slice(-25)
       .reverse()
       .map((e) => {
-        const t = new Date(e.t);
-        const hh = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')}`;
+        const d = new Date(e.t);
+        const hh = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
         const data = e.data ? Object.entries(e.data).map(([k, v]) => `${k}=${v}`).join(' ') : '';
         return `<li><code>${hh}</code> <b>${e.type}</b> <span>${data}</span></li>`;
       })
       .join('');
     return `<table class="stats">${rows}</table><div class="chips">${counts}</div>
-      <button class="btn primary wide" data-action="copy-stats">Скопировать</button>
-      <h3>Последние события</h3><ul class="events">${ev}</ul>
-      <button class="btn danger wide" data-action="reset">Сбросить прогресс</button>`;
+      <button class="btn primary wide" data-action="copy-stats">${t('stats.copy')}</button>
+      <h3>${t('stats.events')}</h3><ul class="events">${ev}</ul>
+      <button class="btn danger wide" data-action="reset">${t('stats.reset')}</button>`;
   }
 
   private onSheetClick(e: Event) {
@@ -627,13 +624,13 @@ export class Ui {
         break;
       case 'copy-stats':
         void copyText(this.a.statsText()).then((ok) => {
-          b.textContent = ok ? 'Скопировано ✓' : 'Не удалось скопировать';
-          setTimeout(() => (b.textContent = 'Скопировать'), 1600);
+          b.textContent = t(ok ? 'stats.copied' : 'stats.copy_failed');
+          setTimeout(() => (b.textContent = t('stats.copy')), 1600);
         });
         break;
       case 'reset':
         // own dialog: window.confirm() does not work in in-app browsers (Telegram, Instagram) and some WebViews
-        void this.confirm({ title: 'Сбросить прогресс?', text: 'Монеты, инструменты, помощники и коллекция пропадут. Это нельзя отменить.', ok: 'Сбросить', cancel: 'Оставить' }).then((ok) => ok && this.a.resetProgress());
+        void this.confirm({ title: t('reset.title'), text: t('reset.text'), ok: t('reset.ok'), cancel: t('reset.cancel') }).then((ok) => ok && this.a.resetProgress());
         break;
     }
   }

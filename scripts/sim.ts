@@ -5,6 +5,10 @@ import {
   HELPERS, ITEM_OVERHEAD_SECONDS, TOOLS, buyHelper, buyTool, cleanSeconds, completeItem, createState,
   helperCost, itemById, sellCurrent, startNextItem, tickHelpers, toolById, totalHelperRate, type GameState,
 } from '../src/core';
+import { tk } from '../src/i18n';
+
+/** Names in Russian (the default locale): the sim report is for the developer. */
+const name = (kind: 'tool' | 'helper', id: string) => tk(`${kind}.${id}`);
 
 const DURATION = 30 * 60;
 const TARGET_WINDOW = 15 * 60;
@@ -28,12 +32,12 @@ interface Option {
 function options(s: GameState): Option[] {
   const out: Option[] = [];
   const nextTool = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
-  if (nextTool) out.push({ what: nextTool.name, kind: 'tool', cost: nextTool.cost, buy: () => buyTool(s, nextTool.id).ok });
+  if (nextTool) out.push({ what: name('tool', nextTool.id), kind: 'tool', cost: nextTool.cost, buy: () => buyTool(s, nextTool.id).ok });
   for (const h of HELPERS) {
     const lvl = s.helpers[h.id] ?? 0;
     const cost = helperCost(h, lvl);
     if (!isFinite(cost)) continue;
-    out.push({ what: lvl === 0 ? h.name : `${h.name} ур.${lvl + 1}`, kind: 'helper', cost, buy: () => buyHelper(s, h.id).ok });
+    out.push({ what: lvl === 0 ? name('helper', h.id) : `${name('helper', h.id)} ур.${lvl + 1}`, kind: 'helper', cost, buy: () => buyHelper(s, h.id).ok });
   }
   return out.sort((a, b) => a.cost - b.cost);
 }
@@ -95,15 +99,21 @@ if (isMain) {
   for (const p of run.purchases) {
     // recompute helper rate after this purchase for display
     if (p.kind === 'helper') {
-      const h = HELPERS.find((x) => p.what.startsWith(x.name))!;
+      const h = HELPERS.find((x) => p.what.startsWith(name('helper', x.id)))!;
       s2.helpers[h.id] = (s2.helpers[h.id] ?? 0) + 1;
     }
     console.log(` ${mmss(p.t)}  | ${p.what.padEnd(28)} | ${String(p.cost).padStart(5)} | ${totalHelperRate(s2.helpers).toFixed(1)} мон/с`);
   }
   const first = (name: string) => run.purchases.find((p) => p.what === name);
   console.log('\nКогда игрок получает:');
-  for (const tool of TOOLS.slice(1)) console.log(`  ${tool.name.padEnd(26)} ${first(tool.name) ? mmss(first(tool.name)!.t) : 'позже 30:00'}`);
-  for (const h of HELPERS) console.log(`  ${h.name.padEnd(26)} ${first(h.name) ? mmss(first(h.name)!.t) : 'позже 30:00'}`);
+  for (const tool of TOOLS.slice(1)) {
+    const n = name('tool', tool.id);
+    console.log(`  ${n.padEnd(26)} ${first(n) ? mmss(first(n)!.t) : 'позже 30:00'}`);
+  }
+  for (const h of HELPERS) {
+    const n = name('helper', h.id);
+    console.log(`  ${n.padEnd(26)} ${first(n) ? mmss(first(n)!.t) : 'позже 30:00'}`);
+  }
   const { ok, gaps, mean } = meetsTarget(run.purchases);
   const in15 = run.purchases.filter((p) => p.t <= TARGET_WINDOW).length;
   console.log(`\nПредметов восстановлено: ${run.items}, золотых находок: ${run.golden}`);

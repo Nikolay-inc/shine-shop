@@ -2,12 +2,13 @@
 import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, PlayClock, RUST_WEIGHT, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
-  addPendingOffline, collectPendingOffline, completeItem, currentPrice, helperById, isCleaningActive, itemById, rustRate, sellCurrent,
+  addPendingOffline, collectPendingOffline, completeItem, currentPrice, isCleaningActive, itemById, rustRate, sellCurrent,
   startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef,
 } from '../core';
 import { Sound } from '../audio/sound';
-import { Ui, fmtDuration } from '../ui/ui';
+import { Ui } from '../ui/ui';
+import { fmtDec, fmtDuration, fmtNum, t, tk } from '../i18n';
 import { showWebglScreen } from '../ui/fatal';
 import { BRUSH_SCALE, DAB } from './brush';
 import { Cleaner } from './cleaner';
@@ -211,7 +212,7 @@ export class Game {
     this.updateHudZones(); // goals may have changed height (two-line names)
     this.stage.setItem(item, sizeCm, radiusCm);
     this.item = item;
-    this.ui.setItem(def.name, c.rarity, c.golden, sizeCm);
+    this.ui.setItem(def.id, c.rarity, c.golden, sizeCm);
     this.ui.setProgress(0);
     this.ui.setLoading(false);
     this.beforeShot = this.stage.snapshot();
@@ -272,10 +273,10 @@ export class Game {
 
   /** Б17: share of mask texels shared by distant surface points, per item, before / after repacking (e2e, ?debug=uv). */
   async debugUvReport() {
-    const rows: { id: string; name: string; texels: number; before: number; after: number; repacked: boolean }[] = [];
+    const rows: { id: string; texels: number; before: number; after: number; repacked: boolean }[] = [];
     for (const it of ITEMS) {
       const { item } = await this.factory.build(it);
-      rows.push({ id: it.id, name: it.name, texels: item.uv.texels, before: +(item.uv.before * 100).toFixed(2), after: +(item.uv.after * 100).toFixed(2), repacked: item.uv.repacked });
+      rows.push({ id: it.id, texels: item.uv.texels, before: +(item.uv.before * 100).toFixed(2), after: +(item.uv.after * 100).toFixed(2), repacked: item.uv.repacked });
       for (const m of item.meshes) (m.material as THREE.Material).dispose();
     }
     return rows;
@@ -286,12 +287,12 @@ export class Game {
     const rows = await this.debugUvReport();
     console.table(rows);
     const html = rows
-      .map((r) => `<tr class="${r.after > 1 ? 'bad' : ''}"><td>${r.name}</td><td>${r.texels}</td><td>${r.before.toFixed(2)} %</td><td>${r.after.toFixed(2)} %</td><td>${r.repacked ? 'да' : ''}</td></tr>`)
+      .map((r) => `<tr class="${r.after > 1 ? 'bad' : ''}"><td>${r.id}</td><td>${r.texels}</td><td>${r.before.toFixed(2)} %</td><td>${r.after.toFixed(2)} %</td><td>${r.repacked ? 'yes' : ''}</td></tr>`)
       .join('');
     this.root.insertAdjacentHTML(
       'beforeend',
-      `<div id="uv-report"><button id="uv-close">×</button><h3>Маска UV: доля общих текселей</h3>
-      <table><tr><th>Предмет</th><th>Текселей</th><th>До</th><th>После</th><th>Переупакован</th></tr>${html}</table></div>`,
+      `<div id="uv-report"><button id="uv-close">×</button><h3>UV mask: share of shared texels (dev page, not translated)</h3>
+      <table><tr><th>Item</th><th>Texels</th><th>Before</th><th>After</th><th>Repacked</th></tr>${html}</table></div>`,
     );
     this.root.querySelector('#uv-close')!.addEventListener('click', () => this.root.querySelector('#uv-report')?.remove());
   }
@@ -377,7 +378,7 @@ export class Game {
     await wait(1250);
     const after = this.stage.snapshot();
     this.ui.refresh();
-    await this.ui.showFinish({ before: this.beforeShot, after, name: def.name, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), isNew });
+    await this.ui.showFinish({ before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), isNew });
     this.sell(false);
     this.newItem();
     await this.loadCurrent();
@@ -418,7 +419,7 @@ export class Game {
         this.sound.setTool(id);
         this.sound.chime();
         this.ui.setCursorTool(id, this.state.skin);
-        this.ui.toast(`Новый инструмент: <b>${toolById(id).name}</b>`);
+        this.ui.toast(t('toast.new_tool', { tool: tk(`tool.${id}`) }));
         this.ui.refresh();
         this.save();
       },
@@ -445,7 +446,7 @@ export class Game {
         if (!r.ok) return;
         this.logEvent('buy_helper', { helper: id, level: this.state.helpers[id], cost: r.cost });
         this.sound.coin(4);
-        if (this.state.helpers[id] === 1) this.ui.toast(`<b>${helperById(id).name}</b> уже работает в углу`);
+        if (this.state.helpers[id] === 1) this.ui.toast(t('toast.helper_works', { helper: tk(`helper.${id}`) }));
         this.ui.refresh();
         this.save();
       },
@@ -473,22 +474,22 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'buy_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'session_start', 'session_end'] as EventType[]).map((t) => [t, this.log.count(t)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'buy_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
-      ['Игрок', this.data.playerId.slice(0, 8)],
-      ['Версия сохранения', String(this.data.version)],
-      ['Сессий', String(s.stats.sessions)],
-      ['Время в игре', fmtDuration(s.stats.playSeconds)],
-      ['Восстановлено предметов', String(s.restored)],
-      ['Среднее время чистки', s.stats.timedItems ? fmtDuration(s.stats.activeItemSeconds / s.stats.timedItems) : '—'],
-      ['Золотых находок', String(golden)],
-      ['Монет заработано', String(Math.floor(s.stats.coinsEarned))],
-      ['— за предметы', String(Math.floor(s.stats.coinsFromItems))],
-      ['— помощники', String(Math.floor(s.stats.coinsFromHelpers))],
-      ['— офлайн', String(Math.floor(s.stats.coinsOffline))],
-      ['Доход помощников', `${totalHelperRate(s.helpers).toFixed(1)} мон/с`],
-      ['Инструменты', s.toolsOwned.map((t) => toolById(t).name).join(', ')],
+      [t('stats.player'), this.data.playerId.slice(0, 8)],
+      [t('stats.save_version'), String(this.data.version)],
+      [t('stats.sessions'), fmtNum(s.stats.sessions)],
+      [t('stats.play_time'), fmtDuration(s.stats.playSeconds)],
+      [t('stats.restored'), fmtNum(s.restored)],
+      [t('stats.avg_clean'), s.stats.timedItems ? fmtDuration(s.stats.activeItemSeconds / s.stats.timedItems) : '—'],
+      [t('stats.golden'), fmtNum(golden)],
+      [t('stats.coins_earned'), fmtNum(Math.floor(s.stats.coinsEarned))],
+      [t('stats.coins_items'), fmtNum(Math.floor(s.stats.coinsFromItems))],
+      [t('stats.coins_helpers'), fmtNum(Math.floor(s.stats.coinsFromHelpers))],
+      [t('stats.coins_offline'), fmtNum(Math.floor(s.stats.coinsOffline))],
+      [t('stats.helper_income'), t('stats.per_sec', { rate: fmtDec(totalHelperRate(s.helpers)) })],
+      [t('stats.tools'), s.toolsOwned.map((id) => tk(`tool.${id}`)).join(', ')],
       ['FPS', `${Math.round(this.fps)} (pixel ratio ${this.stage.renderer.getPixelRatio()})`],
     ];
     return { rows, counts, events: this.log.events };

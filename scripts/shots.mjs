@@ -26,7 +26,9 @@ const T = GPU_PLATFORM === 'linux' ? 4 : 1;
 const DPR = T > 1 ? 1 : 2;
 const t0run = Date.now();
 /** On software GL the game runs with ?quality=low (no MSAA / shadows): frames are what costs there, logic is the same. */
-const URL_ = T > 1 ? URL_RAW + (URL_RAW.includes('?') ? '&' : '?') + 'quality=low' : URL_RAW;
+// the checks read Russian texts: the game picks the system language, so ask for Russian explicitly
+const withQuery = (u, q) => (u.includes(q.split('=')[0] + '=') ? u : u + (u.includes('?') ? '&' : '?') + q);
+const URL_ = withQuery(T > 1 ? withQuery(URL_RAW, 'quality=low') : URL_RAW, 'lang=ru');
 /** Elapsed time per step in the log (CI shows where the time goes). */
 const step = (name, notice = false) => {
   const line = `[e2e ${((Date.now() - t0run) / 1000).toFixed(0).padStart(4)}s] ${name}`;
@@ -409,7 +411,7 @@ async function checkTexts(page, tag, safe = false) {
   const next = await page.$eval('#sheet-body .acard.next', (e) => ({ id: e.dataset.id, text: e.textContent, img: !!e.querySelector('img') })).catch(() => null);
   await page.click('#sheet-close');
   if (goalItem && (!next || next.id !== goalItem)) failures.push(`[${tag}] album next card (${next?.id}) ≠ goal item (${goalItem})`);
-  if (next && !/через \d+ предм\./.test(next.text)) failures.push(`[${tag}] album next card has no "через N предм."`);
+  if (next && !/через \d+ предмет/.test(next.text)) failures.push(`[${tag}] album next card has no "через N предметов"`);
   if (next && !next.img) failures.push(`[${tag}] album next card has no silhouette`);
 }
 
