@@ -37,8 +37,14 @@ export interface Stats {
   timedItems: number;
 }
 
-export interface GameState {
+/** Currencies (save v2): coins — for tools, helpers, skins; shine — for the shop (from stage 5). */
+export interface Economy {
   coins: number;
+  shine: number;
+}
+
+export interface GameState {
+  economy: Economy;
   restored: number;
   toolsOwned: string[];
   tool: string;
@@ -53,8 +59,6 @@ export interface GameState {
   current: CurrentItem | null;
   /** Recently shown items (newest last) — not repeated. */
   recent: string[];
-  muted: boolean;
-  tutorialDone: boolean;
   stats: Stats;
   /** Session still open when the game was last saved (closed on the next start if the tab died). */
   session: OpenSession | null;
@@ -77,7 +81,7 @@ export interface OpenSession {
 
 export function createState(seed: number): GameState {
   const s: GameState = {
-    coins: 0,
+    economy: { coins: 0, shine: 0 },
     restored: 0,
     toolsOwned: [TOOLS[0].id],
     tool: TOOLS[0].id,
@@ -90,8 +94,6 @@ export function createState(seed: number): GameState {
     rng: seed >>> 0,
     current: null,
     recent: [],
-    muted: false,
-    tutorialDone: false,
     stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0 },
     session: null,
     pendingOffline: null,
@@ -161,7 +163,7 @@ export function sellCurrent(s: GameState): number {
 }
 
 function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline') {
-  s.coins += amount;
+  s.economy.coins += amount;
   s.stats.coinsEarned += amount;
   if (src === 'items') s.stats.coinsFromItems += amount;
   if (src === 'helpers') s.stats.coinsFromHelpers += amount;
@@ -176,8 +178,8 @@ export function buyTool(s: GameState, id: string): BuyResult {
   if (s.toolsOwned.includes(id)) return { ok: false, reason: 'owned' };
   const prev = TOOLS.find((x) => x.tier === t.tier - 1);
   if (prev && !s.toolsOwned.includes(prev.id)) return { ok: false, reason: 'locked' };
-  if (s.coins < t.cost) return { ok: false, reason: 'coins' };
-  s.coins -= t.cost;
+  if (s.economy.coins < t.cost) return { ok: false, reason: 'coins' };
+  s.economy.coins -= t.cost;
   s.toolsOwned.push(id);
   s.tool = id;
   return { ok: true, cost: t.cost };
@@ -187,8 +189,8 @@ export function buySkin(s: GameState, id: string): BuyResult {
   const sk = SKINS.find((x) => x.id === id);
   if (!sk) throw new Error(`unknown skin ${id}`);
   if (s.skinsOwned.includes(id)) return { ok: false, reason: 'owned' };
-  if (s.coins < sk.cost) return { ok: false, reason: 'coins' };
-  s.coins -= sk.cost;
+  if (s.economy.coins < sk.cost) return { ok: false, reason: 'coins' };
+  s.economy.coins -= sk.cost;
   s.skinsOwned.push(id);
   s.skin = id;
   return { ok: true, cost: sk.cost };
@@ -200,8 +202,8 @@ export function buyHelper(s: GameState, id: string): BuyResult {
   const lvl = s.helpers[id] ?? 0;
   const cost = helperCost(def, lvl);
   if (!isFinite(cost)) return { ok: false, reason: 'max' };
-  if (s.coins < cost) return { ok: false, reason: 'coins' };
-  s.coins -= cost;
+  if (s.economy.coins < cost) return { ok: false, reason: 'coins' };
+  s.economy.coins -= cost;
   s.helpers[id] = lvl + 1;
   return { ok: true, cost };
 }
@@ -269,10 +271,10 @@ export interface Goal {
 export function goals(s: GameState): Goal[] {
   const out: Goal[] = [];
   const nextTool = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
-  if (nextTool) out.push({ kind: 'tool', id: nextTool.id, have: Math.min(s.coins, nextTool.cost), need: nextTool.cost });
+  if (nextTool) out.push({ kind: 'tool', id: nextTool.id, have: Math.min(s.economy.coins, nextTool.cost), need: nextTool.cost });
   else {
     const h = HELPERS.map((d) => ({ d, c: helperCost(d, s.helpers[d.id] ?? 0) })).filter((x) => isFinite(x.c)).sort((a, b) => a.c - b.c)[0];
-    if (h) out.push({ kind: 'helper', id: h.d.id, have: Math.min(s.coins, h.c), need: h.c });
+    if (h) out.push({ kind: 'helper', id: h.d.id, have: Math.min(s.economy.coins, h.c), need: h.c });
   }
   const next = nextLockedItem(s.restored);
   if (next) out.push({ kind: 'album', id: next.id, have: s.restored, need: next.unlockAt });

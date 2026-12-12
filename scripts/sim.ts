@@ -61,7 +61,7 @@ export function simulate(seed: number) {
     // greedy: buy the cheapest available upgrade while affordable
     for (;;) {
       const opt = options(s)[0];
-      if (!opt || opt.cost > s.coins || !opt.buy()) break;
+      if (!opt || opt.cost > s.economy.coins || !opt.buy()) break;
       purchases.push({ t, what: opt.what, cost: opt.cost, kind: opt.kind });
     }
   }
@@ -117,7 +117,7 @@ if (isMain) {
   const { ok, gaps, mean } = meetsTarget(run.purchases);
   const in15 = run.purchases.filter((p) => p.t <= TARGET_WINDOW).length;
   console.log(`\nПредметов восстановлено: ${run.items}, золотых находок: ${run.golden}`);
-  console.log(`Монет в конце: ${Math.floor(run.state.coins)}, доход помощников: ${totalHelperRate(run.state.helpers).toFixed(1)} мон/с`);
+  console.log(`Монет в конце: ${Math.floor(run.state.economy.coins)}, доход помощников: ${totalHelperRate(run.state.helpers).toFixed(1)} мон/с`);
   console.log(`Первые 15 минут: ${in15} покупок, интервалы (с): ${gaps.map((g) => Math.round(g)).join(', ')}`);
   console.log(`Средний интервал: ${Math.round(mean)} с, максимальный: ${Math.round(Math.max(...gaps))} с`);
   console.log(`Цель «покупка каждые 1–3 мин»: ${ok ? 'ВЫПОЛНЕНА' : 'НЕ ВЫПОЛНЕНА'}`);

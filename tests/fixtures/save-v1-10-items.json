@@ -1,0 +1,436 @@
+{
+  "version": 1,
+  "playerId": "e6861259-d810-481c-ac32-3eb5752e8920",
+  "lastSeen": 1797095959351,
+  "createdAt": 1797095936483,
+  "state": {
+    "coins": 132,
+    "restored": 10,
+    "toolsOwned": [
+      "sponge"
+    ],
+    "tool": "sponge",
+    "skinsOwned": [
+      "classic"
+    ],
+    "skin": "classic",
+    "helpers": {
+      "bench": 0,
+      "polisher": 0
+    },
+    "helperProgress": {
+      "bench": 0,
+      "polisher": 0
+    },
+    "album": {
+      "elephant": {
+        "count": 3,
+        "best": "rare",
+        "golden": 0
+      },
+      "compass": {
+        "count": 1,
+        "best": "common",
+        "golden": 0
+      },
+      "watch": {
+        "count": 1,
+        "best": "common",
+        "golden": 0
+      },
+      "teacup": {
+        "count": 1,
+        "best": "common",
+        "golden": 0
+      },
+      "magnifier": {
+        "count": 2,
+        "best": "common",
+        "golden": 0
+      },
+      "pliers": {
+        "count": 1,
+        "best": "epic",
+        "golden": 0
+      },
+      "sugarbowl": {
+        "count": 1,
+        "best": "common",
+        "golden": 0
+      }
+    },
+    "bag": {
+      "pos": 11,
+      "golden": 10
+    },
+    "rng": 2607186471,
+    "current": {
+      "itemId": "teacup",
+      "rarity": "common",
+      "golden": true,
+      "n": 11,
+      "done": false,
+      "startedAt": 1797095958960,
+      "activeSeconds": 0
+    },
+    "recent": [
+      "elephant",
+      "pliers",
+      "sugarbowl",
+      "magnifier",
+      "elephant",
+      "teacup"
+    ],
+    "muted": false,
+    "tutorialDone": true,
+    "stats": {
+      "coinsEarned": 132,
+      "coinsFromItems": 132,
+      "coinsFromHelpers": 0,
+      "coinsOffline": 0,
+      "playSeconds": 1.5204460000000004,
+      "sessions": 1,
+      "activeItemSeconds": 1.5204460000000004,
+      "timedItems": 10
+    },
+    "session": null,
+    "pendingOffline": null
+  },
+  "events": [
+    {
+      "t": 1797095936483,
+      "type": "session_start",
+      "data": {
+        "first": true
+      }
+    },
+    {
+      "t": 1797095936573,
+      "type": "item_start",
+      "data": {
+        "item": "elephant",
+        "rarity": "common",
+        "golden": false,
+        "n": 1
+      }
+    },
+    {
+      "t": 1797095938419,
+      "type": "session_end",
+      "data": {
+        "seconds": 2,
+        "coins": 0
+      }
+    },
+    {
+      "t": 1797095938438,
+      "type": "item_done",
+      "data": {
+        "item": "elephant",
+        "rarity": "common",
+        "golden": false,
+        "seconds": 1.5,
+        "wallSeconds": 1.9
+      }
+    },
+    {
+      "t": 1797095940163,
+      "type": "sell",
+      "data": {
+        "item": "elephant",
+        "coins": 9,
+        "rarity": "common",
+        "golden": false
+      }
+    },
+    {
+      "t": 1797095940165,
+      "type": "item_start",
+      "data": {
+        "item": "compass",
+        "rarity": "common",
+        "golden": false,
+        "n": 2
+      }
+    },
+    {
+      "t": 1797095940672,
+      "type": "item_done",
+      "data": {
+        "item": "compass",
+        "rarity": "common",
+        "golden": false,
+        "seconds": 0,
+        "wallSeconds": 0.5
+      }
+    },
+    {
+      "t": 1797095942280,
+      "type": "sell",
+      "data": {
+        "item": "compass",
+        "coins": 7,
+        "rarity": "common",
+        "golden": false
+      }
+    },
+    {
+      "t": 1797095942281,
+      "type": "item_start",
+      "data": {
+        "item": "watch",
+        "rarity": "common",
+        "golden": false,
+        "n": 3
+      }
+    },
+    {
+      "t": 1797095942873,
+      "type": "item_done",
+      "data": {
+        "item": "watch",
+        "rarity": "common",
+        "golden": false,
+        "seconds": 0,
+        "wallSeconds": 0.6
+      }
+    },
+    {
+      "t": 1797095944475,
+      "type": "sell",
+      "data": {
+        "item": "watch",
+        "coins": 6,
+        "rarity": "common",
+        "golden": false
+      }
+    },
+    {
+      "t": 1797095944476,
+      "type": "item_start",
+      "data": {
+        "item": "teacup",
+        "rarity": "common",
+        "golden": false,
+        "n": 4
+      }
+    },
+    {
+      "t": 1797095944943,
+      "type": "item_done",
+      "data": {
+        "item": "teacup",
+        "rarity": "common",
+        "golden": false,
+        "seconds": 0,
+        "wallSeconds": 0.5
+      }
+    },
+    {
+      "t": 1797095946542,
+      "type": "sell",
+      "data": {
+        "item": "teacup",
+        "coins": 12,
+        "rarity": "common",
+        "golden": false
+      }
+    },
+    {
+      "t": 1797095946543,
+      "type": "item_start",
+      "data": {
+        "item": "magnifier",
+        "rarity": "common",
+        "golden": false,
+        "n": 5
+      }
+    },
+    {
+      "t": 1797095947089,
+      "type": "item_done",
+      "data": {
+        "item": "magnifier",
+        "rarity": "common",
+        "golden": false,
+        "seconds": 0,
+        "wallSeconds": 0.5
+      }
+    },
+    {
+      "t": 1797095948692,
+      "type": "sell",
+      "data": {
+        "item": "magnifier",
+        "coins": 8,
+        "rarity": "common",
+        "golden": false
+      }
+    },
+    {
+      "t": 1797095948693,
+      "type": "item_start",
+      "data": {
+        "item": "elephant",
+        "rarity": "common",
+        "golden": false,
+        "n": 6
+      }
+    },
+    {
+      "t": 1797095949091,
+      "type": "item_done",
+      "data": {
+        "item": "elephant",
+        "rarity": "common",
+        "golden": false,
+        "seconds": 0,
+        "wallSeconds": 0.4
+      }
+    },
+    {
+      "t": 1797095950694,
+      "type": "sell",
+      "data": {
+        "item": "elephant",
+        "coins": 9,
+        "rarity": "common",
+        "golden": false
+      }
+    },
+    {
+      "t": 1797095950695,
+      "type": "item_start",
+      "data": {
+        "item": "pliers",
+        "rarity": "epic",
+        "golden": false,
+        "n": 7
+      }
+    },
+    {
+      "t": 1797095951255,
+      "type": "item_done",
+      "data": {
+        "item": "pliers",
+        "rarity": "epic",
+        "golden": false,
+        "seconds": 0,
+        "wallSeconds": 0.6
+      }
+    },
+    {
+      "t": 1797095952860,
+      "type": "sell",
+      "data": {
+        "item": "pliers",
+        "coins": 40,
+        "rarity": "epic",
+        "golden": false
+      }
+    },
+    {
+      "t": 1797095952860,
+      "type": "item_start",
+      "data": {
+        "item": "sugarbowl",
+        "rarity": "common",
+        "golden": false,
+        "n": 8
+      }
+    },
+    {
+      "t": 1797095953356,
+      "type": "item_done",
+      "data": {
+        "item": "sugarbowl",
+        "rarity": "common",
+        "golden": false,
+        "seconds": 0,
+        "wallSeconds": 0.5
+      }
+    },
+    {
+      "t": 1797095954957,
+      "type": "sell",
+      "data": {
+        "item": "sugarbowl",
+        "coins": 19,
+        "rarity": "common",
+        "golden": false
+      }
+    },
+    {
+      "t": 1797095954957,
+      "type": "item_start",
+      "data": {
+        "item": "magnifier",
+        "rarity": "common",
+        "golden": false,
+        "n": 9
+      }
+    },
+    {
+      "t": 1797095955352,
+      "type": "item_done",
+      "data": {
+        "item": "magnifier",
+        "rarity": "common",
+        "golden": false,
+        "seconds": 0,
+        "wallSeconds": 0.4
+      }
+    },
+    {
+      "t": 1797095956957,
+      "type": "sell",
+      "data": {
+        "item": "magnifier",
+        "coins": 8,
+        "rarity": "common",
+        "golden": false
+      }
+    },
+    {
+      "t": 1797095956958,
+      "type": "item_start",
+      "data": {
+        "item": "elephant",
+        "rarity": "rare",
+        "golden": false,
+        "n": 10
+      }
+    },
+    {
+      "t": 1797095957359,
+      "type": "item_done",
+      "data": {
+        "item": "elephant",
+        "rarity": "rare",
+        "golden": false,
+        "seconds": 0,
+        "wallSeconds": 0.4
+      }
+    },
+    {
+      "t": 1797095958959,
+      "type": "sell",
+      "data": {
+        "item": "elephant",
+        "coins": 14,
+        "rarity": "rare",
+        "golden": false
+      }
+    },
+    {
+      "t": 1797095958960,
+      "type": "item_start",
+      "data": {
+        "item": "teacup",
+        "rarity": "common",
+        "golden": true,
+        "n": 11
+      }
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 //                                               does not get clean within 40 passes
 // Chrome: env CHROME, otherwise the standard install paths of macOS / Linux / Windows.
 import puppeteer from 'puppeteer-core';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -194,20 +194,20 @@ async function checkSheetsAndQuality(page) {
   await page.evaluate(() => {
     const s = window.__shine.state;
     s.helpers.polisher = 6;
-    s.coins = 0;
+    s.economy.coins = 0;
   });
   await page.click('[data-sheet="shop"]');
   await sleep(300);
   const r0 = (await info(page)).sheetRenders;
-  const c0 = await page.evaluate(() => window.__shine.state.coins);
+  const c0 = await page.evaluate(() => window.__shine.state.economy.coins);
   await sleep(10000);
   const r1 = (await info(page)).sheetRenders;
-  const c1 = await page.evaluate(() => window.__shine.state.coins);
+  const c1 = await page.evaluate(() => window.__shine.state.economy.coins);
   if (c1 - c0 < 150) failures.push(`helpers earned only ${Math.round(c1 - c0)} coins in 10 s (expected ~200)`);
   if (r1 - r0 > 2) failures.push(`shop sheet re-rendered ${r1 - r0} times in 10 s while coins ticked`);
 
   // a press that starts before a payout and ends after it still buys
-  await page.evaluate(() => (window.__shine.state.coins = 100000));
+  await page.evaluate(() => (window.__shine.state.economy.coins = 100000));
   await sleep(300);
   const owned0 = await page.evaluate(() => window.__shine.state.toolsOwned.length);
   const btn = await page.$('#sheet-body [data-action="buy-tool"]');
@@ -372,7 +372,7 @@ async function checkTexts(page, tag, safe = false) {
   await page.evaluate(() => {
     const g = window.__shine;
     g.state.toolsOwned = ['sponge', 'brush'];
-    g.state.coins = 700;
+    g.state.economy.coins = 700;
     g.ui.refresh();
   });
   for (const sheet of ['shop', 'helpers']) {
@@ -503,6 +503,45 @@ async function checkNoWebgl() {
   }
 }
 
+/** 2.3: a real v1 save (tests/fixtures) opens in the v2 build with its progress, sound setting and no hand hint. */
+async function checkV1Save(browser) {
+  const v1 = readFileSync(new URL('../tests/fixtures/save-v1-helpers.json', import.meta.url), 'utf8');
+  const want = JSON.parse(v1).state;
+  const page = await browser.newPage();
+  page.setDefaultTimeout(30_000 * T);
+  page.on('console', (m) => m.type() === 'error' && errors.push(`[v1 save] ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`[v1 save] ${e.message}`));
+  try {
+    await page.setViewport({ width: 375, height: 667, isMobile: true, hasTouch: true });
+    await page.evaluateOnNewDocument((raw) => {
+      if (!sessionStorage.getItem('v1-planted')) {
+        sessionStorage.setItem('v1-planted', '1');
+        // the fixture was saved long ago: pretend it was a minute ago (no offline window in the way)
+        const d = JSON.parse(raw);
+        d.lastSeen = Date.now() - 60_000;
+        localStorage.setItem('shine-shop/save', JSON.stringify(d));
+      }
+    }, v1);
+    await page.goto(URL_, { waitUntil: 'load', timeout: 60_000 * T });
+    await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+    const got = await page.evaluate(() => {
+      const g = window.__shine;
+      return {
+        version: g.data.version, coins: g.state.economy.coins, restored: g.state.restored, helpers: g.state.helpers,
+        tools: g.state.toolsOwned, muted: document.querySelector('#btn-sound').classList.contains('off'),
+        hint: !!document.querySelector('#hint:not(.hidden)'),
+      };
+    });
+    if (got.version !== 2) failures.push(`[v1 save] not migrated to v2 (version ${got.version})`);
+    if (got.coins < want.coins || got.restored !== want.restored || JSON.stringify(got.helpers) !== JSON.stringify(want.helpers) || JSON.stringify(got.tools) !== JSON.stringify(want.toolsOwned))
+      failures.push(`[v1 save] progress lost: ${JSON.stringify(got)} vs coins ${want.coins}, restored ${want.restored}`);
+    if (!got.muted) failures.push('[v1 save] sound was off in v1 but is on after the migration');
+    if (got.hint) failures.push('[v1 save] the hand hint shows again for a player who has seen it');
+  } finally {
+    await page.close();
+  }
+}
+
 /** Б17: no item may share more than 1 % of its mask texels between distant places of the model. */
 async function checkUvMask(page) {
   const rows = await page.evaluate(() => window.__shine.debugUvReport());
@@ -574,7 +613,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
   if (full) {
     // give coins to look at shop / helpers / album states, then items with the brush
     await page.evaluate(() => {
-      window.__shine.state.coins += 400;
+      window.__shine.state.economy.coins += 400;
     });
     await page.click('[data-sheet="shop"]');
     await sleep(400);
@@ -624,7 +663,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     // helpers keep working while the window is open, so compare coins without their live income
     const snap = () => page.evaluate(() => {
       const s = window.__shine.state;
-      return { coins: s.coins, base: s.coins - s.stats.coinsFromHelpers, pending: s.pendingOffline?.coins ?? 0, offline: s.stats.coinsOffline };
+      return { coins: s.economy.coins, base: s.economy.coins - s.stats.coinsFromHelpers, pending: s.pendingOffline?.coins ?? 0, offline: s.stats.coinsOffline };
     });
     const o1 = await snap();
     if (!o1.pending) failures.push('offline window without a pending reward');
@@ -635,7 +674,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     if (o2.pending < o1.pending || o2.pending > o1.pending + 50) failures.push(`offline reward after reload ${o2.pending} (was ${o1.pending})`);
     await page.click('#collect-btn');
     await sleep(2000);
-    const o3 = await page.evaluate(() => ({ coins: window.__shine.state.coins, pending: window.__shine.state.pendingOffline, logged: window.__shine.log.count('offline_collect'), offline: window.__shine.state.stats.coinsOffline }));
+    const o3 = await page.evaluate(() => ({ coins: window.__shine.state.economy.coins, pending: window.__shine.state.pendingOffline, logged: window.__shine.log.count('offline_collect'), offline: window.__shine.state.stats.coinsOffline }));
     // helpers keep earning meanwhile, so the exact check is on the offline counter
     if (o3.offline - o2.offline !== o2.pending) failures.push(`«Забрать» credited ${o3.offline - o2.offline} offline coins, expected ${o2.pending}`);
     if (o3.coins < o2.coins + o2.pending) failures.push(`after «Забрать» coins ${Math.round(o3.coins)} < ${Math.round(o2.coins + o2.pending)}`);
@@ -662,7 +701,8 @@ if (isMain) {
     const a = await run(browser, 375, 667, '375x667', true);
     const b = await run(browser, 430, 932, '430x932', false, true);
     step('430x932 done', true); await checkNoWebgl();
-    step('no-webgl checked');
+    step('no-webgl checked'); await checkV1Save(browser);
+    step('v1 save checked');
     console.log(JSON.stringify({ a: { ...a, events: undefined }, b, eventTypes: [...new Set(a.events)] }, null, 2));
     console.log(errors.length ? `CONSOLE ERRORS:\n${errors.join('\n')}` : 'console: no errors');
     if (failures.length) console.log(`FAILURES:\n${failures.join('\n')}`);

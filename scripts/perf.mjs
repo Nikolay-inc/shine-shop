@@ -35,7 +35,7 @@ await page.evaluate((glow) => {
   g.state.helpers.polisher = 6;
   g.state.toolsOwned = glow ? ['sponge', 'brush'] : ['sponge', 'brush', 'washer', 'laser'];
   g.state.tool = glow ? 'brush' : 'laser';
-  if (glow) g.state.coins = 1000;
+  if (glow) g.state.economy.coins = 1000;
   g.syncCaches?.(); // the game caches the current tool for the per-dab path
   g.ui.refresh(); // state was changed behind the game's back: rebuild the HUD like a purchase would
 }, GLOW);

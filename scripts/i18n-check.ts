@@ -95,7 +95,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   await page.evaluate(() => {
     const g = (window as any).__shine;
     const s = g.state;
-    s.coins = 1234;
+    s.economy.coins = 1234;
     s.toolsOwned = ['sponge', 'brush'];
     s.helpers = { bench: 3 };
     s.restored = 12;

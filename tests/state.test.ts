@@ -42,7 +42,7 @@ describe('item loop', () => {
     expect(completeItem(s).isNew).toBe(true);
     const price = currentPrice(s);
     expect(sellCurrent(s)).toBe(price);
-    expect(s.coins).toBe(price);
+    expect(s.economy.coins).toBe(price);
     expect(s.restored).toBe(1);
     expect(s.album[s.recent[0]].count).toBe(1);
     expect(s.current).toBeNull();
@@ -66,31 +66,31 @@ describe('shop', () => {
     const s = createState(1);
     expect(buyTool(s, 'washer')).toEqual({ ok: false, reason: 'locked' });
     expect(buyTool(s, 'brush')).toEqual({ ok: false, reason: 'coins' });
-    s.coins = 1000;
+    s.economy.coins = 1000;
     expect(buyTool(s, 'brush').ok).toBe(true);
     expect(s.tool).toBe('brush');
     expect(buyTool(s, 'brush')).toEqual({ ok: false, reason: 'owned' });
     expect(buyTool(s, 'washer').ok).toBe(true);
-    expect(s.coins).toBe(1000 - 55 - 600);
+    expect(s.economy.coins).toBe(1000 - 55 - 600);
   });
   it('skins cost coins', () => {
     const s = createState(1);
-    s.coins = 300;
+    s.economy.coins = 300;
     expect(buySkin(s, 'mint').ok).toBe(true);
     expect(s.skin).toBe('mint');
     expect(buySkin(s, 'gold')).toEqual({ ok: false, reason: 'coins' });
   });
   it('helpers: buy, upgrade, pay per cycle', () => {
     const s = createState(1);
-    s.coins = 10000;
+    s.economy.coins = 10000;
     expect(buyHelper(s, 'bench').ok).toBe(true);
     expect(s.helpers.bench).toBe(1);
     const cycle = helperCycle(helperById('bench'), 1);
     expect(tickHelpers(s, cycle * 0.5)).toHaveLength(0);
-    const before = s.coins;
+    const before = s.economy.coins;
     const pay = tickHelpers(s, cycle * 0.5 + 0.001);
     expect(pay).toHaveLength(1);
-    expect(s.coins).toBe(before + pay[0].coins);
+    expect(s.economy.coins).toBe(before + pay[0].coins);
     expect(buyHelper(s, 'bench').ok).toBe(true);
     expect(s.helpers.bench).toBe(2);
   });
@@ -105,7 +105,7 @@ describe('shop', () => {
     s.helpers.bench = 2;
     const got = collectOffline(s, 3 * 3600);
     expect(got).toBeGreaterThan(0);
-    expect(s.coins).toBe(got);
+    expect(s.economy.coins).toBe(got);
     expect(s.stats.coinsOffline).toBe(got);
   });
 });
@@ -114,15 +114,15 @@ describe('pending offline reward (Б14)', () => {
   it('is not credited until collected, then exactly once', () => {
     const s = createState(1);
     s.helpers.bench = 2;
-    s.coins = 10;
+    s.economy.coins = 10;
     const p = addPendingOffline(s, 3600)!;
     expect(p.coins).toBeGreaterThan(0);
-    expect(s.coins).toBe(10);
+    expect(s.economy.coins).toBe(10);
     expect(collectPendingOffline(s)).toBe(p.coins);
-    expect(s.coins).toBe(10 + p.coins);
+    expect(s.economy.coins).toBe(10 + p.coins);
     expect(s.stats.coinsOffline).toBe(p.coins);
     expect(collectPendingOffline(s)).toBe(0);
-    expect(s.coins).toBe(10 + p.coins);
+    expect(s.economy.coins).toBe(10 + p.coins);
   });
   it('several gaps before collecting add up (each capped at 2 h)', () => {
     const s = createState(1);

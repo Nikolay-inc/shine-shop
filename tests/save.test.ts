@@ -21,12 +21,12 @@ describe('SaveService', () => {
     let now = 1000;
     const svc = new SaveService(kv, () => now);
     const { data } = svc.load();
-    data.state.coins = 123;
+    data.state.economy.coins = 123;
     svc.save(data);
     now = 61000;
     const again = svc.load();
     expect(again.isNew).toBe(false);
-    expect(again.data.state.coins).toBe(123);
+    expect(again.data.state.economy.coins).toBe(123);
     expect(again.data.playerId).toBe(data.playerId);
     expect(svc.secondsAway(again.data)).toBe(60);
   });
@@ -48,7 +48,7 @@ describe('SaveService', () => {
     const kv = new MemKV();
     kv.setItem(SAVE_KEY, JSON.stringify({ version: 1, playerId: 'p', lastSeen: 1, state: { coins: 5, helpers: { bench: 2 } } }));
     const { data } = new SaveService(kv).load();
-    expect(data.state.coins).toBe(5);
+    expect(data.state.economy.coins).toBe(5);
     expect(data.state.helpers).toEqual({ bench: 2, polisher: 0 });
     expect(data.state.toolsOwned).toEqual(['sponge']);
     expect(data.events).toEqual([]);
@@ -80,7 +80,7 @@ describe('SaveService', () => {
     now += 5000;
     const again = svc.load().data;
     expect(again.state.pendingOffline?.coins).toBe(pending);
-    expect(again.state.coins).toBe(0);
+    expect(again.state.economy.coins).toBe(0);
     // the 5 s since the save is a new (tiny) gap; it does not re-add the old 3 hours
     addPendingOffline(again.state, svc.secondsAway(again));
     expect(again.state.pendingOffline!.coins).toBeLessThan(pending + 20);

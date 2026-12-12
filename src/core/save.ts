@@ -1,10 +1,59 @@
 // SaveService: versioned save in key-value storage, stable playerId (UUID), exit time for offline income.
+// v1 → v2: coins moved to state.economy {coins, shine}; muted / tutorialDone moved to the player's profile
+// (name, language, sound and music volume, tips seen). Old saves are migrated on load without losing progress.
 import { ITEMS } from './config';
 import { createState, type GameState } from './state';
 import type { GameEvent } from './events';
 import { randomSeed } from './rng';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
+
+/** The first-item hand hint (was GameState.tutorialDone in v1). */
+export const TIP_HAND = 'hand';
+
+/** The player, not the progress: kept apart so a future cloud merge can treat it differently. */
+export interface Profile {
+  /** Shown in the profile; empty until the player names themselves. */
+  name: string;
+  /** Chosen language (ru / en / uk); null — follow the system. Validated by src/i18n when used. */
+  lang: string | null;
+  /** Volumes 0..1 (music from stage 8). */
+  sound: number;
+  music: number;
+  /** The sound button in the header: off without losing the volume. */
+  muted: boolean;
+  /** Tips and tutorials already shown (ids). */
+  tipsSeen: string[];
+}
+
+export function defaultProfile(): Profile {
+  return { name: '', lang: null, sound: 1, music: 0.8, muted: false, tipsSeen: [] };
+}
+
+const vol = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : d);
+const num = (v: unknown, d = 0) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d);
+
+export function normalizeProfile(p: Partial<Profile> | undefined): Profile {
+  const d = defaultProfile();
+  if (!p || typeof p !== 'object') return d;
+  return {
+    name: typeof p.name === 'string' ? p.name.slice(0, 24) : d.name,
+    lang: typeof p.lang === 'string' && p.lang ? p.lang : null,
+    sound: vol(p.sound, d.sound),
+    music: vol(p.music, d.music),
+    muted: typeof p.muted === 'boolean' ? p.muted : d.muted,
+    tipsSeen: Array.isArray(p.tipsSeen) ? [...new Set(p.tipsSeen.filter((x): x is string => typeof x === 'string'))] : [],
+  };
+}
+
+/** v1 → v2: progress stays, coins go to economy, sound and the hint flag go to the profile. */
+export function migrateV1(d: Record<string, unknown>): Record<string, unknown> {
+  const { coins, muted, tutorialDone, ...rest } = (d.state ?? {}) as Record<string, unknown>;
+  const profile = defaultProfile();
+  profile.muted = muted === true;
+  if (tutorialDone === true) profile.tipsSeen.push(TIP_HAND);
+  return { ...d, version: 2, profile, state: { ...rest, economy: { coins: num(coins), shine: 0 } } };
+}
 export const SAVE_KEY = 'shine-shop/save';
 
 export interface KV {
@@ -19,6 +68,7 @@ export interface SaveData {
   /** Epoch ms when the game was last seen running (for offline income). */
   lastSeen: number;
   createdAt: number;
+  profile: Profile;
   state: GameState;
   events: GameEvent[];
 }
@@ -42,6 +92,7 @@ function normalize(state: GameState): GameState {
   const out: GameState = {
     ...fresh,
     ...state,
+    economy: { coins: num(state.economy?.coins), shine: num(state.economy?.shine) },
     helpers: { ...fresh.helpers, ...state.helpers },
     helperProgress: { ...fresh.helperProgress, ...state.helperProgress },
     stats: { ...fresh.stats, ...state.stats },
@@ -71,20 +122,23 @@ export class SaveService {
     }
     const t = this.now();
     return {
-      data: { version: SAVE_VERSION, playerId: uuid(), lastSeen: t, createdAt: t, state: createState(randomSeed()), events: [] },
+      data: { version: SAVE_VERSION, playerId: uuid(), lastSeen: t, createdAt: t, profile: defaultProfile(), state: createState(randomSeed()), events: [] },
       isNew: true,
     };
   }
 
-  private migrate(d: Partial<SaveData>): SaveData | null {
-    if (!d || typeof d !== 'object' || !d.state || typeof d.version !== 'number') return null;
-    if (d.version > SAVE_VERSION) return null; // save from a newer build
-    // v1 is the first format; future migrations go here: if (d.version < 2) { ... }
+  private migrate(raw: Partial<SaveData>): SaveData | null {
+    if (!raw || typeof raw !== 'object' || !raw.state || typeof raw.version !== 'number') return null;
+    if (raw.version > SAVE_VERSION) return null; // save from a newer build
+    let d = raw as Partial<SaveData>;
+    if (d.version! < 2) d = migrateV1(d as Record<string, unknown>) as Partial<SaveData>;
+    // next format: if (d.version < 3) d = migrateV2(d);
     return {
       version: SAVE_VERSION,
       playerId: typeof d.playerId === 'string' && d.playerId ? d.playerId : uuid(),
       lastSeen: typeof d.lastSeen === 'number' ? d.lastSeen : this.now(),
       createdAt: typeof d.createdAt === 'number' ? d.createdAt : this.now(),
+      profile: normalizeProfile(d.profile),
       state: normalize(d.state as GameState),
       events: Array.isArray(d.events) ? d.events : [],
     };
@@ -106,11 +160,26 @@ export class SaveService {
     return Math.max(0, (this.now() - data.lastSeen) / 1000);
   }
 
-  reset(): void {
+  /** «Сбросить прогресс»: progress and playerId start over, the profile (name, language, volume, tips) stays. */
+  reset(profile?: Profile): void {
     try {
       this.kv?.removeItem(this.key);
     } catch {
       /* ignore */
+    }
+    if (!profile) return;
+    const fresh = this.load().data;
+    fresh.profile = normalizeProfile(profile);
+    this.save(fresh);
+  }
+
+  /** The saved language without loading the whole game (main.ts picks the locale before the game starts). */
+  savedLang(): string | null {
+    try {
+      const d = JSON.parse(this.read() ?? 'null') as { profile?: { lang?: unknown } } | null;
+      return typeof d?.profile?.lang === 'string' ? d.profile.lang : null;
+    } catch {
+      return null;
     }
   }
 

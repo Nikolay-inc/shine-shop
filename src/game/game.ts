@@ -4,7 +4,7 @@ import {
   AUTO_FINISH, EventLog, ITEMS, PlayClock, RUST_WEIGHT, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, completeItem, currentPrice, isCleaningActive, itemById, rustRate, sellCurrent,
   startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
-  type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef,
+  type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { Ui } from '../ui/ui';
@@ -21,7 +21,7 @@ import { Stage } from './stage';
 type Phase = 'loading' | 'clean' | 'finishing' | 'sold';
 
 
-function safeStorage(): Storage | null {
+export function safeStorage(): Storage | null {
   try {
     const k = '__shine_probe';
     localStorage.setItem(k, '1');
@@ -113,7 +113,7 @@ export class Game {
     });
     // unlock audio on the very first touch anywhere (autoplay policy)
     this.root.addEventListener('pointerdown', () => this.sound.unlock(), { capture: true });
-    this.sound.setMuted(this.state.muted);
+    this.sound.setMuted(this.data.profile.muted);
     this.sound.setTool(this.state.tool);
     this.ui.setCursorTool(this.state.tool, this.state.skin);
     this.syncCaches();
@@ -250,7 +250,7 @@ export class Game {
     this.sound.unlock();
     this.stage.stopInertia();
     this.dabAt(x, y);
-    if (!this.state.tutorialDone) this.ui.showHint(false);
+    if (!this.handTipSeen()) this.ui.showHint(false);
   }
 
   private cleanMove(x0: number, y0: number, x1: number, y1: number) {
@@ -365,8 +365,8 @@ export class Game {
       seconds: Math.round(active * 10) / 10,
       wallSeconds: Math.round((Date.now() - (c.startedAt ?? Date.now())) / 100) / 10,
     });
-    if (!this.state.tutorialDone) {
-      this.state.tutorialDone = true;
+    if (!this.handTipSeen()) {
+      this.data.profile.tipsSeen.push(TIP_HAND);
       this.ui.showHint(false);
     }
     this.sound.chime(c.golden);
@@ -452,16 +452,17 @@ export class Game {
       },
       toggleSound: () => {
         this.sound.unlock();
-        this.state.muted = !this.state.muted;
-        this.sound.setMuted(this.state.muted);
+        this.data.profile.muted = !this.data.profile.muted;
+        this.sound.setMuted(this.data.profile.muted);
         this.ui.refresh();
         this.save();
       },
       statsData: () => this.statsData(),
+      isMuted: () => this.data.profile.muted,
       statsText: () => this.statsText(),
       resetProgress: () => {
         this.resetting = true;
-        this.saves.reset();
+        this.saves.reset(this.data.profile);
         location.reload();
       },
       silhouette: (id: string) => this.silhouette(id),
@@ -505,7 +506,7 @@ export class Game {
         exportedAt: new Date().toISOString(),
         summary: Object.fromEntries(d.rows),
         counts: Object.fromEntries(d.counts),
-        state: { coins: Math.floor(this.state.coins), restored: this.state.restored, helpers: this.state.helpers, tools: this.state.toolsOwned, skins: this.state.skinsOwned },
+        state: { coins: Math.floor(this.state.economy.coins), restored: this.state.restored, helpers: this.state.helpers, tools: this.state.toolsOwned, skins: this.state.skinsOwned },
         events: d.events,
       },
       null,
@@ -550,6 +551,11 @@ export class Game {
     this.log.log(type, data);
   }
 
+  /** The first-item hand hint was already shown to this player (profile.tipsSeen). */
+  private handTipSeen(): boolean {
+    return this.data.profile.tipsSeen.includes(TIP_HAND);
+  }
+
   private save() {
     if (this.resetting) return;
     this.sessions.touch(Date.now());
@@ -563,7 +569,7 @@ export class Game {
       if (e.type === 'session_start') {
         this.state.stats.sessions++;
         this.log.log('session_start', { first }, e.at);
-      } else this.log.log('session_end', { seconds: e.seconds, coins: Math.floor(this.state.coins) }, e.at);
+      } else this.log.log('session_end', { seconds: e.seconds, coins: Math.floor(this.state.economy.coins) }, e.at);
     }
   }
 
@@ -696,9 +702,9 @@ export class Game {
         const d = this.cleaner.dirtiestDirection();
         if (d) this.stage.faceDirection(d);
       }
-      if (!this.state.tutorialDone && this.cleaner.progress < 0.03 && !this.input.cleaning) {
+      if (!this.handTipSeen() && this.cleaner.progress < 0.03 && !this.input.cleaning) {
         this.ui.showHint(true, this.itemPx.x, this.itemPx.y);
-      } else if (!this.state.tutorialDone && this.cleaner.progress >= 0.03) this.ui.showHint(false);
+      } else if (!this.handTipSeen() && this.cleaner.progress >= 0.03) this.ui.showHint(false);
     }
 
     if (this.phase === 'finishing' && this.item) {

@@ -8,6 +8,8 @@ import { Modal } from './modal';
 import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
 
 export interface UiActions {
+  /** Sound off in the header (player profile, not progress). */
+  isMuted(): boolean;
   selectTool(id: string): void;
   buyTool(id: string): void;
   buySkin(id: string): void;
@@ -142,8 +144,9 @@ export class Ui {
   /** Full HUD update — after purchases, sales, item changes, selections. */
   refresh() {
     const s = this.getState();
-    $('#btn-sound', this.root).innerHTML = s.muted ? ICONS.soundOff : ICONS.soundOn;
-    $('#btn-sound', this.root).classList.toggle('off', s.muted);
+    const muted = this.a.isMuted();
+    $('#btn-sound', this.root).innerHTML = muted ? ICONS.soundOff : ICONS.soundOn;
+    $('#btn-sound', this.root).classList.toggle('off', muted);
     const ac = albumCount(s);
     $('#album-count', this.root).textContent = `${ac.have}/${ac.total}`;
 
@@ -184,13 +187,13 @@ export class Ui {
    */
   refreshLight() {
     const s = this.getState();
-    this.coinsShown = s.coins;
-    this.el.coins.textContent = fmt(s.coins);
+    this.coinsShown = s.economy.coins;
+    this.el.coins.textContent = fmt(s.economy.coins);
     const rate = totalHelperRate(s.helpers);
     const rateText = rate > 0 ? t('hud.rate', { rate: fmtRate(rate) }) : '';
     this.el.rate.textContent = rateText;
     if (rate > 0) this.el.hwSub.textContent = rateText;
-    this.el.hw.classList.toggle('afford', rate === 0 && s.coins >= HELPERS[0].unlockCost);
+    this.el.hw.classList.toggle('afford', rate === 0 && s.economy.coins >= HELPERS[0].unlockCost);
 
     // goals: rebuilt only when the goal itself changes; progress updated in place
     const gs = goals(s);
@@ -216,22 +219,22 @@ export class Ui {
     });
 
     // affordable marks
-    this.el.tools.querySelectorAll<HTMLElement>('.tool.locked').forEach((b) => b.classList.toggle('afford', s.coins >= Number(b.dataset.cost)));
+    this.el.tools.querySelectorAll<HTMLElement>('.tool.locked').forEach((b) => b.classList.toggle('afford', s.economy.coins >= Number(b.dataset.cost)));
     const next = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
-    const canShop = (next && s.coins >= next.cost) || SKINS.some((k) => !s.skinsOwned.includes(k.id) && s.coins >= k.cost);
-    const canHelp = HELPERS.some((h) => s.coins >= helperCost(h, s.helpers[h.id] ?? 0));
+    const canShop = (next && s.economy.coins >= next.cost) || SKINS.some((k) => !s.skinsOwned.includes(k.id) && s.economy.coins >= k.cost);
+    const canHelp = HELPERS.some((h) => s.economy.coins >= helperCost(h, s.helpers[h.id] ?? 0));
     this.el.shopBtn.classList.toggle('dot', !!canShop);
     this.el.helpersBtn.classList.toggle('dot', canHelp);
     if (this.sheet) {
       this.renderSheet(false);
-      this.updatePriceButtons(s.coins);
+      this.updatePriceButtons(s.economy.coins);
     }
   }
 
   /** Cheap per-frame check for the coin counter only. */
   refreshCoins() {
     const s = this.getState();
-    if (Math.floor(s.coins) !== Math.floor(this.coinsShown)) this.refreshLight();
+    if (Math.floor(s.economy.coins) !== Math.floor(this.coinsShown)) this.refreshLight();
   }
 
   setItem(id: string, rarity: RarityId, golden: boolean, sizeCm?: number) {
@@ -514,7 +517,7 @@ export class Ui {
           ? `<span class="tag">${t('shop.in_hand')}</span>`
           : `<button class="btn" data-action="select-tool" data-id="${tool.id}">${t('shop.take')}</button>`
         : prevOwned
-          ? this.priceBtn(tool.cost, s.coins, 'buy-tool', tool.id)
+          ? this.priceBtn(tool.cost, s.economy.coins, 'buy-tool', tool.id)
           : this.lockedPriceBtn(tool.cost);
       const layers = tool.rust ? t('shop.layers_rust') : t('shop.layers_dust');
       const lockLine = !owned && !prevOwned ? `<small class="lock-line">${ICONS.lock}${t('shop.locked_after', { tool: nm('tool_gen', TOOLS[i - 1].id) })}</small>` : '';
@@ -531,7 +534,7 @@ export class Ui {
         ? s.skin === k.id
           ? `<span class="tag">${t('shop.selected')}</span>`
           : `<button class="btn" data-action="select-skin" data-id="${k.id}">${t('shop.select')}</button>`
-        : this.priceBtn(k.cost, s.coins, 'buy-skin', k.id);
+        : this.priceBtn(k.cost, s.economy.coins, 'buy-skin', k.id);
       return `<div class="card skin ${s.skin === k.id ? 'owned' : ''}"><div class="card-ico">${toolIcon(s.tool, k.color, k.accent)}</div><b>${nm('skin', k.id)}</b>${act}</div>`;
     }).join('');
     return `<h3>${t('shop.tools')}</h3>${tools}<h3>${t('shop.skins')}</h3><div class="skins">${skins}</div>`;
@@ -543,7 +546,7 @@ export class Ui {
       const cost = helperCost(h, lvl);
       const rate = helperRate(h, lvl);
       const nextRate = helperRate(h, lvl + 1);
-      const act = !isFinite(cost) ? `<span class="tag">${t('helpers.max')}</span>` : this.priceBtn(cost, s.coins, 'buy-helper', h.id, `${t(lvl ? 'helpers.faster' : 'helpers.buy')} `);
+      const act = !isFinite(cost) ? `<span class="tag">${t('helpers.max')}</span>` : this.priceBtn(cost, s.economy.coins, 'buy-helper', h.id, `${t(lvl ? 'helpers.faster' : 'helpers.buy')} `);
       const name = lvl ? t('helpers.level', { name: nm('helper', h.id), level: lvl }) : nm('helper', h.id);
       return `<div class="card row ${lvl ? 'owned' : ''}">
         <div class="card-ico helper-ico ${h.id}">${ICONS.helper}</div>

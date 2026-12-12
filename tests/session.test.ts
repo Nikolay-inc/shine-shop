@@ -13,7 +13,7 @@ function earnAt(fps: number, seconds: number) {
     tickHelpers(s, c.helperSeconds);
     play += c.playSeconds;
   }
-  return { coins: s.coins, play };
+  return { coins: s.economy.coins, play };
 }
 
 describe('PlayClock: helpers and play time use real time (Б2)', () => {

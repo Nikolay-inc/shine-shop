@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "playerId": "e6861259-d810-481c-ac32-3eb5752e8920",
+  "lastSeen": 1797095938419,
+  "createdAt": 1797095936483,
+  "state": {
+    "coins": 0,
+    "restored": 0,
+    "toolsOwned": [
+      "sponge"
+    ],
+    "tool": "sponge",
+    "skinsOwned": [
+      "classic"
+    ],
+    "skin": "classic",
+    "helpers": {
+      "bench": 0,
+      "polisher": 0
+    },
+    "helperProgress": {
+      "bench": 0,
+      "polisher": 0
+    },
+    "album": {},
+    "bag": {
+      "pos": 1,
+      "golden": 10
+    },
+    "rng": 335608579,
+    "current": {
+      "itemId": "elephant",
+      "rarity": "common",
+      "golden": false,
+      "n": 1,
+      "done": false,
+      "startedAt": 1797095936573,
+      "activeSeconds": 1.5204460000000004
+    },
+    "recent": [
+      "elephant"
+    ],
+    "muted": false,
+    "tutorialDone": false,
+    "stats": {
+      "coinsEarned": 0,
+      "coinsFromItems": 0,
+      "coinsFromHelpers": 0,
+      "coinsOffline": 0,
+      "playSeconds": 1.5204460000000004,
+      "sessions": 1,
+      "activeItemSeconds": 0,
+      "timedItems": 0
+    },
+    "session": null,
+    "pendingOffline": null
+  },
+  "events": [
+    {
+      "t": 1797095936483,
+      "type": "session_start",
+      "data": {
+        "first": true
+      }
+    },
+    {
+      "t": 1797095936573,
+      "type": "item_start",
+      "data": {
+        "item": "elephant",
+        "rarity": "common",
+        "golden": false,
+        "n": 1
+      }
+    },
+    {
+      "t": 1797095938419,
+      "type": "session_end",
+      "data": {
+        "seconds": 2,
+        "coins": 0
+      }
+    }
+  ]
+}
