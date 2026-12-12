@@ -5,7 +5,7 @@ import {
   addPendingOffline, collectPendingOffline, completeItem, currentPrice, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
-  introKey, introTip, needsIntro, type LayerId,
+  introKey, introTip, layerById, needsIntro, type Gesture, type LayerId,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { Ui, type TabId, type UiActions } from '../ui/ui';
@@ -16,9 +16,10 @@ import { Cleaner } from './cleaner';
 import { Fx } from './fx';
 import { Input } from './input';
 import { makeDirt, type PreparedItem } from './itemPrep';
+import { setStickerUniforms, stickerAtlas } from './stickerArt';
 import { IntroPreview } from './introCard';
 import { ItemFactory } from './items';
-import { Stage } from './stage';
+import { Stage, startViewDir } from './stage';
 
 type Phase = 'loading' | 'clean' | 'finishing' | 'sold';
 
@@ -77,6 +78,18 @@ export class Game {
   private qWin = { maxFrameMs: 0, loading: false, hidden: false };
   /** Item centre/radius on screen, computed once per frame. */
   private itemPx = { x: 0, y: 0, r: 100 };
+  /** Length (px) of the current stroke: a long sweep takes the cobweb in one go. */
+  private strokeLen = 0;
+  /** Throttles for the cobweb rustle and the peel crackle. */
+  private rustleT = 0;
+  private peelT = 0;
+  /**
+   * Teaching the layer that is new on this item (docs/PLAN.md): the hand shows the gesture until the player starts,
+   * the layer pulses for 2 s, and after 8 s without progress on it the hand comes back and the item turns that way.
+   */
+  private teach: { id: LayerId; gesture: Gesture; t: number; stuckT: number; done: number; hand: boolean; spotT: number; spot: { x: number; y: number; z: number } } | null = null;
+  private teachPx = { x: 0, y: 0 };
+  private flap = { x: 0, y: 0, angle: 0, share: 0 };
   private finePointer = false;
   private beam = { x: 0, y: 0, tool: '', color: '#ff6b6b' };
   /** Current tool / item / skin colour, cached for the per-dab path. */
@@ -204,16 +217,21 @@ export class Game {
     this.phase = 'loading';
     this.ui.setLoading(true);
     const { item, sizeCm, radiusCm } = await this.factory.build(def);
-    const dirt = makeDirt(item.raster, def.layers, c.n * 7919 + def.price);
+    const dirt = makeDirt(item.raster, def.layers, c.n * 7919 + def.price, START_VIEW);
     for (const tex of this.dirtTex) tex.dispose();
     this.dirtTex = [dirt.texture, dirt.texture2];
+    const atlas = dirt.stickers.length ? stickerAtlas(c.n) : null;
+    if (atlas) this.dirtTex.push(atlas);
+    setStickerUniforms(item.uniforms, dirt.stickers, atlas);
+    item.uniforms.uPulse2.value.set(0, 0, 0);
     item.uniforms.uMask.value = this.cleaner.texture;
     item.uniforms.uDirt.value = dirt.texture;
     item.uniforms.uMask2.value = this.cleaner.texture2;
     item.uniforms.uDirt2.value = dirt.texture2;
     item.uniforms.uGold.value = c.golden ? 1 : 0;
     item.uniforms.uSeed.value = (c.n % 17) * 1.37;
-    this.cleaner.reset(item.raster, itemLayers(def), dirt.amounts);
+    this.cleaner.reset(item.raster, itemLayers(def), dirt.amounts, dirt.stickers);
+    this.teach = null;
     this.ui.refresh();
     this.updateHudZones(); // goals may have changed height (two-line names)
     this.stage.setItem(item, sizeCm, radiusCm);
@@ -229,11 +247,19 @@ export class Game {
     c.startedAt ??= Date.now();
     c.activeSeconds ??= 0;
     this.phase = 'clean';
-    // something new on this item: the «Новое» card first (once per player)
-    if (def.intro && !this.data.profile.tipsSeen.includes(introTip(def.intro))) {
-      await this.showIntro(def.intro);
-      this.data.profile.tipsSeen.push(introTip(def.intro));
+    // something new on this item: the «Новое» card first (once per player), then the hand and the pulse.
+    // Usually that is the intro item; a player who got past it before the layer existed (an older save) meets it
+    // on the first item that has it.
+    const tips = this.data.profile.tipsSeen;
+    const unseen = itemLayers(def).filter((l) => needsIntro(l) && dirt.amounts[l.id] && !tips.includes(introTip(l.id)));
+    for (const l of unseen) {
+      await this.showIntro(l.id);
+      tips.push(introTip(l.id));
       this.save();
+    }
+    const teachId = def.intro && dirt.amounts[def.intro] ? def.intro : unseen[0]?.id;
+    if (teachId && this.state.current === c) {
+      this.teach = { id: teachId, gesture: layerById(teachId).gesture, t: 0, stuckT: 0, done: 0, hand: true, spotT: 0, spot: { x: 0, y: 0, z: 0 } };
     }
     // warm up upcoming models in the background
     for (const it of ITEMS) if (it.unlockAt <= this.state.restored + 8) this.factory.preload(it);
@@ -252,41 +278,178 @@ export class Game {
 
   private applyDab(p: THREE.Vector3, scale: number) {
     const tool = this.curTool;
-    // rubbing removes the 'rub' layers, each at its tool rate and effort (dust: base; rust: base × rate / 1.2);
-    // the other gestures (swipe, peel, trace) remove their layers in their own handlers
-    const base = (DAB * tool.strength * scale) / this.curDef.layers.dust;
+    // rubbing removes the 'rub' layers, each at its tool rate and effort (dust: base; rust: base × rate / 1.2),
+    // and the sticky trace a peeled sticker leaves (like dust of `residue` thickness); cobwebs go with the sweep
+    // (sweepDab), stickers with the pull (cleanMove)
+    const raw = DAB * tool.strength * scale;
+    const base = raw / this.curDef.layers.dust;
     const rates = this.cleaner.rates;
     for (let i = 0; i < LAYERS.length; i++) {
       const l = LAYERS[i];
-      rates[i] = l.gesture === 'rub' ? (base * layerRate(l, tool)) / l.effort : 0;
+      rates[i] = l.gesture === 'rub' ? (base * layerRate(l, tool)) / l.effort : l.residue ? (raw * layerRate(l, tool)) / l.residue : 0;
     }
     this.cleaner.dab(p.x, p.y, p.z, tool.radius * BRUSH_SCALE);
+    this.painted = true;
+  }
+
+  /**
+   * Cobweb: a moving finger sweeps it off with a wide brush; the longer the stroke, the more each pass takes, so one
+   * long movement clears a nook (short jiggles only thin it). `px` — how far this step moved, pixels.
+   */
+  private sweepDab(p: THREE.Vector3, px: number) {
+    const rates = this.cleaner.rates;
+    const r = Math.max(1, this.itemPx.r);
+    const k = Math.min(1, px / (0.06 * r)) * (0.25 + 0.75 * Math.min(1, this.strokeLen / (0.6 * r)));
+    for (let i = 0; i < LAYERS.length; i++) rates[i] = LAYERS[i].gesture === 'swipe' ? 0.5 * k : 0;
+    this.cleaner.dab(p.x, p.y, p.z, Math.max(this.curTool.radius * BRUSH_SCALE * 1.6, 0.12));
     this.painted = true;
   }
 
   private cleanStart(x: number, y: number) {
     this.sound.unlock();
     this.stage.stopInertia();
-    this.dabAt(x, y);
+    this.strokeLen = 0;
+    // a finger on a sticker takes hold of it: pulling peels it, no rubbing in this stroke
+    const hit = this.cleaner.stickers.length ? this.stage.pick(x, y) : null;
+    const s = hit ? this.cleaner.stickerAt(hit.local.x, hit.local.y, hit.local.z) : -1;
+    if (hit && s >= 0) {
+      this.cleaner.peelBegin(s, hit.local.x, hit.local.y, hit.local.z);
+      this.lastHit = null;
+    } else this.dabAt(x, y);
     if (!this.handTipSeen()) this.ui.showHint(false);
+    if (this.teach?.hand) this.hideTeachHand();
   }
 
   private cleanMove(x0: number, y0: number, x1: number, y1: number) {
     const dist = Math.hypot(x1 - x0, y1 - y0);
     this.moveDist += dist;
+    this.strokeLen += dist;
+    if (this.cleaner.peeling >= 0) {
+      this.peelMove(x1, y1, dist);
+      return;
+    }
     const spacing = Math.max(5, this.curTool.radius * BRUSH_SCALE * this.itemPx.r * 0.65);
     const steps = Math.min(6, Math.max(1, Math.ceil(dist / spacing)));
+    const web = this.cleaner.has('web') && this.cleaner.layerDone('web') < 1;
+    const wi = web ? LAYERS.findIndex((l) => l.id === 'web') : -1;
+    if (web) this.cleaner.gained[wi] = 0;
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      this.dabAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+      if (this.dabAt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t) && web && this.lastHit) this.sweepDab(this.lastHit, dist / steps);
+    }
+    if (web && this.cleaner.gained[wi] > 2) {
+      // threads fly off the finger, a quiet rustle
+      if (Math.random() < 0.7) this.fx.threads(x1, y1, x1 - x0, y1 - y0);
+      if (this.rustleT <= 0) {
+        this.sound.rustle(Math.min(1, this.cleaner.gained[wi] / 60));
+        this.rustleT = 0.12;
+      }
+    }
+  }
+
+  /** Pulling a sticker: it comes off along the finger by the distance travelled. */
+  private peelMove(x: number, y: number, distPx: number) {
+    const hit = this.stage.pick(x, y);
+    const res = this.cleaner.peelMove(hit ? hit.local : null, distPx / Math.max(1, this.itemPx.r));
+    if (res === 'none') return;
+    this.painted = true;
+    const d = this.cleaner.peelDir;
+    if (res === 'moved') {
+      // the paper flap follows the finger
+      let ang = 0;
+      if (d && this.item) {
+        const a = this.stage.itemToScreen(ORIGIN, this.teachPx);
+        const ax = a.x, ay = a.y;
+        peelTip.x = d[0];
+        peelTip.y = d[1];
+        peelTip.z = d[2];
+        const b = this.stage.itemToScreen(peelTip, this.teachPx);
+        ang = Math.atan2(b.y - ay, b.x - ax);
+      }
+      const f = this.flap;
+      f.x = x;
+      f.y = y;
+      f.angle = ang;
+      f.share = this.cleaner.peelShare;
+      this.fx.flap = f;
+      if (this.peelT <= 0 && distPx > 0.5) {
+        this.sound.peel(Math.min(1, distPx / 14));
+        this.peelT = 0.05;
+      }
+    } else {
+      this.fx.flap = null;
+      this.fx.paper(x, y);
+      this.sound.peelDone();
     }
   }
 
   private cleanEnd() {
     this.lastHit = null;
     this.fx.beam = null;
+    this.fx.flap = null;
+    this.cleaner.peelEnd();
     this.speed = 0;
+    this.strokeLen = 0;
     this.sound.stopScrub(); // any interrupted gesture (lift, pinch, cancel, sheet, hide) silences scrub and laser hum
+  }
+
+  // ---------- teaching a new layer ----------
+
+  private hideTeachHand() {
+    if (!this.teach) return;
+    this.teach.hand = false;
+    this.ui.showHint(false);
+  }
+
+  /**
+   * Per frame on the item where a layer is new: pulse, the hand on the layer, help when stuck.
+   * `dt` — animation step; `real` — real seconds of play (the 8 s count real time, also at a low frame rate).
+   */
+  private teachFrame(dt: number, real: number) {
+    const tc = this.teach;
+    if (!tc || !this.item || this.ui.modalOpen || this.sheetOpen) return;
+    tc.t += dt;
+    // 1) the new layer softly pulses for the first 2 s
+    const pulse = tc.t < 2 ? 0.5 - 0.5 * Math.cos(tc.t * Math.PI * 2) : 0;
+    const l = layerById(tc.id);
+    const pv = this.item.uniforms.uPulse2.value;
+    pv.set(0, 0, 0).setComponent(l.channel, l.mask === 1 ? pulse : 0);
+    // 2) progress on the layer resets the "stuck" timer
+    const done = this.cleaner.layerDone(tc.id);
+    if (this.cleaner.gestureDone(tc.id)) {
+      this.hideTeachHand();
+      this.teach = null;
+      pv.set(0, 0, 0);
+      return;
+    }
+    if (done > tc.done + 0.005 || this.input.cleaning) {
+      if (done > tc.done + 0.005) {
+        tc.done = done;
+        tc.stuckT = 0;
+        if (tc.hand && !this.input.cleaning) this.hideTeachHand();
+      }
+    } else tc.stuckT += Math.min(real, 0.5);
+    // 3) 8 s without progress on it: the hand again, and the item turns that side to the player
+    if (tc.stuckT > 8 && !tc.hand) {
+      tc.stuckT = 0;
+      tc.hand = true;
+      tc.spotT = 0;
+      const d = this.cleaner.layerDirection(tc.id);
+      if (d) this.stage.faceDirection(d);
+    }
+    if (!tc.hand || this.input.cleaning) {
+      if (!tc.hand) return;
+      this.ui.showHint(false);
+      return;
+    }
+    // the hand sits on what is left of the layer, on a spot the player can see (re-picked twice a second)
+    tc.spotT -= dt;
+    if (tc.spotT <= 0) {
+      tc.spotT = 0.5;
+      if (!this.visibleLayerSpot(tc.id, tc.spot)) return;
+    }
+    const s = this.stage.itemToScreen(tc.spot, this.teachPx);
+    this.ui.showHint(true, s.x, s.y, tc.gesture);
   }
 
   /** Б17: share of mask texels shared by distant surface points, per item, before / after repacking (e2e, ?debug=uv). */
@@ -352,6 +515,70 @@ export class Game {
     preview.dispose();
   }
 
+  /**
+   * A point on what is left of a layer that the player can see now: the first candidate whose screen point picks the
+   * item right there (not hidden behind another part); the best candidate if none is in sight.
+   */
+  private visibleLayerSpot(id: LayerId, out: { x: number; y: number; z: number }): boolean {
+    const cands = this.cleaner.layerSpots(id, this.stage.viewDir(tmpView));
+    if (!cands.length) return false;
+    let best = cands[0];
+    for (const c of cands) {
+      const s = this.stage.itemToScreen(c, this.teachPx);
+      const hit = this.stage.pick(s.x, s.y);
+      if (hit && hit.local.distanceToSquared(tmpView.set(c.x, c.y, c.z)) < 0.12 * 0.12) {
+        best = c;
+        break;
+      }
+    }
+    out.x = best.x;
+    out.y = best.y;
+    out.z = best.z;
+    return true;
+  }
+
+  /** e2e: screen point (canvas px) on what is left of a layer that the player can see; null if none. */
+  debugLayerSpot(id: LayerId): { x: number; y: number } | null {
+    const p = { x: 0, y: 0, z: 0 };
+    if (!this.visibleLayerSpot(id, p)) return null;
+    return this.stage.itemToScreen(p, { x: 0, y: 0 });
+  }
+
+  /** e2e: screen points of a sticker's centre and of its edge along the text (to pull from the centre outwards). */
+  debugSticker(i = 0): { x: number; y: number; ex: number; ey: number } | null {
+    const s = this.cleaner.stickers[i];
+    if (!s) return null;
+    const c = this.stage.itemToScreen({ x: s.c[0], y: s.c[1], z: s.c[2] }, { x: 0, y: 0 });
+    const e = this.stage.itemToScreen({ x: s.c[0] + s.u[0] * s.hw, y: s.c[1] + s.u[1] * s.hw, z: s.c[2] + s.u[2] * s.hw }, { x: 0, y: 0 });
+    return { x: c.x, y: c.y, ex: e.x, ey: e.y };
+  }
+
+  /** e2e: a screen point that is on the item and not on a sticker (the item's centre may be empty space). */
+  debugItemPoint(): { x: number; y: number } | null {
+    const c = this.stage.itemScreen({ x: 0, y: 0, r: 0 });
+    for (let k = 0; k <= 10; k++) for (let a = 0; a < 16; a++) {
+      const x = c.x + Math.cos((a / 16) * Math.PI * 2) * c.r * k * 0.08, y = c.y + Math.sin((a / 16) * Math.PI * 2) * c.r * k * 0.08;
+      const hit = this.stage.pick(x, y);
+      if (hit && this.cleaner.stickerAt(hit.local.x, hit.local.y, hit.local.z) < 0) return { x, y };
+    }
+    return null;
+  }
+
+  /** e2e: turn the side with the layer to the player (same as the "stuck" help). */
+  debugFaceLayer(id: LayerId) {
+    const d = this.cleaner.layerDirection(id);
+    if (d) this.stage.faceDirection(d);
+  }
+
+  /** e2e: skip to item number `n` (the save keeps everything else): the intro item of a layer comes up there. */
+  async debugJump(n: number) {
+    if (this.phase !== 'clean') return;
+    this.state.restored = n - 1;
+    this.state.current = null;
+    this.newItem();
+    await this.loadCurrent();
+  }
+
   debugCleanAll() {
     if (this.phase !== 'clean') return;
     this.cleaner.fillAll(1);
@@ -393,6 +620,14 @@ export class Game {
       pendingOffline: this.state.pendingOffline?.coins ?? 0,
       contextLost: this.stage.contextLost,
       tab: this.ui.tab,
+      /** Done share of each spot layer on this item (1 = none left or not on the item). */
+      layers: Object.fromEntries(LAYERS.filter((l) => l.kind === 'spot').map((l) => [l.id, this.cleaner.layerDone(l.id)])),
+      /** The layer being taught on this item and whether its hand is up. */
+      teach: this.teach ? { id: this.teach.id, hand: this.teach.hand, stuck: this.teach.stuckT, t: this.teach.t } : null,
+      /** Glow of the new layer (pulses for 2 s at the item start). */
+      pulse: this.item ? this.item.uniforms.uPulse2.value.length() : 0,
+      hint: this.ui.hintState(),
+      stickers: this.cleaner.stickers.length,
       /** WebGL frames drawn so far (stays still while another tab is in front). */
       renders: this.stage.renderer.info.render.frame,
     };
@@ -426,6 +661,10 @@ export class Game {
       this.data.profile.tipsSeen.push(TIP_HAND);
       this.ui.showHint(false);
     }
+    this.hideTeachHand();
+    this.teach = null;
+    this.fx.flap = null;
+    if (this.item) this.item.uniforms.uPulse2.value.set(0, 0, 0);
     this.sound.chime(c.golden);
     this.stage.turnToAngles(this.beforeAngles.yaw, this.beforeAngles.pitch); // "after" shot from the same angle as "before"
     this.stage.setZoom(1);
@@ -784,7 +1023,10 @@ export class Game {
         const d = this.cleaner.dirtiestDirection();
         if (d) this.stage.faceDirection(d);
       }
-      if (!this.handTipSeen() && this.cleaner.progress < 0.03 && !this.input.cleaning) {
+      this.rustleT -= dt;
+      this.peelT -= dt;
+      this.teachFrame(dt, c.playSeconds);
+      if (!this.handTipSeen() && !this.teach && this.cleaner.progress < 0.03 && !this.input.cleaning) {
         this.ui.showHint(true, this.itemPx.x, this.itemPx.y);
       } else if (!this.handTipSeen() && this.cleaner.progress >= 0.03) this.ui.showHint(false);
     }
@@ -822,3 +1064,7 @@ export class Game {
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const tmpView = new THREE.Vector3();
+const ORIGIN = { x: 0, y: 0, z: 0 };
+const peelTip = { x: 0, y: 0, z: 0 };
+const START_VIEW = startViewDir();

@@ -42,6 +42,8 @@ await page.evaluate((glow) => {
 // the same item every run (texel density and materials differ between items)
 await page.evaluate(async () => {
   const g = window.__shine;
+  // the teapot has cobwebs and a sticker (the sweep runs with every stroke); their «Новое» cards count as seen
+  g.data.profile.tipsSeen.push(...g.introIds().map((id) => `intro:${id}`));
   g.state.current = { itemId: 'teapot', rarity: 'common', golden: false, n: 7, done: false };
   await g.loadCurrent();
 });
@@ -63,7 +65,7 @@ while (Date.now() - t0 < SECONDS * 1000) {
   // keep scrubbing in circles over the item; the item never finishes in 30 s at this pace (progress is reset)
   const a = i++ * 0.35;
   await page.touchscreen.touchMove(d.x + Math.cos(a) * d.r * 0.5, d.y + Math.sin(a * 0.7) * d.r * 0.5);
-  if (i % 200 === 0) await page.evaluate(() => window.__shine.cleaner.computeProgress() > 0.9 && window.__shine.cleaner.reset(window.__shine.item.raster, new Float32Array(window.__shine.item.raster.size ** 2)));
+  if (i % 200 === 0) await page.evaluate(() => window.__shine.cleaner.computeProgress() > 0.9 && window.__shine.cleaner.restart());
 }
 await page.touchscreen.touchEnd();
 const res = await page.evaluate(() => {

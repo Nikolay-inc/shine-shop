@@ -434,6 +434,92 @@ async function checkIntroCards(page, tag, safe) {
   }
 }
 
+/**
+ * 3.2: meeting a new layer on its intro item (cobwebs on #12, stickers on #20): the «Новое» card with one highlighted
+ * word, the layer pulses, the hand shows the layer's gesture on the layer; after a touch elsewhere and 8 s without
+ * progress on it the hand comes back; the gesture itself (one long sweep / pull) removes the layer.
+ */
+async function checkLayerIntros(page, tag) {
+  for (const [n, id, item, gesture] of [[12, 'web', 'goblet', 'swipe'], [20, 'sticker', 'oilcan', 'peel']]) {
+    const label = `[${tag}] intro #${n} ${id}`;
+    void page.evaluate((n) => window.__shine.debugJump(n), n); // resolves after the card is closed
+    await page.waitForSelector('#intro-ok', { visible: true, timeout: 30000 * T });
+    const text = await page.$eval('#modal .modal-text', (e) => e.innerHTML);
+    if ((text.match(/<b>/g) ?? []).length !== 1) failures.push(`${label}: card text needs one highlighted word: ${text}`);
+    await shot(page, `${tag}-layer-${id}-card.png`);
+    await page.click('#intro-ok');
+    await sleep(400);
+    let d = await info(page);
+    if (d.item !== item) failures.push(`${label}: item ${d.item}, expected ${item}`);
+    if (d.teach?.id !== id) failures.push(`${label}: not teaching ${id} (${JSON.stringify(d.teach)})`);
+    if (!(d.pulse > 0.02) && (d.teach?.t ?? 9) < 1.9) failures.push(`${label}: the new layer does not pulse (${d.pulse})`);
+    if (id === 'sticker' && !d.stickers) failures.push(`${label}: no sticker was placed`);
+    try {
+      await page.waitForFunction((g) => window.__shine.debugInfo().hint?.gesture === g, { timeout: 10000 * T }, gesture);
+    } catch {
+      failures.push(`${label}: no hand with the ${gesture} gesture (${JSON.stringify((await info(page)).hint)})`);
+    }
+    // the hand sits on the layer
+    const spot = await page.evaluate((id) => window.__shine.debugLayerSpot(id), id);
+    d = await info(page);
+    if (spot && d.hint && Math.hypot(d.hint.x - spot.x, d.hint.y - spot.y) > 40) failures.push(`${label}: hand at ${d.hint.x | 0},${d.hint.y | 0}, layer at ${spot.x | 0},${spot.y | 0}`);
+    await shot(page, `${tag}-layer-${id}-hand.png`);
+    // a touch somewhere else: the hand goes; 8 s without progress on the layer — it comes back
+    const on = (await page.evaluate(() => window.__shine.debugItemPoint())) ?? d;
+    await page.touchscreen.touchStart(on.x, on.y);
+    await sleep(150);
+    await page.touchscreen.touchEnd();
+    await sleep(200);
+    const t0 = Date.now();
+    if ((await info(page)).teach?.hand) failures.push(`${label}: the hand stays after a touch`);
+    try {
+      await page.waitForFunction(() => window.__shine.debugInfo().teach?.hand === true, { timeout: 20000 * T });
+      const waited = (Date.now() - t0) / 1000;
+      if (waited < 7) failures.push(`${label}: the hand came back after ${waited.toFixed(1)} s (expected 8 s without progress)`);
+    } catch {
+      failures.push(`${label}: no help after 8 s without progress`);
+    }
+    await sleep(1600); // the item turns that side to the player
+    await shot(page, `${tag}-layer-${id}-stuck.png`);
+    // the gesture
+    const before = (await info(page)).layers[id];
+    if (id === 'web') {
+      const s = await page.evaluate(() => window.__shine.debugLayerSpot('web'));
+      if (!s) failures.push(`${label}: no cobweb spot to sweep`);
+      else {
+        await page.touchscreen.touchStart(s.x, s.y);
+        for (let i = 1; i <= 16; i++) await page.touchscreen.touchMove(s.x + i * 9, s.y - i * 2);
+        await page.touchscreen.touchEnd();
+      }
+    } else {
+      const s = await page.evaluate(() => window.__shine.debugSticker(0));
+      if (!s) failures.push(`${label}: no sticker on screen`);
+      else {
+        // take hold of the paper a little left of its centre (its edge may be at the item's outline) and pull along it
+        const dx = s.ex - s.x, dy = s.ey - s.y;
+        await page.touchscreen.touchStart(s.x - dx * 0.3, s.y - dy * 0.3);
+        for (let i = 1; i <= 24; i++) await page.touchscreen.touchMove(s.x - dx * 0.3 + dx * i * 0.15, s.y - dy * 0.3 + dy * i * 0.15);
+        await page.touchscreen.touchEnd();
+      }
+    }
+    await sleep(600);
+    d = await info(page);
+    await shot(page, `${tag}-layer-${id}-after.png`);
+    const after = d.layers[id];
+    if (id === 'web' && !(after > before + 0.03)) failures.push(`${label}: one long sweep took ${(after - before) * 100 | 0}% of the cobweb`);
+    if (id === 'sticker') {
+      if (!(after >= 0.6)) failures.push(`${label}: the pull did not peel the sticker (${(after * 100) | 0}%)`);
+      if (d.teach) failures.push(`${label}: teaching goes on after the sticker came off`);
+    }
+    if (d.phase !== 'clean') failures.push(`${label}: phase ${d.phase}`);
+  }
+  // finish and sell the oilcan: the checks after this one start on an ordinary item
+  await page.evaluate(() => window.__shine.debugCleanAll());
+  await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
+  await page.click('#sell-btn');
+  await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 60000 * T });
+}
+
 /** 2.1: the shared window closes by the cross and by a backdrop tap (and resolves as "cancel"). */
 async function checkModalClose(page, label) {
   const restored = await page.evaluate(() => window.__shine.state.restored);
@@ -510,6 +596,13 @@ async function checkTexts(page, tag, safe = false) {
 async function checkWidgetOverlap(page) {
   const items = await page.evaluate(() => window.__shine.debugItemIds());
   const hits = [];
+  // loading an item with a layer the player has not met opens its «Новое» card and waits for it: this check is only
+  // about the layout, so the cards count as seen for its duration (checkLayerIntros walks them afterwards)
+  await page.evaluate(() => {
+    const tips = window.__shine.data.profile.tipsSeen;
+    window.__tipsBackup = [...tips];
+    tips.push(...window.__shine.introIds().map((id) => `intro:${id}`));
+  });
   for (const id of items) {
     const l = await page.evaluate(async (id) => {
       const g = window.__shine;
@@ -520,6 +613,10 @@ async function checkWidgetOverlap(page) {
     const a = l.item, w = l.widget;
     if (a.left < w.right && a.right > w.left && a.top < w.bottom && a.bottom > w.top) hits.push(`${id} (item ${Math.round(a.left)},${Math.round(a.top)}–${Math.round(a.right)},${Math.round(a.bottom)} vs widget bottom ${Math.round(w.bottom)})`);
   }
+  await page.evaluate(() => {
+    const tips = window.__shine.data.profile.tipsSeen;
+    tips.splice(0, tips.length, ...window.__tipsBackup);
+  });
   if (hits.length) failures.push(`helper widget covers: ${hits.join('; ')}`);
   return items.length;
 }
@@ -731,7 +828,8 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('sheets/quality checked', true); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkIntroCards(page, tag, false);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step('widget overlap checked (26 items)', true); report.uvItems = (await checkUvMask(page)).length;
-    step('uv checked');
+    step('uv checked'); await checkLayerIntros(page, tag);
+    step('new layers checked (cobweb #12, sticker #20)', true);
     await page.click('[data-tab="collection"]');
     await sleep(400);
     await shot(page, `${tag}-08-album.png`);

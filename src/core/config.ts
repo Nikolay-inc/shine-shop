@@ -33,7 +33,15 @@ export interface LayerDef {
   usesPower: boolean;
   /** The first item number (1-based, the n-th item the player gets) that may have this layer. */
   from: number;
+  /**
+   * What is left after the gesture (stickers: a sticky trace) is rubbed off like dust of this thickness.
+   * In the mask channel the gesture takes the layer to PEELED, rubbing the trace takes it from there to 1.
+   */
+  residue?: number;
 }
+
+/** Mask value of a peeled sticker: the paper is gone, the sticky trace is left (rubbed off from here to 1). */
+export const PEELED = 0.5;
 
 const ALL_TOOLS = (rate: number, except: Record<string, number> = {}) => ({ sponge: rate, brush: rate, washer: rate, laser: rate, ...except });
 
@@ -47,6 +55,10 @@ export const LAYERS: LayerDef[] = [
   // dust and rust are rubbed off like before; the first item's hand hint teaches the gesture
   { id: 'dust', mask: 0, channel: 0, tools: ALL_TOOLS(1), gesture: 'rub', kind: 'surface', weight: 1, effort: 1, usesPower: true, from: 1 },
   { id: 'rust', mask: 0, channel: 1, tools: ALL_TOOLS(1, { sponge: WEAK_RUST_MUL }), gesture: 'rub', kind: 'surface', weight: 1, effort: RUST_WEIGHT, usesPower: true, from: 1 },
+  // cobwebs in the nooks: one long sweep with any tool; amount = share of the visible surface (0.1–0.25)
+  { id: 'web', mask: 1, channel: 0, tools: ALL_TOOLS(1), gesture: 'swipe', kind: 'spot', weight: 0.1, effort: 2.2, usesPower: false, from: 12 },
+  // paper stickers on flat spots: hold and pull; the sticky trace is rubbed off like thick dust; amount = how many (1–3)
+  { id: 'sticker', mask: 1, channel: 1, tools: ALL_TOOLS(1), gesture: 'peel', kind: 'spot', weight: 0.12, effort: 0.5, usesPower: false, from: 20, residue: 1.6 },
 ];
 
 export const layerById = (id: LayerId): LayerDef => {
@@ -55,7 +67,10 @@ export const layerById = (id: LayerId): LayerDef => {
   return l;
 };
 
-/** Amount of each layer on an item: dust = thickness (1 = baseline, more = more passes), rust = share of the surface. */
+/**
+ * Amount of each layer on an item: dust = thickness (1 = baseline, more = more passes), rust and web = share of the
+ * surface, sticker = how many stickers (1–3).
+ */
 export type ItemLayers = Partial<Record<LayerId, number>> & { dust: number };
 
 export interface ItemDef {
@@ -91,24 +106,26 @@ export const ITEMS: ItemDef[] = [
   { id: 'pliers', price: 16, layers: { dust: 1.0, rust: 0.45 }, unlockAt: 5, sizeCm: 18, shape: 'key', model: 'pliers', look: 'iron' },
   { id: 'sugarbowl', price: 19, layers: { dust: 1.2, rust: 0.1 }, unlockAt: 7, sizeCm: 11, shape: 'cup', model: 'teaset', nodes: [`${TEA}sugar_cup_01`, `${TEA}sugar_cup_01_lid`], look: 'porcelain' },
   { id: 'brassvase', price: 23, layers: { dust: 1.2, rust: 0.35 }, unlockAt: 9, sizeCm: 17, shape: 'vase', model: 'brassvase', look: 'brass' },
-  { id: 'hammer', price: 27, layers: { dust: 1.2, rust: 0.5 }, unlockAt: 11, sizeCm: 30, shape: 'wrench', model: 'hammer', look: 'iron' },
-  { id: 'goblet', price: 32, layers: { dust: 1.3, rust: 0.4 }, unlockAt: 14, sizeCm: 20, shape: 'vase', model: 'goblets', nodes: ['brass_goblet_01'], look: 'brass' },
-  { id: 'jug', price: 36, layers: { dust: 1.4, rust: 0.2 }, unlockAt: 17, sizeCm: 28, shape: 'jug', model: 'jug', look: 'ceramic' },
-  { id: 'oilcan', price: 41, layers: { dust: 1.4, rust: 0.5 }, unlockAt: 20, sizeCm: 27, shape: 'kettle', model: 'oilcan', look: 'iron' },
+  // #12: cobwebs for the first time (light dust only), then light items with webs before mixing
+  { id: 'goblet', price: 27, layers: { dust: 0.8, web: 0.2 }, intro: 'web', unlockAt: 11, sizeCm: 20, shape: 'vase', model: 'goblets', nodes: ['brass_goblet_01'], look: 'brass' },
+  { id: 'hammer', price: 32, layers: { dust: 1.2, rust: 0.5 }, unlockAt: 14, sizeCm: 30, shape: 'wrench', model: 'hammer', look: 'iron' },
+  { id: 'jug', price: 36, layers: { dust: 1.1, web: 0.15 }, unlockAt: 17, sizeCm: 28, shape: 'jug', model: 'jug', look: 'ceramic' },
+  // #20: stickers for the first time
+  { id: 'oilcan', price: 41, layers: { dust: 0.8, sticker: 1 }, intro: 'sticker', unlockAt: 19, sizeCm: 27, shape: 'kettle', model: 'oilcan', look: 'iron' },
   { id: 'wrench', price: 42, layers: { dust: 1.3, rust: 0.55 }, unlockAt: 23, sizeCm: 25, shape: 'wrench', model: 'wrench', look: 'iron' },
-  { id: 'teapot', price: 48, layers: { dust: 1.4, rust: 0.2 }, unlockAt: 26, sizeCm: 20, shape: 'kettle', model: 'teaset', nodes: [`${TEA}teapot_01`, `${TEA}teapot_01_lid`], look: 'porcelain' },
-  { id: 'binocular', price: 55, layers: { dust: 1.4, rust: 0.4 }, unlockAt: 30, sizeCm: 20, shape: 'camera', model: 'binocular', look: 'brass' },
+  { id: 'teapot', price: 48, layers: { dust: 1.2, web: 0.15, sticker: 1 }, unlockAt: 26, sizeCm: 20, shape: 'kettle', model: 'teaset', nodes: [`${TEA}teapot_01`, `${TEA}teapot_01_lid`], look: 'porcelain' },
+  { id: 'binocular', price: 55, layers: { dust: 1.4, rust: 0.4, sticker: 2 }, unlockAt: 30, sizeCm: 20, shape: 'camera', model: 'binocular', look: 'brass' },
   { id: 'metaljug', price: 63, layers: { dust: 1.5, rust: 0.5 }, unlockAt: 34, sizeCm: 29, shape: 'jug', model: 'metaljug', look: 'copper' },
-  { id: 'kettle', price: 72, layers: { dust: 1.5, rust: 0.45 }, unlockAt: 38, sizeCm: 37, shape: 'kettle', model: 'kettle', look: 'brass' },
+  { id: 'kettle', price: 72, layers: { dust: 1.5, rust: 0.45, web: 0.15 }, unlockAt: 38, sizeCm: 37, shape: 'kettle', model: 'kettle', look: 'brass' },
   { id: 'horse', price: 82, layers: { dust: 1.5, rust: 0.5 }, unlockAt: 43, sizeCm: 22, shape: 'vase', model: 'horse', look: 'copper' },
-  { id: 'vase', price: 94, layers: { dust: 1.6, rust: 0.2 }, unlockAt: 48, sizeCm: 44, shape: 'vase', model: 'vase', look: 'ceramic' },
-  { id: 'lantern', price: 108, layers: { dust: 1.6, rust: 0.5 }, unlockAt: 54, sizeCm: 29, shape: 'lantern', model: 'lantern', look: 'brass' },
-  { id: 'camera', price: 124, layers: { dust: 1.7, rust: 0.45 }, unlockAt: 60, sizeCm: 26, shape: 'camera', model: 'camera', look: 'brass' },
+  { id: 'vase', price: 94, layers: { dust: 1.6, rust: 0.2, web: 0.2, sticker: 2 }, unlockAt: 48, sizeCm: 44, shape: 'vase', model: 'vase', look: 'ceramic' },
+  { id: 'lantern', price: 108, layers: { dust: 1.6, rust: 0.5, web: 0.2 }, unlockAt: 54, sizeCm: 29, shape: 'lantern', model: 'lantern', look: 'brass' },
+  { id: 'camera', price: 124, layers: { dust: 1.7, rust: 0.45, sticker: 2 }, unlockAt: 60, sizeCm: 26, shape: 'camera', model: 'camera', look: 'brass' },
   { id: 'drill', price: 142, layers: { dust: 1.7, rust: 0.55 }, unlockAt: 67, sizeCm: 49, shape: 'wrench', model: 'drill', look: 'iron' },
-  { id: 'microscope', price: 162, layers: { dust: 1.7, rust: 0.45 }, unlockAt: 74, sizeCm: 40, shape: 'lantern', model: 'microscope', look: 'brass' },
-  { id: 'mantelclock', price: 185, layers: { dust: 1.8, rust: 0.4 }, unlockAt: 82, sizeCm: 48, shape: 'camera', model: 'mantelclock', look: 'brass' },
+  { id: 'microscope', price: 162, layers: { dust: 1.7, rust: 0.45, web: 0.15 }, unlockAt: 74, sizeCm: 40, shape: 'lantern', model: 'microscope', look: 'brass' },
+  { id: 'mantelclock', price: 185, layers: { dust: 1.8, rust: 0.4, web: 0.15, sticker: 3 }, unlockAt: 82, sizeCm: 48, shape: 'camera', model: 'mantelclock', look: 'brass' },
   { id: 'oillamp', price: 212, layers: { dust: 1.8, rust: 0.5 }, unlockAt: 90, sizeCm: 80, shape: 'lantern', model: 'oillamp', look: 'brass' },
-  { id: 'chest', price: 245, layers: { dust: 1.9, rust: 0.5 }, unlockAt: 100, sizeCm: 96, shape: 'camera', model: 'chest', look: 'iron' },
+  { id: 'chest', price: 245, layers: { dust: 1.9, rust: 0.5, web: 0.2, sticker: 3 }, unlockAt: 100, sizeCm: 96, shape: 'camera', model: 'chest', look: 'iron' },
 ];
 
 /** How many recent items are not repeated when choosing the next one. */

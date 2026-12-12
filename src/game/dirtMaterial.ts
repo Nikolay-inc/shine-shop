@@ -1,6 +1,8 @@
 // Material patch: blends the clean material with the restoration layers using the cleaning masks.
 // Mask 0 (canvas): R = dust removed, G = rust removed. Dirt 0 (data): R = dust, G = rust.
 // Mask 1 (canvas): R = web removed, G = sticker removed, B = crack removed. Dirt 1 (data): R = web, G = sticker, B = crack.
+// Stickers: the paper is drawn from the sticker atlas through each sticker's frame (uStk*), so its text stays sharp;
+// the sticker channel of mask 1 below PEELED = paper, from PEELED to 1 = the sticky trace being rubbed off.
 import * as THREE from 'three';
 
 export interface DirtUniforms {
@@ -11,10 +13,27 @@ export interface DirtUniforms {
   uGold: { value: number };
   uShine: { value: number };
   uSeed: { value: number };
+  /** Sticker atlas (one row per design) and up to 3 stickers: centre, u / hw, v / hh, normal, atlas row. */
+  uStkTex: { value: THREE.Texture | null };
+  uStkC: { value: THREE.Vector3[] };
+  uStkU: { value: THREE.Vector3[] };
+  uStkV: { value: THREE.Vector3[] };
+  uStkN: { value: THREE.Vector3[] };
+  uStkRow: { value: number[] };
+  uStkCount: { value: number };
+  /** Soft glow of the mask-1 layers (web, sticker, crack) 0..1 — the new layer pulses at the item start. */
+  uPulse2: { value: THREE.Vector3 };
 }
 
+export const MAX_STICKERS = 3;
+const v3s = () => Array.from({ length: MAX_STICKERS }, () => new THREE.Vector3());
+
 export function createDirtUniforms(): DirtUniforms {
-  return { uMask: { value: null }, uDirt: { value: null }, uMask2: { value: null }, uDirt2: { value: null }, uGold: { value: 0 }, uShine: { value: 0 }, uSeed: { value: 0 } };
+  return {
+    uMask: { value: null }, uDirt: { value: null }, uMask2: { value: null }, uDirt2: { value: null }, uGold: { value: 0 }, uShine: { value: 0 }, uSeed: { value: 0 },
+    uStkTex: { value: null }, uStkC: { value: v3s() }, uStkU: { value: v3s() }, uStkV: { value: v3s() }, uStkN: { value: v3s() },
+    uStkRow: { value: [0, 0, 0] }, uStkCount: { value: 0 }, uPulse2: { value: new THREE.Vector3() },
+  };
 }
 
 const NOISE = /* glsl */ `
@@ -25,6 +44,14 @@ uniform sampler2D uDirt2;
 uniform float uGold;
 uniform float uShine;
 uniform float uSeed;
+uniform sampler2D uStkTex;
+uniform vec3 uStkC[${MAX_STICKERS}];
+uniform vec3 uStkU[${MAX_STICKERS}];
+uniform vec3 uStkV[${MAX_STICKERS}];
+uniform vec3 uStkN[${MAX_STICKERS}];
+uniform float uStkRow[${MAX_STICKERS}];
+uniform float uStkCount;
+uniform vec3 uPulse2;
 varying vec2 vMaskUv;
 varying vec3 vItemPos;
 float ssH13(vec3 p3) { p3 = fract(p3 * 0.1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
@@ -47,19 +74,44 @@ float ssRust = clamp(ssDirt.g * (1.0 - smoothstep(0.0, 0.8, ssMask.g)) * (0.75 +
 float ssDust = clamp(ssDirt.r * (1.0 - smoothstep(0.0, 0.8, ssMask.r)) * (0.5 + 0.75 * ssA), 0.0, 1.0);
 vec3 ssRustCol = mix(vec3(0.22, 0.09, 0.03), vec3(0.55, 0.26, 0.08), ssB);
 vec3 ssDustCol = mix(vec3(0.07, 0.055, 0.04), vec3(0.30, 0.25, 0.19), smoothstep(0.3, 0.85, ssB * 0.5 + ssA * 0.7));
-diffuseColor.rgb = mix(diffuseColor.rgb, ssRustCol, ssRust);
-diffuseColor.rgb = mix(diffuseColor.rgb, ssDustCol, ssDust * 0.96);
-diffuseColor.a = mix(diffuseColor.a, 1.0, ssDust * 0.8);
-// layers of mask 1 (their looks are tuned with each layer): web, sticker, crack
 vec4 ssDirt2 = texture2D(uDirt2, vMaskUv);
 vec4 ssMask2 = texture2D(uMask2, vMaskUv);
-float ssWeb = ssDirt2.r * (1.0 - smoothstep(0.0, 0.8, ssMask2.r));
-float ssSticker = ssDirt2.g * (1.0 - smoothstep(0.0, 0.8, ssMask2.g));
+// order from the surface up: crack, rust, sticker (paper, then its sticky trace), dust, cobweb
 float ssCrack = ssDirt2.b * (1.0 - smoothstep(0.0, 0.8, ssMask2.b));
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.84, 0.80), ssWeb * 0.8);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.88, 0.74), ssSticker);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.06, 0.05), ssCrack * 0.9);
-float ssDirty = max(max(ssRust, ssDust), max(ssWeb * 0.6, max(ssSticker, ssCrack)));
+diffuseColor.rgb = mix(diffuseColor.rgb, ssRustCol, ssRust);
+vec4 ssPaper = vec4(0.0);
+if (ssDirt2.g > 0.02) {
+  float ssBest = 1e9;
+  for (int i = 0; i < ${MAX_STICKERS}; i++) {
+    if (float(i) >= uStkCount) break;
+    vec3 d = vItemPos - uStkC[i];
+    vec2 l = vec2(dot(d, uStkU[i]), dot(d, uStkV[i]));
+    float pd = abs(dot(d, uStkN[i]));
+    if (max(abs(l.x), abs(l.y)) <= 1.0 && pd < ssBest) {
+      ssBest = pd;
+      // atlas: one row per design, top row first (the texture is flipped: v = 1 is the top of the canvas)
+      ssPaper = texture2D(uStkTex, vec2((l.x + 1.0) * 0.5, 1.0 - (uStkRow[i] + (1.0 - l.y) * 0.5) / 3.0));
+    }
+  }
+}
+float ssPeeled = smoothstep(0.4, 0.48, ssMask2.g);
+float ssSticker = ssDirt2.g * ssPaper.a * (1.0 - ssPeeled);
+float ssTrace = ssDirt2.g * ssPaper.a * ssPeeled * (1.0 - smoothstep(0.5, 0.8, ssMask2.g));
+diffuseColor.rgb = mix(diffuseColor.rgb, ssPaper.rgb, ssSticker);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.40, 0.18) * (0.8 + 0.4 * ssA), ssTrace * 0.55);
+diffuseColor.rgb = mix(diffuseColor.rgb, ssDustCol, ssDust * 0.96);
+diffuseColor.a = mix(diffuseColor.a, 1.0, ssDust * 0.8);
+// cobweb: a faint veil with threads running three ways, bent by noise
+float ssWebAmt = ssDirt2.r * (1.0 - smoothstep(0.0, 0.8, ssMask2.r));
+vec3 ssWp = vItemPos * 9.0 + uSeed;
+float ssW1 = abs(fract(dot(ssWp, vec3(0.8, 0.3, 0.5)) + ssA * 1.6) - 0.5);
+float ssW2 = abs(fract(dot(ssWp, vec3(-0.45, 0.7, 0.55)) + ssB * 1.4) - 0.5);
+float ssW3 = abs(fract(dot(ssWp, vec3(0.2, -0.55, 0.85)) * 1.7 + ssA) - 0.5);
+float ssThreads = max(max(1.0 - smoothstep(0.0, 0.05, ssW1), 1.0 - smoothstep(0.0, 0.04, ssW2)), 1.0 - smoothstep(0.0, 0.06, ssW3));
+float ssWeb = ssWebAmt * (0.2 + 0.8 * ssThreads);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.89, 0.86), ssWeb * 0.85);
+float ssDirty = max(max(ssRust, ssDust), max(ssWeb * 0.6, max(max(ssSticker, ssTrace * 0.5), ssCrack)));
 `;
 
 /** Converts any glTF/three material into a patched MeshStandardMaterial sharing `u`. */
@@ -99,8 +151,8 @@ export function patchMaterial(src: THREE.Material, u: DirtUniforms): THREE.MeshS
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + DIRT)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.93, ssDirty);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.0, ssDirty * 0.9);\nmetalnessFactor = mix(metalnessFactor, 1.0, uGold * 0.6);')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.86, 0.6) * uShine * (1.0 - ssDirty) * 0.5;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.86, 0.6) * uShine * (1.0 - ssDirty) * 0.5;\ntotalEmissiveRadiance += vec3(1.0, 0.85, 0.55) * (ssWebAmt * uPulse2.x + ssSticker * uPulse2.y + ssCrack * uPulse2.z) * 0.6;');
   };
-  m.customProgramCacheKey = () => 'shine-dirt-v2';
+  m.customProgramCacheKey = () => 'shine-dirt-v3';
   return m;
 }

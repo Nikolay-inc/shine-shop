@@ -17,6 +17,17 @@ const PLANK_CM = 14;
 // scratch objects: the per-frame code allocates nothing
 const corner = new THREE.Vector3();
 const tmpV = new THREE.Vector3();
+/** The pose every item starts in. */
+const START_YAW = 0.55;
+const START_PITCH = 0.15;
+
+/** Item-space direction towards the camera in the start pose (stickers go on the side the player sees first). */
+export function startViewDir(): [number, number, number] {
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(START_PITCH, START_YAW, 0, 'XYZ')).invert();
+  const v = new THREE.Vector3(0, 0.2, 1).normalize().applyQuaternion(q);
+  return [v.x, v.y, v.z];
+}
+const tmpW = new THREE.Vector3();
 const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler(0, 0, 0, 'XYZ');
 const camTarget = new THREE.Vector3();
@@ -190,8 +201,8 @@ export class Stage {
     this.item = item;
     if (item) {
       this.pivot.add(item.root);
-      this.yaw = 0.55;
-      this.pitch = 0.15;
+      this.yaw = START_YAW;
+      this.pitch = START_PITCH;
       this.velYaw = this.velPitch = 0;
       this.zoom = 1;
       this.applyScale(sizeCm, radiusCm);
@@ -392,6 +403,20 @@ export class Stage {
     out.x = (v.x * 0.5 + 0.5) * this.width;
     out.y = (-v.y * 0.5 + 0.5) * this.height;
     return out;
+  }
+
+  /** Item-space point → canvas pixels. */
+  itemToScreen(p: { x: number; y: number; z: number }, out: ScreenPoint = { x: 0, y: 0 }): ScreenPoint {
+    if (!this.item) return out;
+    this.item.root.updateWorldMatrix(true, false);
+    return this.toScreen(this.item.root.localToWorld(tmpW.set(p.x, p.y, p.z)), out);
+  }
+
+  /** Unit direction from the item towards the camera, in item space. */
+  viewDir(out: THREE.Vector3): THREE.Vector3 {
+    if (!this.item) return out.set(0, 0, 1);
+    this.item.root.updateWorldMatrix(true, false);
+    return this.item.root.worldToLocal(out.copy(this.camera.position)).normalize();
   }
 
   /** Item centre and radius (unit sphere) in canvas pixels, written into `out`. */

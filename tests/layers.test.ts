@@ -4,7 +4,8 @@ import {
   itemById, itemLayers, layerRate, startNextItem, toolById, toolPower, type ItemDef, type LayerDef,
 } from '../src/core';
 
-const web: LayerDef = { id: 'web', mask: 1, channel: 0, tools: { sponge: 1 }, gesture: 'swipe', kind: 'spot', weight: 0.15, effort: 0.5, usesPower: false, from: 12 };
+// a layer that is not in the config yet (cracks come in 3.3) — for checking the intro rules on it
+const crack: LayerDef = { id: 'crack', mask: 1, channel: 2, tools: { sponge: 1 }, gesture: 'trace', kind: 'spot', weight: 0.15, effort: 0.5, usesPower: false, from: 35 };
 const item = (id: string, unlockAt: number, layers: ItemDef['layers'], intro?: ItemDef['intro']): ItemDef =>
   ({ id, price: 10, layers, unlockAt, sizeCm: 10, shape: 'cup', look: 'clay', ...(intro ? { intro } : {}) });
 
@@ -15,12 +16,15 @@ describe('layers', () => {
     expect(layerRate('dust', sponge)).toBe(1);
     expect(layerRate('rust', sponge)).toBeLessThan(0.2);
     expect(layerRate('rust', brush)).toBe(1);
-    // the formula before the framework, for every item and tool
+    // the formula before the framework, for every item and tool; cobwebs and stickers add their own time
+    // that does not depend on the tool (a sweep or a pull takes the same with any)
     for (const it of ITEMS) for (const t of [sponge, brush, toolById('washer'), toolById('laser')]) {
       const p = toolPower(t);
       const rr = t.id === 'sponge' ? 0.12 : 1;
       const old = (BASE_CLEAN_SECONDS * it.layers.dust) / p + (BASE_CLEAN_SECONDS * (it.layers.rust ?? 0) * RUST_WEIGHT) / (p * rr);
-      expect(cleanSeconds(it, t)).toBe(old);
+      const spot = ['web', 'sticker'].reduce((a, id) => a + BASE_CLEAN_SECONDS * (it.layers[id as 'web'] ?? 0) * LAYERS.find((l) => l.id === id)!.effort, 0);
+      expect(cleanSeconds(it, t)).toBeCloseTo(old + spot, 9);
+      if (!spot) expect(cleanSeconds(it, t)).toBe(old);
     }
   });
 
@@ -34,41 +38,51 @@ describe('layers', () => {
   });
 
   it('catches a layer shown before its intro item, a missing intro item or tutorial text, a heavy intro', () => {
-    const layers = [...LAYERS, web];
+    const layers = [...LAYERS, crack];
     expect(introErrors(ITEMS, layers).some((e) => /needs exactly one intro item/.test(e))).toBe(true);
-    const intro = item('goblet2', 11, { dust: 0.6, web: 1 } as ItemDef['layers'], 'web');
+    const intro = item('urn', 34, { dust: 0.6, crack: 1 }, 'crack');
     expect(introErrors([...ITEMS, intro], layers)).toEqual([]);
-    expect(introErrors([...ITEMS, intro], layers, () => false).some((e) => /no tutorial card text intro\.web/.test(e))).toBe(true);
-    const early = item('early', 3, { dust: 1, web: 0.5 } as ItemDef['layers']);
-    expect(introErrors([...ITEMS, intro, early], layers).some((e) => /early can appear as #4, before #12/.test(e))).toBe(true);
-    const heavy = item('heavy', 11, { dust: 1.4, rust: 0.3, web: 1 } as ItemDef['layers'], 'web');
+    expect(introErrors([...ITEMS, intro], layers, () => false).some((e) => /no tutorial card text intro\.crack/.test(e))).toBe(true);
+    const early = item('early', 3, { dust: 1, crack: 0.5 });
+    expect(introErrors([...ITEMS, intro, early], layers).some((e) => /early can appear as #4, before #35/.test(e))).toBe(true);
+    const heavy = item('heavy', 34, { dust: 1.4, rust: 0.3, crack: 1 }, 'crack');
     const errs = introErrors([...ITEMS, heavy], layers);
     expect(errs.some((e) => /heavy dust/.test(e))).toBe(true);
     expect(errs.some((e) => /also has rust/.test(e))).toBe(true);
-    const wrongAt = item('late', 13, { dust: 0.6, web: 1 } as ItemDef['layers'], 'web');
-    expect(introErrors([...ITEMS, wrongAt], layers).some((e) => /must be 11/.test(e))).toBe(true);
+    const wrongAt = item('late', 36, { dust: 0.6, crack: 1 }, 'crack');
+    expect(introErrors([...ITEMS, wrongAt], layers).some((e) => /must be 34/.test(e))).toBe(true);
     // a gesture other than rubbing cannot be taught on the first item
-    expect(introErrors(ITEMS, [...LAYERS, { ...web, from: 1 }]).some((e) => /needs its own intro item/.test(e))).toBe(true);
+    expect(introErrors(ITEMS, [...LAYERS, { ...crack, from: 1 }]).some((e) => /needs its own intro item/.test(e))).toBe(true);
+    // the real web layer without its intro item / shown too early
+    expect(introErrors(ITEMS.filter((i) => i.id !== 'goblet')).some((e) => /layer web: needs exactly one intro item/.test(e))).toBe(true);
+    expect(introErrors([...ITEMS, item('cup2', 5, { dust: 1, web: 0.2 })]).some((e) => /cup2 can appear as #6, before #12/.test(e))).toBe(true);
   });
 
   it('checks real sequences: the first item with a layer must be its intro item', () => {
-    const layers = [...LAYERS, web];
-    const intro = item('goblet2', 11, { dust: 0.6, web: 1 } as ItemDef['layers'], 'web');
-    const later = item('jug2', 15, { dust: 1, web: 0.5 } as ItemDef['layers']);
-    const all = [...ITEMS, intro, later];
-    const seq = (at: number, id: string) => Array.from({ length: 20 }, (_, i) => (i + 1 === at ? id : 'watch'));
-    expect(introSequenceErrors(seq(12, 'goblet2'), all, layers)).toEqual([]);
-    expect(introSequenceErrors(seq(12, 'jug2'), all, layers).length).toBeGreaterThan(0);
-    expect(introSequenceErrors(seq(5, 'goblet2'), all, layers).length).toBeGreaterThan(0);
+    const seq = (pairs: [number, string][]) => Array.from({ length: 30 }, (_, i) => pairs.find(([n]) => n === i + 1)?.[1] ?? 'watch');
+    expect(introSequenceErrors(seq([[12, 'goblet'], [20, 'oilcan']]))).toEqual([]);
+    expect(introSequenceErrors(seq([[12, 'jug'], [20, 'oilcan']])).some((e) => /web first appeared on jug/.test(e))).toBe(true);
+    expect(introSequenceErrors(seq([[5, 'goblet'], [20, 'oilcan']])).some((e) => /web first appeared on item #5/.test(e))).toBe(true);
+    expect(introSequenceErrors(seq([[12, 'goblet'], [20, 'teapot']])).some((e) => /sticker first appeared on teapot/.test(e))).toBe(true);
   });
 
-  it('no intro items yet: the item sequence is the random pick as before', () => {
-    for (let n = 1; n <= 200; n++) expect(introItemAt(n)).toBeNull();
-    const s = createState(7);
-    for (let i = 0; i < 30; i++) {
-      const c = startNextItem(s);
-      expect(c.n).toBe(i + 1);
-      s.restored++;
+  it('intro items come exactly at their numbers: cobwebs on #12, stickers on #20', () => {
+    expect(introItemAt(12)?.id).toBe('goblet');
+    expect(introItemAt(20)?.id).toBe('oilcan');
+    for (let n = 1; n <= 200; n++) if (n !== 12 && n !== 20) expect(introItemAt(n)).toBeNull();
+    for (const seed of [1, 7, 42]) {
+      const s = createState(seed);
+      for (let i = 0; i < 30; i++) {
+        const c = startNextItem(s);
+        expect(c.n).toBe(i + 1);
+        if (c.n === 12) expect(c.itemId).toBe('goblet');
+        if (c.n === 20) expect(c.itemId).toBe('oilcan');
+        // nothing with a layer shows up before its item number
+        const it = itemById(c.itemId);
+        if (c.n < 12) expect(it.layers.web ?? 0).toBe(0);
+        if (c.n < 20) expect(it.layers.sticker ?? 0).toBe(0);
+        s.restored++;
+      }
     }
   });
 });

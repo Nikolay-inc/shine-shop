@@ -2,7 +2,7 @@
 // sheets on the workshop (shop, helpers), modals.
 import {
   HELPERS, ITEMS, RARITIES, SKINS, TOOLS, albumCount, goals, helperCost, helperCycle, helperRate, nextLockedItem,
-  layerRate, rarityById, totalHelperRate, type GameEvent, type GameState, type RarityId,
+  layerRate, rarityById, totalHelperRate, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
 import { Modal } from './modal';
@@ -300,10 +300,20 @@ export class Ui {
     $('#cursor', this.root).innerHTML = toolIcon(id, sk.color, sk.accent);
   }
 
-  showHint(on: boolean, x = 0, y = 0) {
+  /** The hand: `gesture` picks its motion — rub (to and fro), swipe (one long sweep), peel (press, then pull). */
+  showHint(on: boolean, x = 0, y = 0, gesture: Gesture = 'rub') {
     const h = $('#hint', this.root);
     h.classList.toggle('hidden', !on);
+    if (h.dataset.g !== gesture) h.dataset.g = gesture;
     if (on) h.style.transform = `translate(${x}px, ${y}px)`;
+  }
+
+  /** e2e: is the hand up, with which gesture, and where. */
+  hintState() {
+    const h = $('#hint', this.root);
+    if (h.classList.contains('hidden')) return null;
+    const r = h.getBoundingClientRect();
+    return { gesture: h.dataset.g ?? 'rub', x: r.left, y: r.top };
   }
 
   // ---------- helper widget animation ----------

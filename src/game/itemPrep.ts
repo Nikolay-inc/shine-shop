@@ -8,6 +8,7 @@ import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-
 import type { ItemLayers } from '../core';
 import { MIN_BRUSH_RADIUS } from './brush';
 import type { LayerAmounts } from './cleaner';
+import { placeStickers, placeWeb, type Sticker } from './layerGen';
 import { createDirtUniforms, patchMaterial, type DirtUniforms } from './dirtMaterial';
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -44,6 +45,9 @@ export interface Raster {
   overlapCount: number;
   /** 1 where a texel is shared by far-apart surface points. */
   overlap: Uint8Array;
+  /** From how many of the VIS_DIRS directions each texel is seen (cobwebs go where this is low). */
+  visDirs: Uint8Array;
+  visTotal: number;
 }
 
 /** UV overlap of the mask before / after repacking (Б17). Fractions of covered texels. */
@@ -435,9 +439,10 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
     }
   }
 
-  // visibility: which texels can be seen from outside (GPU id-render from many directions)
-  const visible = renderer ? gpuVisibility(parts, renderer) : covered.slice();
-  for (let k = 0; k < N; k++) if (covered[k] && !visible[k]) covered[k] = 2;
+  // visibility: which texels can be seen from outside, and from how many directions (GPU id-render)
+  const vis = renderer ? gpuVisibility(parts, renderer) : null;
+  const visDirs = vis ? vis.dirs : covered.map((c) => (c ? VIS_DIRS / 2 : 0));
+  if (vis) for (let k = 0; k < N; k++) if (covered[k] && !vis.seen[k]) covered[k] = 2;
 
   // low-res representatives (first visible texel per LOW² block) + their normals
   const B = S / LOW;
@@ -487,18 +492,28 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
   const fill = count.slice(0, cells);
   const cellItems = new Int32Array(total);
   for (let k = 0; k < N; k++) if (covered[k]) cellItems[fill[cellOf(k)]++] = k;
-  return { size: S, pos, covered, cellStart, cellItems, low, lowNrm, lowCount, visibleCount, coveredCount, overlapCount, overlap };
+  return { size: S, pos, covered, cellStart, cellItems, low, lowNrm, lowCount, visibleCount, coveredCount, overlapCount, overlap, visDirs, visTotal: VIS_DIRS };
 }
+
+const VIS_DIRS = 40;
+
+/** Visibility directions are counted per VIS_BLOCK² texels: one view pixel per texel is too sparse to count. */
+const VIS_BLOCK = 8;
 
 /**
  * Renders the item from 40 directions with a shader that writes the mask texel index of every pixel.
- * A texel is visible if it shows up in any view. Glass is see-through: a second pass without it.
- * Result is dilated by 2 texels in mask space to cover sampling gaps.
+ * `seen` — the texel shows up in some view (dilated by 2 texels in mask space to cover sampling gaps);
+ * `dirs` — from how many directions its VIS_BLOCK² block of the mask shows up (open spots ~20, nooks few).
+ * Glass is see-through: a second pass without it.
  */
-function gpuVisibility(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[], renderer: THREE.WebGLRenderer): Uint8Array {
+function gpuVisibility(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[], renderer: THREE.WebGLRenderer): { seen: Uint8Array; dirs: Uint8Array } {
   const S = MASK;
   const RES = 256;
   const vis = new Uint8Array(S * S);
+  const BS = S / VIS_BLOCK;
+  const blockDirs = new Uint8Array(BS * BS);
+  /** Last direction (1-based) that saw the block: counts each direction once (many pixels, the glass pass). */
+  const stamp = new Uint8Array(BS * BS);
   const rt = new THREE.WebGLRenderTarget(RES, RES, { depthBuffer: true });
   const idMat = new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
@@ -526,7 +541,7 @@ function gpuVisibility(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }
   const prevShadow = renderer.shadowMap.autoUpdate;
   renderer.shadowMap.autoUpdate = false;
   renderer.setClearColor(0x000000, 0);
-  const n = 40;
+  const n = VIS_DIRS;
   for (let i = 0; i < n; i++) {
     // fibonacci sphere directions
     const y = 1 - (2 * (i + 0.5)) / n;
@@ -549,6 +564,11 @@ function gpuVisibility(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }
         const x = buf[p * 4] + 256 * (hi & 1);
         const yy = buf[p * 4 + 1] + 256 * ((hi >> 1) & 1);
         vis[yy * S + x] = 1;
+        const blk = ((yy / VIS_BLOCK) | 0) * BS + ((x / VIS_BLOCK) | 0);
+        if (stamp[blk] !== i + 1) {
+          stamp[blk] = i + 1;
+          blockDirs[blk]++;
+        }
       }
     }
   }
@@ -565,7 +585,9 @@ function gpuVisibility(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }
       if (!src[k] && (src[k - 1] || src[k + 1] || src[k - S] || src[k + S])) vis[k] = 1;
     }
   }
-  return vis;
+  const dirs = new Uint8Array(S * S);
+  for (let k = 0; k < S * S; k++) if (vis[k]) dirs[k] = Math.max(1, blockDirs[((k / S / VIS_BLOCK) | 0) * BS + (((k % S) / VIS_BLOCK) | 0)]);
+  return { seen: vis, dirs };
 }
 
 // ---------- dirt generation (per item instance) ----------
@@ -597,6 +619,8 @@ export interface DirtMap {
   texture2: THREE.DataTexture;
   /** Where each layer lies (0..1 per mask texel); dust covers everything and is not listed. */
   amounts: LayerAmounts;
+  /** Stickers on this item (where, which look, their texels). */
+  stickers: Sticker[];
 }
 
 function dataTexture(data: Uint8Array, S: number) {
@@ -607,8 +631,14 @@ function dataTexture(data: Uint8Array, S: number) {
   return texture;
 }
 
-/** Dirt for an item's layers: dust over the whole surface and rust on its share of it (exact share via quantile). */
-export function makeDirt(raster: Raster, layers: ItemLayers, seed: number): DirtMap {
+/** Sticker half widths to try (item units, the item is ~2 across): big enough to grab, smaller if there is no room. */
+const STICKER_SIZES = [0.24, 0.19, 0.15, 0.12];
+
+/**
+ * Dirt for an item's layers: dust over the whole surface and rust on its share of it (exact share via quantile);
+ * cobwebs in the nooks, stickers on flat open spots (src/game/layerGen.ts).
+ */
+export function makeDirt(raster: Raster, layers: ItemLayers, seed: number, face?: [number, number, number]): DirtMap {
   const rustShare = layers.rust ?? 0;
   const S = raster.size;
   const N = S * S;
@@ -634,11 +664,31 @@ export function makeDirt(raster: Raster, layers: ItemLayers, seed: number): Dirt
   }
   dilate(data, S, 2);
   const data2 = new Uint8Array(N * 4);
-  for (let k = 0; k < N; k++) if (raster.covered[k]) data2[k * 4 + 3] = 255;
-  dilate(data2, S, 2);
   const amounts: LayerAmounts = {};
   if (rustShare > 0) amounts.rust = rust;
-  return { texture: dataTexture(data, S), texture2: dataTexture(data2, S), amounts };
+  const web = (layers.web ?? 0) > 0 ? placeWeb(raster, layers.web!, seed) : null;
+  let stickers: Sticker[] = [];
+  const want = Math.round(layers.sticker ?? 0);
+  for (const hw of want > 0 ? STICKER_SIZES : []) {
+    const st = placeStickers(raster, want, hw, seed, face);
+    if (st.length > stickers.length) stickers = st;
+    if (stickers.length === want) break;
+  }
+  let sticker: Float32Array | null = null;
+  if (stickers.length) {
+    sticker = new Float32Array(N);
+    for (const st of stickers) for (const k of st.texels) sticker[k] = 1;
+  }
+  for (let k = 0; k < N; k++) {
+    if (!raster.covered[k]) continue;
+    data2[k * 4] = web ? Math.round(web[k] * 255) : 0;
+    data2[k * 4 + 1] = sticker ? sticker[k] * 255 : 0;
+    data2[k * 4 + 3] = 255;
+  }
+  if (web) amounts.web = web;
+  if (sticker) amounts.sticker = sticker;
+  dilate(data2, S, 2);
+  return { texture: dataTexture(data, S), texture2: dataTexture(data2, S), amounts, stickers };
 }
 
 /** Grows covered texels into empty neighbours so bilinear sampling near UV seams stays consistent. */

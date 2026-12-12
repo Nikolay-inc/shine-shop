@@ -1,4 +1,5 @@
-// 2D overlay effects drawn on a canvas above WebGL: tool particles, finish sparkles, laser beam / water jet.
+// 2D overlay effects drawn on a canvas above WebGL: tool particles, finish sparkles, laser beam / water jet,
+// cobweb threads, the paper flap of a sticker being pulled and the sticker flying off.
 
 interface Particle {
   x: number;
@@ -9,7 +10,10 @@ interface Particle {
   max: number;
   size: number;
   color: string;
-  kind: 'bubble' | 'dust' | 'drop' | 'spark' | 'star';
+  kind: 'bubble' | 'dust' | 'drop' | 'spark' | 'star' | 'thread' | 'paper';
+  /** Rotation and spin (threads, paper). */
+  rot?: number;
+  spin?: number;
 }
 
 export class Fx {
@@ -20,6 +24,8 @@ export class Fx {
   private h = 1;
   /** Beam/jet target while cleaning with laser/washer. */
   beam: { x: number; y: number; tool: string; color: string } | null = null;
+  /** The lifted part of a sticker under the finger: `angle` — pull direction on screen, `share` — how much is off. */
+  flap: { x: number; y: number; angle: number; share: number } | null = null;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
@@ -55,6 +61,27 @@ export class Fx {
         this.add({ x, y, vx: (r() - 0.5) * 200, vy: (r() - 0.5) * 200, life: 0, max: 0.25 + r() * 0.25, size: 1 + r() * 2, color, kind: 'spark' });
         break;
     }
+  }
+
+  /** Cobweb threads swept off at (x, y), drifting along the stroke (dx, dy). */
+  threads(x: number, y: number, dx: number, dy: number) {
+    if (this.ps.length > 220) return;
+    const r = Math.random;
+    const l = Math.hypot(dx, dy) || 1;
+    for (let i = 0; i < 2; i++) {
+      this.add({
+        x: x + (r() - 0.5) * 24, y: y + (r() - 0.5) * 24,
+        vx: (dx / l) * (40 + r() * 60) + (r() - 0.5) * 30, vy: (dy / l) * (40 + r() * 60) - 15 - r() * 25,
+        life: 0, max: 0.9 + r() * 0.7, size: 10 + r() * 14, color: 'rgba(245, 243, 236, 0.9)', kind: 'thread',
+        rot: r() * Math.PI, spin: (r() - 0.5) * 4,
+      });
+    }
+  }
+
+  /** A peeled sticker flies off from (x, y). */
+  paper(x: number, y: number) {
+    const r = Math.random;
+    this.add({ x, y, vx: (r() - 0.5) * 160, vy: -160 - r() * 80, life: 0, max: 1.1, size: 22, color: '#f3ead2', kind: 'paper', rot: r() - 0.5, spin: (r() < 0.5 ? -1 : 1) * (4 + r() * 4) });
   }
 
   /** Finish burst around (x, y). */
@@ -97,7 +124,13 @@ export class Fx {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       if (p.kind === 'drop' || p.kind === 'dust') p.vy += 400 * dt;
+      if (p.kind === 'paper') p.vy += 520 * dt;
+      if (p.kind === 'thread') {
+        p.vx *= 0.97;
+        p.vy = p.vy * 0.97 + 18 * dt;
+      }
       if (p.kind === 'bubble') p.vx *= 0.98;
+      if (p.rot !== undefined) p.rot += (p.spin ?? 0) * dt;
       const t = p.life / p.max;
       const a = p.kind === 'star' ? Math.sin(Math.PI * t) : 1 - t;
       ctx.globalAlpha = Math.max(0, a);
@@ -112,6 +145,21 @@ export class Fx {
         ctx.fill();
       } else if (p.kind === 'star') {
         star(ctx, p.x, p.y, p.size * (0.6 + 0.4 * Math.sin(Math.PI * t)));
+      } else if (p.kind === 'thread') {
+        // a loose, bent strand
+        const c = Math.cos(p.rot!), s = Math.sin(p.rot!), h = p.size / 2;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(p.x - c * h, p.y - s * h);
+        ctx.quadraticCurveTo(p.x - s * h * 0.6, p.y + c * h * 0.6, p.x + c * h, p.y + s * h);
+        ctx.stroke();
+      } else if (p.kind === 'paper') {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot!);
+        ctx.scale(1, Math.abs(Math.cos(p.life * 7)) * 0.8 + 0.2); // tumbling
+        ctx.fillRect(-p.size, -p.size * 0.6, p.size * 2, p.size * 1.2);
+        ctx.restore();
       } else {
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
@@ -119,6 +167,30 @@ export class Fx {
       }
     }
     ctx.globalAlpha = 1;
+    if (this.flap) this.drawFlap(this.flap);
+  }
+
+  /** The lifted paper: a curled strip behind the finger, longer as more comes off. */
+  private drawFlap(f: NonNullable<Fx['flap']>) {
+    const ctx = this.ctx;
+    const len = 14 + 30 * f.share;
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.rotate(f.angle + Math.PI);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+    ctx.fillRect(2, -11, len, 24);
+    const g = ctx.createLinearGradient(0, 0, len, 0);
+    g.addColorStop(0, '#fbf5e4');
+    g.addColorStop(1, '#d9cba8');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(0, -12);
+    ctx.quadraticCurveTo(len * 0.6, -16, len, -9);
+    ctx.lineTo(len, 9);
+    ctx.quadraticCurveTo(len * 0.6, 16, 0, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   private drawBeam(b: NonNullable<Fx['beam']>) {

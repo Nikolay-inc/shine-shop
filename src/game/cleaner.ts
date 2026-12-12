@@ -5,8 +5,9 @@
 // fragmented UV islands and nooks next to the touched surface behave naturally on any model.
 // Progress: surface layers (dust, rust) per texel as before; each spot layer (web, sticker, crack) is `weight` of the whole.
 import * as THREE from 'three';
-import { LAYERS, type LayerDef, type LayerId } from '../core';
+import { LAYERS, PEELED, type LayerDef, type LayerId } from '../core';
 import { GRID, type Raster } from './itemPrep';
+import { inPlane, peelOrder, stickerLocal, type Sticker } from './layerGen';
 
 /** Removed ≥ 80 % counts as clean — the shader shows no dirt from that point either. */
 const CLEAN_AT = 0.8;
@@ -40,10 +41,20 @@ export class Cleaner {
   private actRemoved: Float32Array[] = [];
   private actImg: Uint8ClampedArray[] = [];
   private actCh: number[] = [];
+  /** Rubbing only works from this value up (stickers: the sticky trace is rubbed once the paper is peeled). */
+  private actFloor: number[] = [];
   private raster: Raster | null = null;
   /** Removal per dab, by layer index (set by the caller before dab()). */
   readonly rates = new Float32Array(NL);
+  /** How much each layer lost in dabs since the caller last zeroed it (sum over texels) — for particles and sound. */
+  readonly gained = new Float32Array(NL);
+  /** Done share (0..1) of each spot layer, from the last computeProgress(); 1 if the item does not have it. */
+  readonly done = new Float32Array(NL).fill(1);
   progress = 0;
+  /** Stickers on this item; `peeled[i]` — fully peeled. */
+  stickers: Sticker[] = [];
+  private peeled: boolean[] = [];
+  private peel: { s: number; dir: [number, number, number] | null; at: Float32Array | null; length: number; travelled: number; start: [number, number, number] } | null = null;
 
   constructor(readonly size = 512) {
     this.masks = [maskCanvas(size), maskCanvas(size)];
@@ -59,8 +70,14 @@ export class Cleaner {
   }
 
   /** `layers` — the layers present on the item; `amounts` — where they lie (dust may be omitted: it covers everything). */
-  reset(raster: Raster, layers: readonly LayerDef[], amounts: LayerAmounts) {
+  reset(raster: Raster, layers: readonly LayerDef[], amounts: LayerAmounts, stickers: Sticker[] = []) {
+    this.last = { raster, layers, amounts, stickers };
     this.raster = raster;
+    this.stickers = stickers;
+    this.peeled = stickers.map(() => false);
+    this.peel = null;
+    this.gained.fill(0);
+    this.done.fill(1);
     const N = this.size * this.size;
     this.active = layers.map((l) => LAYERS.indexOf(l));
     this.removed = LAYERS.map(() => new Float32Array(0));
@@ -72,6 +89,8 @@ export class Cleaner {
     this.actRemoved = this.active.map((i) => this.removed[i]);
     this.actImg = this.active.map((i) => this.masks[LAYERS[i].mask].img.data);
     this.actCh = this.active.map((i) => LAYERS[i].channel);
+    this.actFloor = this.active.map((i) => (LAYERS[i].residue ? PEELED - 0.01 : 0));
+    for (const i of this.active) if (LAYERS[i].kind === 'spot') this.done[i] = 0;
     for (const m of this.masks) {
       const d = m.img.data;
       for (let i = 0; i < N; i++) {
@@ -86,6 +105,13 @@ export class Cleaner {
     this.flush();
   }
 
+  private last: { raster: Raster; layers: readonly LayerDef[]; amounts: LayerAmounts; stickers: Sticker[] } | null = null;
+
+  /** The same item dirty again (scripts/perf.mjs cleans for 30 s). */
+  restart() {
+    if (this.last) this.reset(this.last.raster, this.last.layers, this.last.amounts, this.last.stickers);
+  }
+
   /** Is this layer on the current item? */
   has(id: LayerId): boolean {
     return this.active.some((i) => LAYERS[i].id === id);
@@ -96,7 +122,7 @@ export class Cleaner {
     const r = this.raster;
     if (!r) return;
     const pos = r.pos, start = r.cellStart, items = r.cellItems, act = this.active, rates = this.rates;
-    const actR = this.actRemoved, actImg = this.actImg, actCh = this.actCh, na = act.length;
+    const actR = this.actRemoved, actImg = this.actImg, actCh = this.actCh, actFloor = this.actFloor, gained = this.gained, na = act.length;
     const { min, cell, dim } = GRID;
     const lo = (v: number) => Math.min(dim - 1, Math.max(0, Math.floor((v - radius - min) / cell)));
     const hi = (v: number) => Math.min(dim - 1, Math.max(0, Math.floor((v + radius - min) / cell)));
@@ -118,14 +144,178 @@ export class Cleaner {
           const rate = rates[act[a]];
           if (rate <= 0) continue;
           const R = actR[a];
-          const nv = R[k] + rate * f;
+          const old = R[k];
+          if (old < actFloor[a] || old >= 1) continue;
+          const nv = old + rate * f;
           R[k] = nv > 1 ? 1 : nv;
+          gained[act[a]] += R[k] - old;
           actImg[a][k * 4 + actCh[a]] = (R[k] * 255) | 0;
           touched = true;
         }
       }
     }
     if (touched) for (const li of act) if (rates[li] > 0) this.masks[LAYERS[li].mask].dirty = true;
+  }
+
+  // ---------- stickers: hold and pull ----------
+
+  /** The sticker (not yet peeled) under item-space point (x, y, z), or -1. */
+  stickerAt(x: number, y: number, z: number): number {
+    const loc = { lu: 0, lv: 0, d: 0 };
+    for (let i = 0; i < this.stickers.length; i++) {
+      if (this.peeled[i]) continue;
+      const s = this.stickers[i];
+      stickerLocal(s, x, y, z, loc);
+      if (Math.abs(loc.lu) <= 1.15 && Math.abs(loc.lv) <= 1.2 && Math.abs(loc.d) < s.hw * 0.4) return i;
+    }
+    return -1;
+  }
+
+  /** The finger took hold of sticker `s` at (x, y, z). */
+  peelBegin(s: number, x: number, y: number, z: number) {
+    this.peel = { s, dir: null, at: null, length: 1, travelled: 0, start: [x, y, z] };
+  }
+
+  /** Index of the sticker being peeled, or -1. */
+  get peeling(): number {
+    return this.peel ? this.peel.s : -1;
+  }
+
+  /** Peel direction in item space (once known), for the paper flap. */
+  get peelDir(): readonly number[] | null {
+    return this.peel?.dir ?? null;
+  }
+
+  /**
+   * The finger moved: `hit` — where it is now on the item (null when off the item), `dist` — how far it went, item
+   * units. The direction is taken from the first clear move over the item (along the sticker), then the front
+   * advances by the distance travelled. Returns 'done' when the whole sticker came off.
+   */
+  peelMove(hit: { x: number; y: number; z: number } | null, dist: number): 'none' | 'moved' | 'done' {
+    const p = this.peel;
+    const r = this.raster;
+    if (!p || !r) return 'none';
+    const st = this.stickers[p.s];
+    if (!p.dir) {
+      if (hit) {
+        const d = inPlane(st, [hit.x - p.start[0], hit.y - p.start[1], hit.z - p.start[2]]);
+        const far = Math.hypot(hit.x - p.start[0], hit.y - p.start[1], hit.z - p.start[2]) > st.hw * 0.15;
+        if (d && far) p.dir = d;
+      }
+      p.travelled += dist;
+      // the finger left the item before a direction showed up: pull along the text
+      if (!p.dir && p.travelled > st.hw * 0.4) p.dir = [st.u[0], st.u[1], st.u[2]];
+      if (!p.dir) return 'none';
+      const o = peelOrder(st, r.pos, p.dir);
+      p.at = o.at;
+      p.length = o.length;
+    } else p.travelled += dist;
+    const R = this.removed[LAYERS.findIndex((l) => l.id === 'sticker')];
+    const L = LAYERS.find((l) => l.id === 'sticker')!;
+    const img = this.masks[L.mask].img.data;
+    const at = p.at!;
+    // a little ahead of the finger: the paper lifts from the edge it is pulled by
+    const front = p.travelled * 1.15 + st.hw * 0.1;
+    let left = 0;
+    for (let i = 0; i < at.length; i++) {
+      const k = st.texels[i];
+      if (R[k] >= PEELED) continue;
+      if (at[i] <= front) {
+        R[k] = PEELED;
+        img[k * 4 + L.channel] = (PEELED * 255) | 0;
+      } else left++;
+    }
+    this.masks[L.mask].dirty = true;
+    if (!left) {
+      this.peeled[p.s] = true;
+      this.peel = null;
+      return 'done';
+    }
+    return 'moved';
+  }
+
+  /** How far along the current peel is (0..1). */
+  get peelShare(): number {
+    const p = this.peel;
+    return p && p.dir ? Math.min(1, (p.travelled * 1.15 + this.stickers[p.s].hw * 0.1) / p.length) : 0;
+  }
+
+  /** The finger let go (the sticker stays as far as it was peeled; the next pull continues from there). */
+  peelEnd() {
+    this.peel = null;
+  }
+
+  /**
+   * The layer's own gesture is done: every sticker peeled (its trace is rubbed like dust), every other layer gone.
+   * Teaching a new layer ends here.
+   */
+  gestureDone(id: LayerId): boolean {
+    if (id === 'sticker') return this.peeled.every(Boolean);
+    return this.layerDone(id) >= 0.999;
+  }
+
+  /** Done share of a layer (0..1) from the last computeProgress(); 1 if the item does not have it. */
+  layerDone(id: LayerId): number {
+    return this.done[LAYERS.findIndex((l) => l.id === id)];
+  }
+
+  /**
+   * Item-space points on what is left of a layer, best first, preferring spots that face `view` (unit, item space,
+   * towards the camera): centres of unpeeled stickers, or low-res samples with cobweb (up to `max`). The caller
+   * checks which of them is not hidden behind another part of the item.
+   */
+  layerSpots(id: LayerId, view: { x: number; y: number; z: number }, max = 8): { x: number; y: number; z: number }[] {
+    const r = this.raster;
+    const li = LAYERS.findIndex((l) => l.id === id);
+    if (!r || !this.active.includes(li)) return [];
+    const scored: { f: number; x: number; y: number; z: number }[] = [];
+    if (id === 'sticker') {
+      this.stickers.forEach((s, i) => {
+        if (!this.peeled[i]) scored.push({ f: s.n[0] * view.x + s.n[1] * view.y + s.n[2] * view.z, x: s.c[0], y: s.c[1], z: s.c[2] });
+      });
+    } else {
+      const a = this.amount[li];
+      const R = this.removed[li];
+      if (!a) return [];
+      for (let i = 0; i < r.low.length; i++) {
+        const k = r.low[i];
+        if (k < 0) continue;
+        const left = a[k] * (R[k] >= CLEAN_AT ? 0 : 1 - R[k] / CLEAN_AT);
+        if (left < 0.3) continue;
+        const f = left + 1.5 * (r.lowNrm[i * 3] * view.x + r.lowNrm[i * 3 + 1] * view.y + r.lowNrm[i * 3 + 2] * view.z);
+        scored.push({ f, x: r.pos[k * 3], y: r.pos[k * 3 + 1], z: r.pos[k * 3 + 2] });
+      }
+    }
+    scored.sort((p, q) => q.f - p.f);
+    // spread the candidates: skip ones right next to a better one
+    const out: { x: number; y: number; z: number }[] = [];
+    for (const p of scored) {
+      if (out.some((o) => (o.x - p.x) ** 2 + (o.y - p.y) ** 2 + (o.z - p.z) ** 2 < 0.01)) continue;
+      out.push(p);
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
+  /** The best point on what is left of a layer (see layerSpots), or false. */
+  layerSpot(id: LayerId, view: { x: number; y: number; z: number }, out: { x: number; y: number; z: number }): boolean {
+    const p = this.layerSpots(id, view, 1)[0];
+    if (!p) return false;
+    out.x = p.x;
+    out.y = p.y;
+    out.z = p.z;
+    return true;
+  }
+
+  /** Item-space direction (unit) towards what is left of one layer, or null (help for the new layer). */
+  layerDirection(id: LayerId): THREE.Vector3 | null {
+    const p = { x: 0, y: 0, z: 0 };
+    // the remaining spot that is best regardless of the view: average of all directions
+    if (!this.layerSpot(id, { x: 0, y: 0, z: 0 }, p)) return null;
+    const v = new THREE.Vector3(p.x, p.y, p.z);
+    const st = id === 'sticker' ? this.stickers.find((_, i) => !this.peeled[i]) : null;
+    if (st) v.set(st.n[0], st.n[1], st.n[2]);
+    return v.lengthSq() > 1e-6 ? v.normalize() : null;
   }
 
   /** Adds `amount` everywhere on every layer (auto-finish sweep). */
@@ -232,9 +422,13 @@ export class Cleaner {
           have += a[k];
           done += a[k] * (R[k] >= CLEAN_AT ? 1 : R[k] / CLEAN_AT);
         }
-        if (have <= 0) continue; // the layer ended up on hidden texels only
+        if (have <= 0) {
+          this.done[li] = 1; // the layer ended up on hidden texels only
+          continue;
+        }
         wSum += LAYERS[li].weight;
         wDone += LAYERS[li].weight * (done / have);
+        this.done[li] = done / have;
       }
       total = (1 - wSum) * total + wDone;
     }

@@ -196,9 +196,9 @@ button {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-height: 38px;
-  padding: 3px 10px 3px 4px;
+  padding: 3px 8px 3px 4px;
   border-radius: 12px;
   background: var(--glass);
   color: var(--cream);
@@ -561,6 +561,80 @@ button {
   }
   50% {
     opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+/* the hand for a new layer: one long sweep (cobweb), press and pull (sticker) */
+#hint[data-g='swipe'] .hand {
+  animation: sweep 2s ease-in-out infinite;
+}
+#hint[data-g='swipe'] .trail {
+  left: -110px;
+  width: 220px;
+  animation: trail 2s ease-in-out infinite;
+}
+#hint[data-g='peel'] .hand {
+  animation: pull 2s ease-in-out infinite;
+}
+#hint[data-g='peel'] .trail {
+  left: 0;
+  width: 110px;
+  transform-origin: left center;
+  animation: pull-trail 2s ease-in-out infinite;
+}
+@keyframes sweep {
+  0% {
+    transform: translate(-110px, 18px) rotate(-14deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  60% {
+    transform: translate(110px, -14px) rotate(10deg);
+    opacity: 1;
+  }
+  75%,
+  100% {
+    transform: translate(110px, -14px) rotate(10deg);
+    opacity: 0;
+  }
+}
+@keyframes pull {
+  0% {
+    transform: translate(0, 0) scale(1.1);
+    opacity: 0;
+  }
+  12% {
+    transform: translate(0, 0) scale(1.1);
+    opacity: 1;
+  }
+  25% {
+    transform: translate(0, 0) scale(0.92);
+  }
+  70% {
+    transform: translate(100px, 4px) scale(0.92);
+    opacity: 1;
+  }
+  85%,
+  100% {
+    transform: translate(100px, 4px) scale(1);
+    opacity: 0;
+  }
+}
+@keyframes pull-trail {
+  0%,
+  25% {
+    opacity: 0;
+    transform: scaleX(0.1);
+  }
+  70% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  100% {
+    opacity: 0;
     transform: scaleX(1);
   }
 }

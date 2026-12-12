@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { layerById, type Gesture, type LayerId } from '../core';
 import { createDirtUniforms, patchMaterial } from './dirtMaterial';
+import { setStickerUniforms, stickerAtlas } from './stickerArt';
 
 const TEX = 64;
 /** One loop: clean for CLEAN_S seconds, hold clean for HOLD_S. */
@@ -33,8 +34,9 @@ export function gesturePoint(g: Gesture, t: number, out = { x: 0, y: 0 }) {
       out.y = 0.55 - 0.15 * Math.sin(t * Math.PI);
       break;
     case 'peel':
-      out.x = 0.25 + 0.55 * t;
-      out.y = 0.3 + 0.4 * t;
+      // press on the left edge of the sticker, pull to the right
+      out.x = 0.14 + 0.76 * t;
+      out.y = 0.5 - 0.04 * Math.sin(t * Math.PI);
       break;
     case 'trace':
       out.x = 0.2 + 0.6 * t;
@@ -61,6 +63,7 @@ export class IntroPreview {
   private p = { x: 0, y: 0 };
   private gesture: Gesture;
   private color: string;
+  private atlas: THREE.Texture | null = null;
   /** Frames drawn (e2e checks the animation runs). */
   frames = 0;
 
@@ -99,6 +102,12 @@ export class IntroPreview {
     u.uMask.value = l.mask === 0 ? this.maskTex : blank;
     u.uMask2.value = l.mask === 1 ? this.maskTex : blank;
     u.uSeed.value = 3.1;
+    if (layer === 'sticker') {
+      // one sticker in the middle of the tile (the tile is a dome up to z = 0.12)
+      this.atlas = stickerAtlas(7);
+      const hw = 0.36;
+      setStickerUniforms(u, [{ c: [0, 0, 0.12], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1], hw, hh: hw * 0.6, design: 0, texels: new Int32Array(0) }], this.atlas);
+    }
     const geo = new THREE.PlaneGeometry(1, 1, 24, 24);
     // a slightly domed tile so the light plays on it
     const pos = geo.getAttribute('position');
@@ -158,9 +167,9 @@ export class IntroPreview {
       c.lineTo(this.p.x * TEX, this.p.y * TEX);
       c.stroke();
       if (this.gesture === 'peel') {
-        // a peeled sticker goes off as one piece behind the finger
+        // the paper comes off as one piece behind the finger
         c.fillStyle = this.color;
-        c.fillRect(0, 0, this.p.x * TEX, this.p.y * TEX);
+        c.fillRect(0, 0, this.p.x * TEX, TEX);
       }
       this.last.x = this.p.x;
       this.last.y = this.p.y;
@@ -195,6 +204,7 @@ export class IntroPreview {
   dispose() {
     this.rt.dispose();
     this.maskTex.dispose();
+    this.atlas?.dispose();
     for (const d of this.dirt) d.dispose();
     this.mesh.geometry.dispose();
     (this.mesh.material as THREE.Material).dispose();
