@@ -395,6 +395,45 @@ async function checkTabs(page, tag, safe) {
   if (await page.$eval('#tools', (e) => e.offsetParent === null)) failures.push(`[${tag}] workshop HUD hidden after coming back`);
 }
 
+/**
+ * 3.1: every «Новое» card (plus a dust card as a smoke test of the shared card): the live preview draws and moves,
+ * the hand is there, texts are not small or cut, nothing under the notch; «Понятно» closes it.
+ */
+async function checkIntroCards(page, tag, safe) {
+  const ids = [...(await page.evaluate(() => window.__shine.introIds())), 'dust'];
+  for (const id of ids) {
+    await page.evaluate((id) => void window.__shine.showIntro(id), id);
+    await page.waitForSelector('#intro-ok', { visible: true });
+    await sleep(900 * Math.min(T, 2));
+    const a = await page.evaluate(() => {
+      const c = document.querySelector('#modal .intro-anim canvas');
+      const g = c?.getContext('2d');
+      if (!g) return null;
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let sum = 0, sum2 = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4 * 97) { const v = d[i] + d[i + 1] + d[i + 2]; sum += v; sum2 += v * v; n++; }
+      return { frames: window.__shine.introPreview?.frames ?? 0, spread: Math.sqrt(sum2 / n - (sum / n) ** 2), hand: !!document.querySelector('#modal .intro-hand svg') };
+    });
+    await sleep(500);
+    const b = await page.evaluate(() => window.__shine.introPreview?.frames ?? 0);
+    if (!a) failures.push(`[${tag}] intro ${id}: no preview canvas`);
+    else {
+      if (a.spread < 8) failures.push(`[${tag}] intro ${id}: preview is blank (spread ${a.spread.toFixed(1)})`);
+      if (b <= a.frames) failures.push(`[${tag}] intro ${id}: preview does not animate (${a.frames} → ${b} frames)`);
+      if (!a.hand) failures.push(`[${tag}] intro ${id}: no hand`);
+    }
+    await shot(page, `${tag}-intro-${id}.png`);
+    await smallText(page, `${tag} intro ${id}`);
+    if (safe) await checkSafeArea(page, `${tag} intro ${id}`);
+    const bad = await brokenText(page, '#modal .modal-title, #modal .modal-text');
+    if (bad.length) failures.push(`[${tag}] intro ${id}: ${bad.join('; ')}`);
+    await page.click('#intro-ok');
+    await sleep(400);
+    const st = await page.evaluate(() => ({ open: window.__shine.ui.modalOpen, preview: !!window.__shine.introPreview }));
+    if (st.open || st.preview) failures.push(`[${tag}] intro ${id}: card did not close (${JSON.stringify(st)})`);
+  }
+}
+
 /** 2.1: the shared window closes by the cross and by a backdrop tap (and resolves as "cancel"). */
 async function checkModalClose(page, label) {
   const restored = await page.evaluate(() => window.__shine.state.restored);
@@ -660,6 +699,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
   if (!full) {
     await checkTexts(page, tag, safe);
     await checkTabs(page, tag, safe);
+    await checkIntroCards(page, tag, safe);
     await checkModalClose(page, tag);
     await checkOtherWindows(page, tag, safe);
   }
@@ -688,7 +728,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     }
     step('items cleaned', true); await checkTimeAndSessions(page);
     step('time/sessions checked'); await checkSheetsAndQuality(page);
-    step('sheets/quality checked', true); await checkTexts(page, tag); await checkTabs(page, tag, false);
+    step('sheets/quality checked', true); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkIntroCards(page, tag, false);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step('widget overlap checked (26 items)', true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked');

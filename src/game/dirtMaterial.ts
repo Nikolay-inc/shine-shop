@@ -1,22 +1,27 @@
-// Material patch: blends the clean material with procedural dust and rust using the cleaning mask.
-// Mask (canvas texture): R = dust removed, G = rust removed. Dirt map (data texture): R = dust, G = rust.
+// Material patch: blends the clean material with the restoration layers using the cleaning masks.
+// Mask 0 (canvas): R = dust removed, G = rust removed. Dirt 0 (data): R = dust, G = rust.
+// Mask 1 (canvas): R = web removed, G = sticker removed, B = crack removed. Dirt 1 (data): R = web, G = sticker, B = crack.
 import * as THREE from 'three';
 
 export interface DirtUniforms {
   uMask: { value: THREE.Texture | null };
   uDirt: { value: THREE.Texture | null };
+  uMask2: { value: THREE.Texture | null };
+  uDirt2: { value: THREE.Texture | null };
   uGold: { value: number };
   uShine: { value: number };
   uSeed: { value: number };
 }
 
 export function createDirtUniforms(): DirtUniforms {
-  return { uMask: { value: null }, uDirt: { value: null }, uGold: { value: 0 }, uShine: { value: 0 }, uSeed: { value: 0 } };
+  return { uMask: { value: null }, uDirt: { value: null }, uMask2: { value: null }, uDirt2: { value: null }, uGold: { value: 0 }, uShine: { value: 0 }, uSeed: { value: 0 } };
 }
 
 const NOISE = /* glsl */ `
 uniform sampler2D uMask;
 uniform sampler2D uDirt;
+uniform sampler2D uMask2;
+uniform sampler2D uDirt2;
 uniform float uGold;
 uniform float uShine;
 uniform float uSeed;
@@ -45,7 +50,16 @@ vec3 ssDustCol = mix(vec3(0.07, 0.055, 0.04), vec3(0.30, 0.25, 0.19), smoothstep
 diffuseColor.rgb = mix(diffuseColor.rgb, ssRustCol, ssRust);
 diffuseColor.rgb = mix(diffuseColor.rgb, ssDustCol, ssDust * 0.96);
 diffuseColor.a = mix(diffuseColor.a, 1.0, ssDust * 0.8);
-float ssDirty = max(ssRust, ssDust);
+// layers of mask 1 (their looks are tuned with each layer): web, sticker, crack
+vec4 ssDirt2 = texture2D(uDirt2, vMaskUv);
+vec4 ssMask2 = texture2D(uMask2, vMaskUv);
+float ssWeb = ssDirt2.r * (1.0 - smoothstep(0.0, 0.8, ssMask2.r));
+float ssSticker = ssDirt2.g * (1.0 - smoothstep(0.0, 0.8, ssMask2.g));
+float ssCrack = ssDirt2.b * (1.0 - smoothstep(0.0, 0.8, ssMask2.b));
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.84, 0.80), ssWeb * 0.8);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.88, 0.74), ssSticker);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.06, 0.05), ssCrack * 0.9);
+float ssDirty = max(max(ssRust, ssDust), max(ssWeb * 0.6, max(ssSticker, ssCrack)));
 `;
 
 /** Converts any glTF/three material into a patched MeshStandardMaterial sharing `u`. */
@@ -87,6 +101,6 @@ export function patchMaterial(src: THREE.Material, u: DirtUniforms): THREE.MeshS
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.0, ssDirty * 0.9);\nmetalnessFactor = mix(metalnessFactor, 1.0, uGold * 0.6);')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.86, 0.6) * uShine * (1.0 - ssDirty) * 0.5;');
   };
-  m.customProgramCacheKey = () => 'shine-dirt-v1';
+  m.customProgramCacheKey = () => 'shine-dirt-v2';
   return m;
 }

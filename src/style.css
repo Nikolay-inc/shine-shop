@@ -738,6 +738,43 @@ button {
   color: var(--accent-2);
 }
 
+/* «Новое» card: live preview of the new layer with a hand doing the gesture */
+.intro-anim {
+  position: relative;
+  width: min(176px, 50vw);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  border-radius: 20px;
+  background: radial-gradient(circle at 50% 40%, #fff9ef 0%, var(--cream-2) 70%);
+  overflow: hidden;
+}
+.intro-anim canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.intro-hand {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 40px;
+  margin: -6px 0 0 -12px;
+  pointer-events: none;
+  will-change: transform;
+}
+.intro-hand svg {
+  width: 100%;
+  height: 100%;
+}
+.modal-card.intro .modal-img {
+  width: auto;
+  height: auto;
+}
+.modal-card.intro .modal-text b {
+  color: var(--accent-2);
+}
+
 /* ---------- sheets ---------- */
 #sheet-backdrop {
   position: absolute;

@@ -5,7 +5,9 @@
 //  - marks texels that cannot be seen from outside (hidden/inner surfaces) so they never block 100%
 import * as THREE from 'three';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
+import type { ItemLayers } from '../core';
 import { MIN_BRUSH_RADIUS } from './brush';
+import type { LayerAmounts } from './cleaner';
 import { createDirtUniforms, patchMaterial, type DirtUniforms } from './dirtMaterial';
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -589,13 +591,25 @@ function fbm(x: number, y: number, z: number): number {
 }
 
 export interface DirtMap {
+  /** Dirt look 0: R = dust, G = rust. */
   texture: THREE.DataTexture;
-  /** Rust amount per mask texel (0..1). */
-  rust: Float32Array;
+  /** Dirt look 1: R = web, G = sticker, B = crack (empty until those layers exist). */
+  texture2: THREE.DataTexture;
+  /** Where each layer lies (0..1 per mask texel); dust covers everything and is not listed. */
+  amounts: LayerAmounts;
 }
 
-/** Dust over the whole surface and rust on `rustShare` of it (exact share via quantile). */
-export function makeDirt(raster: Raster, rustShare: number, seed: number): DirtMap {
+function dataTexture(data: Uint8Array, S: number) {
+  const texture = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** Dirt for an item's layers: dust over the whole surface and rust on its share of it (exact share via quantile). */
+export function makeDirt(raster: Raster, layers: ItemLayers, seed: number): DirtMap {
+  const rustShare = layers.rust ?? 0;
   const S = raster.size;
   const N = S * S;
   const so = (seed % 1000) * 0.37;
@@ -619,11 +633,12 @@ export function makeDirt(raster: Raster, rustShare: number, seed: number): DirtM
     data[k * 4 + 2] = 255;
   }
   dilate(data, S, 2);
-  const texture = new THREE.DataTexture(data, S, S, THREE.RGBAFormat);
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  return { texture, rust };
+  const data2 = new Uint8Array(N * 4);
+  for (let k = 0; k < N; k++) if (raster.covered[k]) data2[k * 4 + 3] = 255;
+  dilate(data2, S, 2);
+  const amounts: LayerAmounts = {};
+  if (rustShare > 0) amounts.rust = rust;
+  return { texture: dataTexture(data, S), texture2: dataTexture(data2, S), amounts };
 }
 
 /** Grows covered texels into empty neighbours so bilinear sampling near UV seams stays consistent. */
@@ -634,14 +649,15 @@ function dilate(data: Uint8Array, S: number, iterations: number) {
       for (let x = 0; x < S; x++) {
         const k = (y * S + x) * 4;
         if (src[k + 3]) continue;
-        let n = 0, r = 0, g = 0;
-        if (x > 0 && src[k - 1]) { n++; r += src[k - 4]; g += src[k - 3]; }
-        if (x < S - 1 && src[k + 7]) { n++; r += src[k + 4]; g += src[k + 5]; }
-        if (y > 0 && src[k - S * 4 + 3]) { n++; r += src[k - S * 4]; g += src[k - S * 4 + 1]; }
-        if (y < S - 1 && src[k + S * 4 + 3]) { n++; r += src[k + S * 4]; g += src[k + S * 4 + 1]; }
+        let n = 0, r = 0, g = 0, b = 0;
+        if (x > 0 && src[k - 1]) { n++; r += src[k - 4]; g += src[k - 3]; b += src[k - 2]; }
+        if (x < S - 1 && src[k + 7]) { n++; r += src[k + 4]; g += src[k + 5]; b += src[k + 6]; }
+        if (y > 0 && src[k - S * 4 + 3]) { n++; r += src[k - S * 4]; g += src[k - S * 4 + 1]; b += src[k - S * 4 + 2]; }
+        if (y < S - 1 && src[k + S * 4 + 3]) { n++; r += src[k + S * 4]; g += src[k + S * 4 + 1]; b += src[k + S * 4 + 2]; }
         if (n) {
           data[k] = r / n;
           data[k + 1] = g / n;
+          data[k + 2] = b / n;
           data[k + 3] = 255;
         }
       }

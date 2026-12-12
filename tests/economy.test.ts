@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GOLDEN_EVERY, GOLDEN_MUL, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, TOOLS, cleanSeconds, helperById, helperCost,
-  helperCycle, helperRate, itemById, itemPrice, nextLockedItem, offlineEarnings, pickItem, rollRarity, rustRate,
+  helperCycle, helperRate, itemById, itemPrice, nextLockedItem, offlineEarnings, pickItem, rollRarity, layerRate,
   toolById, unlockedItems,
 } from '../src/core';
 
@@ -45,8 +45,8 @@ describe('tools', () => {
     }
   });
   it('only tier 2+ removes rust at full speed', () => {
-    expect(rustRate(toolById('sponge'))).toBeLessThan(0.2);
-    for (const t of TOOLS.filter((x) => x.tier >= 2)) expect(rustRate(t)).toBe(1);
+    expect(layerRate("rust", toolById("sponge"))).toBeLessThan(0.2);
+    for (const t of TOOLS.filter((x) => x.tier >= 2)) expect(layerRate("rust", t)).toBe(1);
   });
   it('rusty items are much slower with the sponge', () => {
     const key = itemById('pliers');

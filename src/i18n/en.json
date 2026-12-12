@@ -42,6 +42,8 @@
   "hud.rate": "+{rate}/s",
   "hud.shine": "Shine",
   "hud.sound": "Sound",
+  "intro.ok": "Got it",
+  "intro.title": "New",
   "item.binocular": "Binoculars",
   "item.brassvase": "Small brass vase",
   "item.camera": "Camera",

@@ -118,6 +118,17 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     await openTab(page, tab);
     out.push(...(await audit(page, `${lang} ${tab}`)));
   }
+  // «Новое» cards of the layers that have one
+  await openTab(page, 'workshop');
+  for (const id of await page.evaluate(() => (window as any).__shine.introIds() as string[])) {
+    await page.evaluate((id) => void (window as any).__shine.showIntro(id), id);
+    await page.waitForSelector('#intro-ok', { visible: true });
+    await sleep(500);
+    out.push(...(await audit(page, `${lang} intro ${id}`)));
+    await page.click('#intro-ok');
+    await sleep(300);
+  }
+  await openTab(page, 'profile');
   // reset confirmation (from the profile)
   await page.click('[data-action="reset"]');
   await sleep(400);

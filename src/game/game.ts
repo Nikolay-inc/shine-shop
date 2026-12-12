@@ -1,20 +1,22 @@
 // Game orchestrator: wires core state, 3D stage, cleaning, input, audio, UI, saves and the event log.
 import * as THREE from 'three';
 import {
-  AUTO_FINISH, EventLog, ITEMS, PlayClock, RUST_WEIGHT, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
-  addPendingOffline, collectPendingOffline, completeItem, currentPrice, isCleaningActive, itemById, rustRate, sellCurrent,
+  AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
+  addPendingOffline, collectPendingOffline, completeItem, currentPrice, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
+  introKey, introTip, needsIntro, type LayerId,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { Ui, type TabId, type UiActions } from '../ui/ui';
-import { fmtDec, fmtDuration, fmtNum, t, tk } from '../i18n';
+import { fmtDec, fmtDuration, fmtNum, hasKey, t, tk } from '../i18n';
 import { showWebglScreen } from '../ui/fatal';
 import { BRUSH_SCALE, DAB } from './brush';
 import { Cleaner } from './cleaner';
 import { Fx } from './fx';
 import { Input } from './input';
 import { makeDirt, type PreparedItem } from './itemPrep';
+import { IntroPreview } from './introCard';
 import { ItemFactory } from './items';
 import { Stage } from './stage';
 
@@ -45,7 +47,7 @@ export class Game {
   private input!: Input;
   private factory = new ItemFactory();
   private item: PreparedItem | null = null;
-  private dirtTex: THREE.Texture | null = null;
+  private dirtTex: THREE.Texture[] = [];
   private phase: Phase = 'loading';
   /** Real-time accounting (helpers, play time, offline) — see src/core/session.ts. */
   private clock = new PlayClock();
@@ -202,14 +204,16 @@ export class Game {
     this.phase = 'loading';
     this.ui.setLoading(true);
     const { item, sizeCm, radiusCm } = await this.factory.build(def);
-    const dirt = makeDirt(item.raster, def.rust, c.n * 7919 + def.price);
-    this.dirtTex?.dispose();
-    this.dirtTex = dirt.texture;
+    const dirt = makeDirt(item.raster, def.layers, c.n * 7919 + def.price);
+    for (const tex of this.dirtTex) tex.dispose();
+    this.dirtTex = [dirt.texture, dirt.texture2];
     item.uniforms.uMask.value = this.cleaner.texture;
     item.uniforms.uDirt.value = dirt.texture;
+    item.uniforms.uMask2.value = this.cleaner.texture2;
+    item.uniforms.uDirt2.value = dirt.texture2;
     item.uniforms.uGold.value = c.golden ? 1 : 0;
     item.uniforms.uSeed.value = (c.n % 17) * 1.37;
-    this.cleaner.reset(item.raster, dirt.rust);
+    this.cleaner.reset(item.raster, itemLayers(def), dirt.amounts);
     this.ui.refresh();
     this.updateHudZones(); // goals may have changed height (two-line names)
     this.stage.setItem(item, sizeCm, radiusCm);
@@ -225,6 +229,12 @@ export class Game {
     c.startedAt ??= Date.now();
     c.activeSeconds ??= 0;
     this.phase = 'clean';
+    // something new on this item: the «Новое» card first (once per player)
+    if (def.intro && !this.data.profile.tipsSeen.includes(introTip(def.intro))) {
+      await this.showIntro(def.intro);
+      this.data.profile.tipsSeen.push(introTip(def.intro));
+      this.save();
+    }
     // warm up upcoming models in the background
     for (const it of ITEMS) if (it.unlockAt <= this.state.restored + 8) this.factory.preload(it);
   }
@@ -242,9 +252,15 @@ export class Game {
 
   private applyDab(p: THREE.Vector3, scale: number) {
     const tool = this.curTool;
-    const dust = (DAB * tool.strength * scale) / this.curDef.dust;
-    const rust = (dust * rustRate(tool)) / RUST_WEIGHT;
-    this.cleaner.dab(p.x, p.y, p.z, tool.radius * BRUSH_SCALE, dust, rust);
+    // rubbing removes the 'rub' layers, each at its tool rate and effort (dust: base; rust: base × rate / 1.2);
+    // the other gestures (swipe, peel, trace) remove their layers in their own handlers
+    const base = (DAB * tool.strength * scale) / this.curDef.layers.dust;
+    const rates = this.cleaner.rates;
+    for (let i = 0; i < LAYERS.length; i++) {
+      const l = LAYERS[i];
+      rates[i] = l.gesture === 'rub' ? (base * layerRate(l, tool)) / l.effort : 0;
+    }
+    this.cleaner.dab(p.x, p.y, p.z, tool.radius * BRUSH_SCALE);
     this.painted = true;
   }
 
@@ -300,6 +316,42 @@ export class Game {
   }
 
   /** e2e on slow software GL: finish the current item through the normal path (mask full → progress → finish). */
+  /** Layers with a «Новое» card (e2e and i18n-check open each one). */
+  introIds(): LayerId[] {
+    return LAYERS.filter(needsIntro).map((l) => l.id);
+  }
+
+  /** The live preview of the «Новое» card that is open now (e2e: frames drawn). */
+  introPreview: IntroPreview | null = null;
+
+  /** «Новое» card for a layer: the real shader on a small tile, cleaned by the layer's gesture in a loop. */
+  async showIntro(id: LayerId): Promise<void> {
+    const preview = new IntroPreview(this.stage.renderer, id);
+    // dev check of layers without a card yet (?debug): the raw id instead of a text
+    const text = hasKey(introKey(id)) ? tk(introKey(id)) : id;
+    const { done, hand, box } = this.ui.showIntro(text, preview.canvas);
+    this.introPreview = preview;
+    const px = { x: 0, y: 0 };
+    let last = performance.now();
+    let alive = true;
+    const loop = (now: number) => {
+      if (!alive) return;
+      if (!document.hidden && !this.stage.contextLost) {
+        preview.step(Math.min(0.05, (now - last) / 1000));
+        preview.handAt(px);
+        const k = box.clientWidth / preview.size;
+        hand.style.transform = `translate(${(px.x * k).toFixed(1)}px, ${(px.y * k).toFixed(1)}px)`;
+      }
+      last = now;
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+    await done;
+    alive = false;
+    this.introPreview = null;
+    preview.dispose();
+  }
+
   debugCleanAll() {
     if (this.phase !== 'clean') return;
     this.cleaner.fillAll(1);
@@ -557,7 +609,7 @@ export class Game {
       this.sound.stopScrub();
       // the browser usually restores within a moment; if not, explain instead of a frozen picture
       this.glTimer = window.setTimeout(() => this.stage.contextLost && showWebglScreen(this.root), 5000);
-    } else this.cleaner.texture.needsUpdate = true;
+    } else this.cleaner.reupload();
   }
   private glTimer = 0;
 

@@ -10,6 +10,8 @@ export const SAVE_VERSION = 2;
 
 /** The first-item hand hint (was GameState.tutorialDone in v1). */
 export const TIP_HAND = 'hand';
+/** The «Новое» card of a layer was shown (profile.tipsSeen). */
+export const introTip = (id: string) => `intro:${id}`;
 
 /** The player, not the progress: kept apart so a future cloud merge can treat it differently. */
 export interface Profile {

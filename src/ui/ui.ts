@@ -2,7 +2,7 @@
 // sheets on the workshop (shop, helpers), modals.
 import {
   HELPERS, ITEMS, RARITIES, SKINS, TOOLS, albumCount, goals, helperCost, helperCycle, helperRate, nextLockedItem,
-  rarityById, totalHelperRate, type GameEvent, type GameState, type RarityId,
+  layerRate, rarityById, totalHelperRate, type GameEvent, type GameState, type RarityId,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
 import { Modal } from './modal';
@@ -443,6 +443,23 @@ export class Ui {
     });
   }
 
+  /**
+   * «Новое»: a live preview (canvas) with a hand doing the gesture, one line with one highlighted word.
+   * Resolves when closed («Понятно», the cross or a backdrop tap — all mean "got it").
+   */
+  showIntro(text: string, preview: HTMLCanvasElement): { done: Promise<unknown>; hand: HTMLElement; box: HTMLElement } {
+    const done = this.modal.open({
+      cls: 'intro',
+      image: `<div class="intro-anim"><span class="intro-hand">${ICONS.hand}</span></div>`,
+      title: t('intro.title'),
+      text,
+      buttons: [{ id: 'intro-ok', kind: 'primary', big: true, html: t('intro.ok') }],
+    });
+    const box = this.root.querySelector<HTMLElement>('#modal .intro-anim')!;
+    box.prepend(preview);
+    return { done, hand: box.querySelector<HTMLElement>('.intro-hand')!, box };
+  }
+
   /** Game-styled confirmation dialog; resolves true for OK, false for cancel, the cross or a backdrop tap. */
   async confirm(o: { title: string; text: string; ok: string; cancel: string }): Promise<boolean> {
     const r = await this.modal.open({
@@ -578,7 +595,7 @@ export class Ui {
         : prevOwned
           ? this.priceBtn(tool.cost, s.economy.coins, 'buy-tool', tool.id)
           : this.lockedPriceBtn(tool.cost);
-      const layers = tool.rust ? t('shop.layers_rust') : t('shop.layers_dust');
+      const layers = layerRate('rust', tool) >= 1 ? t('shop.layers_rust') : t('shop.layers_dust');
       const lockLine = !owned && !prevOwned ? `<small class="lock-line">${ICONS.lock}${t('shop.locked_after', { tool: nm('tool_gen', TOOLS[i - 1].id) })}</small>` : '';
       const stats = t('shop.tool_stats', { tier: tool.tier, radius: Math.round(tool.radius * 100), strength: tool.strength });
       return `<div class="card row ${owned ? 'owned' : ''}">

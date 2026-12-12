@@ -3,9 +3,10 @@
 // npm run sim -- --check — exit 1 if pacing target fails (new purchase every 1–3 min in first 15 min)
 import {
   HELPERS, ITEM_OVERHEAD_SECONDS, TOOLS, buyHelper, buyTool, cleanSeconds, completeItem, createState,
-  helperCost, itemById, sellCurrent, startNextItem, tickHelpers, toolById, totalHelperRate, type GameState,
+  helperCost, introErrors, introSequenceErrors, itemById, sellCurrent, startNextItem, tickHelpers, toolById,
+  totalHelperRate, type GameState,
 } from '../src/core';
-import { tk } from '../src/i18n';
+import { hasKey, tk } from '../src/i18n';
 
 /** Names in Russian (the default locale): the sim report is for the developer. */
 const name = (kind: 'tool' | 'helper', id: string) => tk(`${kind}.${id}`);
@@ -48,11 +49,13 @@ export function simulate(seed: number) {
   let t = 0;
   let items = 0;
   let golden = 0;
+  const sequence: string[] = [];
   while (t < DURATION) {
     const cur = startNextItem(s);
+    sequence.push(cur.itemId);
     if (cur.golden) golden++;
     const dur = cleanSeconds(itemById(cur.itemId), toolById(s.tool)) + ITEM_OVERHEAD_SECONDS;
-    // helpers work while the player cleans
+    // time over the item's layers (cleanSeconds sums them); helpers work while the player cleans
     for (let left = dur; left > 0; left -= 1) tickHelpers(s, Math.min(1, left));
     t += dur;
     completeItem(s);
@@ -65,7 +68,7 @@ export function simulate(seed: number) {
       purchases.push({ t, what: opt.what, cost: opt.cost, kind: opt.kind });
     }
   }
-  return { purchases, items, golden, state: s };
+  return { purchases, items, golden, state: s, sequence };
 }
 
 const mmss = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -126,14 +129,20 @@ if (isMain) {
   const N = 200;
   let pass = 0;
   let maxGapWorst = 0;
+  // new layers: never before their intro item, and each has a tutorial (static rules + real runs)
+  const introProblems = new Set(introErrors(undefined, undefined, hasKey));
+  for (const e of introSequenceErrors(run.sequence)) introProblems.add(`seed ${seed}: ${e}`);
   for (let i = 0; i < N; i++) {
-    const r = meetsTarget(simulate(1000 + i).purchases);
+    const sim = simulate(1000 + i);
+    const r = meetsTarget(sim.purchases);
     if (r.ok) pass++;
     maxGapWorst = Math.max(maxGapWorst, ...r.gaps);
+    for (const e of introSequenceErrors(sim.sequence)) introProblems.add(e);
   }
-  console.log(`По ${N} сидам: цель выполнена в ${pass}/${N}, худший интервал ${Math.round(maxGapWorst)} с\n`);
-  if (check && (!ok || pass / N < 0.9)) {
-    console.error('Pacing check failed');
+  console.log(`По ${N} сидам: цель выполнена в ${pass}/${N}, худший интервал ${Math.round(maxGapWorst)} с`);
+  console.log(introProblems.size ? `Знакомство со слоями — ошибки:\n  ${[...introProblems].join('\n  ')}\n` : 'Знакомство со слоями: OK\n');
+  if (check && (!ok || pass / N < 0.9 || introProblems.size)) {
+    console.error(introProblems.size ? 'Layer intro check failed' : 'Pacing check failed');
     process.exit(1);
   }
 }

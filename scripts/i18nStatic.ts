@@ -4,7 +4,7 @@
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { HELPERS, ITEMS, RARITIES, SKINS, TOOLS } from '../src/core';
+import { HELPERS, ITEMS, LAYERS, RARITIES, SKINS, TOOLS, introKey, needsIntro } from '../src/core';
 import { LANGS, matchBrace, parseForms, table } from '../src/i18n';
 
 /** Placeholder names of a template, plural ones included (sorted, unique). */
@@ -56,6 +56,8 @@ export function dataKeys(): string[] {
     ...SKINS.map((x) => `skin.${x.id}`),
     ...HELPERS.flatMap((x) => [`helper.${x.id}`, `helper_short.${x.id}`]),
     ...RARITIES.map((x) => `rarity.${x.id}`),
+    // the «Новое» card of every layer that needs its own tutorial
+    ...LAYERS.filter(needsIntro).map((x) => introKey(x.id)),
   ];
 }
 

@@ -1,7 +1,7 @@
 // Pure economy formulas. No Three.js, no DOM.
 import {
-  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, NO_REPEAT, OFFLINE_CAP_SECONDS, RARITIES, RUST_WEIGHT,
-  TOOLS, WEAK_RUST_MUL, type HelperDef, type ItemDef, type RarityId, type ToolDef,
+  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, LAYERS, NO_REPEAT, OFFLINE_CAP_SECONDS, RARITIES, TOOLS, layerById,
+  type HelperDef, type IntroId, type ItemDef, type LayerDef, type LayerId, type RarityId, type ToolDef,
 } from './config';
 
 export const itemById = (id: string): ItemDef => {
@@ -41,15 +41,33 @@ export function toolPower(tool: ToolDef): number {
   return (tool.strength * tool.radius) / 0.1;
 }
 
-/** Multiplier applied to the rust layer for this tool. */
-export function rustRate(tool: ToolDef): number {
-  return tool.rust ? 1 : WEAK_RUST_MUL;
+/** How fast `tool` removes `layer` (1 = full speed, 0 = it does not). */
+export function layerRate(layer: LayerDef | LayerId, tool: ToolDef): number {
+  const l = typeof layer === 'string' ? layerById(layer) : layer;
+  return l.tools[tool.id] ?? 0;
 }
 
-/** Estimated seconds of active scrubbing for a player (used by sim and balancing). */
+/** Layers present on an item (amount > 0), in LAYERS order. */
+export function itemLayers(item: ItemDef): LayerDef[] {
+  return LAYERS.filter((l) => (item.layers[l.id] ?? 0) > 0);
+}
+
+/** Estimated seconds of active scrubbing for a player (used by sim and balancing): the sum over the item's layers. */
 export function cleanSeconds(item: ItemDef, tool: ToolDef): number {
   const p = toolPower(tool);
-  return (BASE_CLEAN_SECONDS * item.dust) / p + (BASE_CLEAN_SECONDS * item.rust * RUST_WEIGHT) / (p * rustRate(tool));
+  let sec = 0;
+  for (const l of itemLayers(item)) sec += (BASE_CLEAN_SECONDS * item.layers[l.id]! * l.effort) / ((l.usesPower ? p : 1) * layerRate(l, tool));
+  return sec;
+}
+
+/** Item number (1-based) on which an intro happens. */
+export function introFrom(id: IntroId): number {
+  return layerById(id).from;
+}
+
+/** The item that introduces something new as item number `n` (it is shown then, whatever the random pick). */
+export function introItemAt(n: number): ItemDef | null {
+  return ITEMS.find((i) => i.intro && introFrom(i.intro) === n) ?? null;
 }
 
 /** Helper income per second at a level (0 = not owned). */

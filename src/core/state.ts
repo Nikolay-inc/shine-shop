@@ -2,7 +2,7 @@
 import { GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, TOOLS, type RarityId } from './config';
 import {
   helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
-  offlineEarnings, pickItem, rollRarity, toolById,
+  introItemAt, offlineEarnings, pickItem, rollRarity, toolById,
 } from './economy';
 import { nextRandom } from './rng';
 
@@ -120,7 +120,9 @@ export function drawGolden(s: GameState): boolean {
 }
 
 export function startNextItem(s: GameState): CurrentItem {
-  const item = pickItem(s.restored, nextRandom(s), s.recent);
+  // the draw happens anyway, so the random sequence does not depend on intros
+  const r = nextRandom(s);
+  const item = introItemAt(s.restored + 1) ?? pickItem(s.restored, r, s.recent);
   const first = s.restored === 0;
   const rarity = first ? 'common' : rollRarity(nextRandom(s));
   const golden = drawGolden(s);

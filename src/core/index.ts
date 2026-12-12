@@ -6,3 +6,4 @@ export * from './save';
 export * from './state';
 export * from './session';
 export * from './quality';
+export * from './intro';
