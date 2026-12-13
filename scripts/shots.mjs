@@ -18,6 +18,8 @@ const MAX_PASSES = 40;
 /** Slow software GL (CI): real touches only for this many passes, then the item is finished programmatically. */
 const SOFT_PASSES = 3;
 const SOFT_MIN_PROGRESS = 0.15;
+/** Tilt per rotation pass (px per drag step, 0 = yaw): 8 steps × 22 px turn the underside towards the camera. */
+const TILTS = [0, 10, 0, -10, 0, -22, 0, 22];
 /** GPU flags: the platform's, or the CI software renderer when E2E_GPU=swiftshader (to reproduce CI locally). */
 const GPU_PLATFORM = process.env.E2E_GPU === 'swiftshader' ? 'linux' : process.platform;
 /** Software WebGL (SwiftShader on CI) is several times slower: every timeout is scaled. */
@@ -116,10 +118,11 @@ async function cleanItem(page, { shotAt, shotName } = {}) {
       await sleep(2700);
       continue;
     }
-    // rotate the item: drag on empty space near the top-right (yaw, then tilt up / down)
+    // rotate the item: drag on empty space near the top-right (yaw, then tilt: top towards us, back, underside up,
+    // back). The brush cleans one side of a wall only (Б18), so the bottom has to be turned up like a player would.
     const W = page.viewport().width;
     const sx = W - 30, sy = d.y - d.r - 20;
-    const tilt = pass % 4 === 1 ? 10 : pass % 4 === 3 ? -10 : 0;
+    const tilt = TILTS[pass % TILTS.length];
     await page.touchscreen.touchStart(sx, sy);
     for (let k = 1; k <= 8; k++) await page.touchscreen.touchMove(sx - (tilt ? 0 : k * 9), sy + k * tilt);
     await page.touchscreen.touchEnd();
@@ -739,6 +742,35 @@ async function checkUvMask(page) {
   return rows;
 }
 
+/**
+ * Б18: rubbing the outer side of a thin wall must not clean the inner side behind it. On the teacup, real touches
+ * held on one spot of the wall; the texels within the brush that face the other way stay dirty.
+ */
+async function checkThinWall(page) {
+  await page.evaluate(async () => {
+    const g = window.__shine;
+    const tips = g.data.profile.tipsSeen;
+    window.__tipsBackup = [...tips];
+    tips.push(...g.introIds().map((id) => `intro:${id}`));
+    g.state.current = { itemId: 'teacup', rarity: 'common', golden: false, n: 9, done: false };
+    await g.loadCurrent();
+    tips.splice(0, tips.length, ...window.__tipsBackup);
+  });
+  await sleep(600);
+  const at = await page.evaluate(() => window.__shine.debugItemPoint());
+  if (!at) return failures.push('[thin wall] no point on the teacup');
+  const before = await page.evaluate((p) => window.__shine.debugWallSides(p.x, p.y), at);
+  if (!before || before.nAway < 20) return failures.push(`[thin wall] the brush does not reach the other side of the teacup wall here: ${JSON.stringify(before)}`);
+  await page.touchscreen.touchStart(at.x, at.y);
+  await sleep(700 * T); // held still: the game keeps scrubbing the same spot
+  await page.touchscreen.touchEnd();
+  await sleep(100);
+  const after = await page.evaluate((p) => window.__shine.debugWallSides(p.x, p.y), at);
+  console.log(`thin wall (teacup): touched side ${(after.facing * 100).toFixed(0)}% clean over ${after.nFacing} texels, other side ${(after.away * 100).toFixed(1)}% over ${after.nAway}`);
+  if (after.facing < 0.3) failures.push(`[thin wall] touches did not clean the touched side of the teacup: ${JSON.stringify(after)}`);
+  if (after.away > before.away + 0.001) failures.push(`[thin wall] rubbing one side of the teacup wall cleaned the other side: ${JSON.stringify({ before, after })}`);
+}
+
 async function run(browser, vw, vh, tag, full, safe = false) {
   const page = await browser.newPage();
   page.setDefaultTimeout(30_000 * T);
@@ -828,7 +860,8 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('sheets/quality checked', true); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkIntroCards(page, tag, false);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step('widget overlap checked (26 items)', true); report.uvItems = (await checkUvMask(page)).length;
-    step('uv checked'); await checkLayerIntros(page, tag);
+    step('uv checked'); await checkThinWall(page);
+    step('thin wall checked'); await checkLayerIntros(page, tag);
     step('new layers checked (cobweb #12, sticker #20)', true);
     await page.click('[data-tab="collection"]');
     await sleep(400);

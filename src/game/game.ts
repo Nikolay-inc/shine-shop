@@ -271,6 +271,10 @@ export class Game {
     const hit = this.stage.pick(x, y);
     if (!hit) return false;
     this.lastHit = hit.local;
+    const hn = this.cleaner.hitNormal; // the brush cleans only this side of a thin wall (Б18)
+    hn[0] = hit.normal.x;
+    hn[1] = hit.normal.y;
+    hn[2] = hit.normal.z;
     this.applyDab(hit.local, scale);
     if (Math.random() < 0.6 * scale + 0.1) this.fx.stroke(this.state.tool, x, y, this.skinColor);
     return true;
@@ -562,6 +566,16 @@ export class Game {
       if (hit && this.cleaner.stickerAt(hit.local.x, hit.local.y, hit.local.z) < 0) return { x, y };
     }
     return null;
+  }
+
+  /**
+   * e2e (Б18): at screen point (x, y), how much of the first layer is removed within the brush on the touched side
+   * and on the other side of the wall (texels facing away). Rubbing the outside of a cup must leave the inside dirty.
+   */
+  debugWallSides(x: number, y: number) {
+    const hit = this.stage.pick(x, y);
+    if (!hit) return null;
+    return this.cleaner.debugSides(hit.local, hit.normal, this.curTool.radius * BRUSH_SCALE);
   }
 
   /** e2e: turn the side with the layer to the player (same as the "stuck" help). */

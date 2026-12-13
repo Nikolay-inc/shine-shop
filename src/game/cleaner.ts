@@ -11,6 +11,16 @@ import { inPlane, peelOrder, stickerLocal, type Sticker } from './layerGen';
 
 /** Removed ≥ 80 % counts as clean — the shader shows no dirt from that point either. */
 const CLEAN_AT = 0.8;
+/**
+ * Б18: behind the touched surface (deeper than BEHIND along its normal) the brush only cleans texels facing the way
+ * it faces: cos(texel normal, hit normal) at or below FACE_FROM — nothing (the inner side of a cup wall behind the
+ * touched outer side: ≈ −1), from FACE_FULL up — full strength, linear in between (rims and edges, ≈ 0, still get
+ * cleaned from either side). In front of the tangent plane nothing is filtered: the inner rim of a lens frame rises
+ * above the glass and can only be reached from it (the glass takes every touch).
+ */
+export const FACE_FROM = -0.5;
+export const FACE_FULL = 0.1;
+export const BEHIND = 0.005;
 const NL = LAYERS.length;
 
 function maskCanvas(size: number) {
@@ -44,6 +54,8 @@ export class Cleaner {
   /** Rubbing only works from this value up (stickers: the sticky trace is rubbed once the paper is peeled). */
   private actFloor: number[] = [];
   private raster: Raster | null = null;
+  /** Unit normal (item space) of the touched surface for the next dabs; (0, 0, 0) = no facing filter. */
+  readonly hitNormal = new Float32Array(3);
   /** Removal per dab, by layer index (set by the caller before dab()). */
   readonly rates = new Float32Array(NL);
   /** How much each layer lost in dabs since the caller last zeroed it (sum over texels) — for particles and sound. */
@@ -76,6 +88,7 @@ export class Cleaner {
     this.stickers = stickers;
     this.peeled = stickers.map(() => false);
     this.peel = null;
+    this.hitNormal.fill(0);
     this.gained.fill(0);
     this.done.fill(1);
     const N = this.size * this.size;
@@ -122,6 +135,8 @@ export class Cleaner {
     const r = this.raster;
     if (!r) return;
     const pos = r.pos, start = r.cellStart, items = r.cellItems, act = this.active, rates = this.rates;
+    const hn = this.hitNormal, hx = hn[0], hy = hn[1], hz = hn[2];
+    const nrm = hx || hy || hz ? r.nrm : undefined;
     const actR = this.actRemoved, actImg = this.actImg, actCh = this.actCh, actFloor = this.actFloor, gained = this.gained, na = act.length;
     const { min, cell, dim } = GRID;
     const lo = (v: number) => Math.min(dim - 1, Math.max(0, Math.floor((v - radius - min) / cell)));
@@ -139,7 +154,13 @@ export class Cleaner {
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 >= r2) continue;
         const t = 1 - d2 / r2;
-        const f = t < 0.5 ? t * 2 : 1; // soft edge, flat centre
+        let f = t < 0.5 ? t * 2 : 1; // soft edge, flat centre
+        if (nrm && dx * hx + dy * hy + dz * hz < -BEHIND) {
+          // the other side of a thin wall is out of reach (Б18)
+          const c = nrm[k3] * hx + nrm[k3 + 1] * hy + nrm[k3 + 2] * hz;
+          if (c <= FACE_FROM) continue;
+          if (c < FACE_FULL) f *= (c - FACE_FROM) / (FACE_FULL - FACE_FROM);
+        }
         for (let a = 0; a < na; a++) {
           const rate = rates[act[a]];
           if (rate <= 0) continue;
@@ -155,6 +176,33 @@ export class Cleaner {
       }
     }
     if (touched) for (const li of act) if (rates[li] > 0) this.masks[LAYERS[li].mask].dirty = true;
+  }
+
+  /**
+   * e2e (Б18): mean removed share of the first layer over texels within `radius` of item-space point `p`, split into
+   * those facing like `n` (cos > 0.5) and those facing away (cos < −0.5: the other side of a thin wall).
+   */
+  debugSides(p: { x: number; y: number; z: number }, n: { x: number; y: number; z: number }, radius: number) {
+    const r = this.raster;
+    const out = { facing: 0, nFacing: 0, away: 0, nAway: 0 };
+    if (!r?.nrm || !this.active.length) return out;
+    const R = this.removed[this.active[0]];
+    for (let k = 0; k < r.covered.length; k++) {
+      if (!r.covered[k]) continue;
+      const dx = r.pos[k * 3] - p.x, dy = r.pos[k * 3 + 1] - p.y, dz = r.pos[k * 3 + 2] - p.z;
+      if (dx * dx + dy * dy + dz * dz >= radius * radius) continue;
+      const c = r.nrm[k * 3] * n.x + r.nrm[k * 3 + 1] * n.y + r.nrm[k * 3 + 2] * n.z;
+      if (c > 0.5) {
+        out.facing += R[k];
+        out.nFacing++;
+      } else if (c < -0.5) {
+        out.away += R[k];
+        out.nAway++;
+      }
+    }
+    if (out.nFacing) out.facing /= out.nFacing;
+    if (out.nAway) out.away /= out.nAway;
+    return out;
   }
 
   // ---------- stickers: hold and pull ----------
