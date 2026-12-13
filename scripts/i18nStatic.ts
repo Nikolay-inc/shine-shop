@@ -58,6 +58,7 @@ export function dataKeys(): string[] {
     ...RARITIES.map((x) => `rarity.${x.id}`),
     // the «Новое» card of every layer that needs its own tutorial
     ...LAYERS.filter(needsIntro).map((x) => introKey(x.id)),
+    introKey('polish'),
   ];
 }
 

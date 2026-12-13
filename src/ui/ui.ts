@@ -88,6 +88,11 @@ export class Ui {
           <div class="progress"><i id="progress-fill"></i><span id="progress-text">0%</span></div>
         </div>
         <div id="tools" class="ws"></div>
+        <div id="polish-bar" class="ws hidden">
+          <button id="sell-now" class="btn"></button>
+          <button id="polish-btn" class="btn primary"></button>
+          <button id="polish-done" class="btn primary"></button>
+        </div>
         <nav id="nav" class="ws">
           <button data-sheet="shop">${ICONS.shop}<span>${t('nav.shop')}</span></button>
           <button data-sheet="helpers">${ICONS.helper}<span>${t('nav.helpers')}</span></button>
@@ -135,6 +140,14 @@ export class Ui {
       else this.openSheet(g.dataset.kind === 'helper' ? 'helpers' : 'shop');
     });
     $('#btn-sound', this.root).addEventListener('click', () => this.a.toggleSound());
+    for (const [id, v] of [['sell-now', 'sell'], ['polish-btn', 'polish'], ['polish-done', 'done']] as const) {
+      $(`#${id}`, this.root).addEventListener('click', () => {
+        const p = this.polishPick;
+        this.polishPick = null;
+        if (v !== 'polish') this.setPolishMode('');
+        p?.(v);
+      });
+    }
     this.root.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.addEventListener('click', () => this.setTab(b.dataset.tab as TabId)));
     $('#screen-body', this.root).addEventListener('click', (e) => this.onSheetClick(e));
     $('#helper-widget', this.root).addEventListener('click', () => this.openSheet('helpers'));
@@ -272,6 +285,65 @@ export class Ui {
     const pct = Math.min(100, Math.floor(p * 100));
     $('#progress-fill', this.root).style.width = `${pct}%`;
     $('#progress-text', this.root).textContent = `${pct}%`;
+  }
+
+  // ---------- polishing (3.4) ----------
+
+  private polishPick: ((v: 'polish' | 'sell' | 'done') => void) | null = null;
+  private polishPct = -1;
+  private polishPrice = -1;
+
+  /** HUD mode under the item: the clean palette, the polish choice or the rag. */
+  private setPolishMode(mode: '' | 'choose' | 'polish') {
+    const hud = $('#hud', this.root);
+    if (mode) hud.dataset.mode = mode;
+    else delete hud.dataset.mode;
+    $('#polish-bar', this.root).classList.toggle('hidden', !mode);
+    $('#item-info', this.root).classList.toggle('polishing', mode === 'polish');
+  }
+
+  /** After the auto-finish: «Продать сразу» (base price) or «Отполировать» (up to +30 %). `highlight` — the first time. */
+  choosePolish(base: number, bonusPct: number, highlight: boolean): Promise<'polish' | 'sell'> {
+    $('#sell-now', this.root).innerHTML = `${t('polish.sell_now')} <span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(base)}</span>`;
+    const pb = $('#polish-btn', this.root);
+    pb.innerHTML = `${t('polish.polish')} <small>${t('polish.bonus', { pct: bonusPct })}</small>`;
+    pb.classList.toggle('pulse', highlight);
+    this.setPolishMode('choose');
+    return new Promise((res) => (this.polishPick = (v) => res(v === 'polish' ? 'polish' : 'sell')));
+  }
+
+  /** The rag: resolves on «Готово» (or when the game ends it at full shine via endPolish). */
+  polishing(): Promise<void> {
+    this.polishPct = -1;
+    this.polishPrice = -1;
+    this.setPolishMode('polish');
+    return new Promise((res) => (this.polishPick = () => res()));
+  }
+
+  /** Shine 0..1 and the price it gives now (progress line and the «Готово» button). */
+  setPolish(share: number, price: number) {
+    const pct = Math.min(100, Math.floor(share * 100));
+    if (pct !== this.polishPct) {
+      this.polishPct = pct;
+      $('#progress-fill', this.root).style.width = `${pct}%`;
+      $('#progress-text', this.root).textContent = t('polish.shine', { pct });
+    }
+    if (price !== this.polishPrice) {
+      this.polishPrice = price;
+      $('#polish-done', this.root).innerHTML = `${t('polish.done')} <span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(price)}</span>`;
+    }
+  }
+
+  /** Ends the choice / the rag (resolves a pending wait as "done"). */
+  endPolish() {
+    const p = this.polishPick;
+    this.polishPick = null;
+    this.setPolishMode('');
+    p?.('done');
+  }
+
+  get polishOpen(): boolean {
+    return !!this.polishPick;
   }
 
   setLoading(on: boolean) {

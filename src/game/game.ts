@@ -5,7 +5,7 @@ import {
   addPendingOffline, collectPendingOffline, completeItem, currentPrice, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
-  introKey, introTip, layerById, needsIntro, PUTTY, type Gesture, type LayerId,
+  introKey, introTip, layerById, needsIntro, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { Ui, type TabId, type UiActions } from '../ui/ui';
@@ -21,7 +21,7 @@ import { IntroPreview } from './introCard';
 import { ItemFactory } from './items';
 import { Stage, startViewDir } from './stage';
 
-type Phase = 'loading' | 'clean' | 'finishing' | 'sold';
+type Phase = 'loading' | 'clean' | 'finishing' | 'choose' | 'polish' | 'sold';
 
 
 export function safeStorage(): Storage | null {
@@ -88,6 +88,15 @@ export class Game {
   private puttyT = 0;
   private puttyToldThisSession = false;
   private puttyLast = new THREE.Vector3();
+  private ragLast = new THREE.Vector3();
+  private ragHas = false;
+  /** Polishing: the hand shows the rag until the first touch (intro item), again after 8 s without shine. */
+  private polishHand = false;
+  private polishIdle = 0;
+  private polishTeach = false;
+  private polishShare = 0;
+  private polishEndT = -1;
+  private polishHandPt: { x: number; y: number } | null = null;
   private puttyHas = false;
   /** The intro hand's trace along a crack: screen points, re-projected twice a second. */
   private tracePx: { x: number; y: number }[] = [];
@@ -124,7 +133,7 @@ export class Game {
     this.fx = new Fx(fxc);
     this.ui = new Ui(this.root, this.uiActions(), () => this.state);
     this.input = new Input(gl, {
-      enabled: () => this.phase === 'clean' && !this.sheetOpen && !this.away && !this.ui.modalOpen,
+      enabled: () => (this.phase === 'clean' || this.phase === 'polish') && !this.sheetOpen && !this.away && !this.ui.modalOpen,
       hitsItem: (x, y) => !!this.stage.pick(x, y),
       cleanStart: (x, y) => this.cleanStart(x, y),
       cleanMove: (x0, y0, x1, y1) => this.cleanMove(x0, y0, x1, y1),
@@ -242,6 +251,8 @@ export class Game {
     item.uniforms.uDirt2.value = dirt.texture2;
     item.uniforms.uGold.value = c.golden ? 1 : 0;
     item.uniforms.uSeed.value = (c.n % 17) * 1.37;
+    // from item POLISH_FROM the clean surface is dull until polished
+    item.uniforms.uDull.value = canPolish(c.n) ? 1 : 0;
     this.cleaner.reset(item.raster, itemLayers(def), dirt.amounts, dirt.stickers, dirt.cracks);
     this.teach = null;
     this.ui.refresh();
@@ -284,7 +295,8 @@ export class Game {
       tips.push(introTip(l.id));
       this.save();
     }
-    const teachId = def.intro && ready(def.intro) && (unseen.length || !this.teach) ? def.intro : unseen[0]?.id;
+    const layerIntro = def.intro && def.intro !== 'polish' ? def.intro : null;
+    const teachId = layerIntro && ready(layerIntro) && (unseen.length || !this.teach) ? layerIntro : unseen[0]?.id;
     if (teachId && this.state.current === c && this.phase === 'clean' && !this.cleaner.gestureDone(teachId)) {
       this.teach = { id: teachId, gesture: layerById(teachId).gesture, t: 0, stuckT: 0, done: 0, hand: true, spotT: 0, spot: { x: 0, y: 0, z: 0 } };
     }
@@ -334,6 +346,14 @@ export class Game {
     this.sound.unlock();
     this.stage.stopInertia();
     this.strokeLen = 0;
+    if (this.phase === 'polish') {
+      this.polishHand = false;
+      this.polishHandPt = null;
+      this.polishIdle = 0;
+      this.ui.showHint(false);
+      this.ragAt(x, y);
+      return;
+    }
     // a finger on a sticker takes hold of it: pulling peels it, no rubbing in this stroke;
     // a finger on a crack (with the putty brush) fills it along the line, no rubbing either
     const crack = this.puttyOwned && this.cleaner.cracks.length > 0 && this.cleaner.layerDone('crack') < 1;
@@ -357,6 +377,11 @@ export class Game {
     const dist = Math.hypot(x1 - x0, y1 - y0);
     this.moveDist += dist;
     this.strokeLen += dist;
+    if (this.phase === 'polish') {
+      const steps = Math.min(6, Math.max(1, Math.ceil(dist / 12)));
+      for (let i = 1; i <= steps; i++) this.ragAt(x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps);
+      return;
+    }
     if (this.cleaner.peeling >= 0) {
       this.peelMove(x1, y1, dist);
       return;
@@ -382,6 +407,22 @@ export class Game {
         this.rustleT = 0.12;
       }
     }
+  }
+
+  /** The rag at a screen point: shine by the distance moved over the surface (a wide, soft cloth). */
+  private ragAt(x: number, y: number) {
+    const hit = this.stage.pick(x, y);
+    if (!hit) {
+      this.ragHas = false;
+      return;
+    }
+    const moved = this.ragHas ? hit.local.distanceTo(this.ragLast) : 0;
+    this.ragLast.copy(hit.local);
+    this.ragHas = true;
+    const k = Math.min(1, moved / 0.06);
+    if (k > 0) this.cleaner.polishDab(hit.local.x, hit.local.y, hit.local.z, RAG_RADIUS, RAG_RATE * k);
+    this.painted = true;
+    if (Math.random() < 0.3 * k) this.fx.stroke('rag', x, y, this.skinColor);
   }
 
   /**
@@ -457,6 +498,7 @@ export class Game {
 
   private cleanEnd() {
     this.puttyHas = false;
+    this.ragHas = false;
     if (this.puttyStroke) {
       this.puttyStroke = false;
       this.ui.setCursorTool(this.state.tool, this.state.skin);
@@ -577,15 +619,15 @@ export class Game {
 
   /** e2e on slow software GL: finish the current item through the normal path (mask full → progress → finish). */
   /** Layers with a «Новое» card (e2e and i18n-check open each one). */
-  introIds(): LayerId[] {
-    return LAYERS.filter(needsIntro).map((l) => l.id);
+  introIds(): IntroId[] {
+    return [...LAYERS.filter(needsIntro).map((l) => l.id), 'polish'];
   }
 
   /** The live preview of the «Новое» card that is open now (e2e: frames drawn). */
   introPreview: IntroPreview | null = null;
 
   /** «Новое» card for a layer: the real shader on a small tile, cleaned by the layer's gesture in a loop. */
-  async showIntro(id: LayerId): Promise<void> {
+  async showIntro(id: IntroId): Promise<void> {
     const preview = new IntroPreview(this.stage.renderer, id);
     // dev check of layers without a card yet (?debug): the raw id instead of a text
     const text = hasKey(introKey(id)) ? tk(introKey(id)) : id;
@@ -674,6 +716,14 @@ export class Game {
     return this.visibleCrackPx();
   }
 
+  /** e2e on slow software GL: full shine at once (then «Готово» sells it). */
+  debugPolishAll() {
+    if (this.phase !== 'polish') return;
+    this.cleaner.polishAll();
+    this.painted = true;
+    this.progressTimer = 1;
+  }
+
   /** e2e: give the putty brush without buying it (the shop flow is checked separately). */
   debugGivePutty() {
     if (!this.state.toolsOwned.includes(PUTTY.id)) this.state.toolsOwned.push(PUTTY.id);
@@ -759,6 +809,8 @@ export class Game {
       stickers: this.cleaner.stickers.length,
       cracks: this.cleaner.cracks.length,
       putty: this.puttyOwned,
+      polish: this.phase === 'polish' || this.phase === 'choose' ? { share: this.polishShare, hand: this.polishHand, price: currentPrice(this.state) } : null,
+      dull: this.item?.uniforms.uDull.value ?? 0,
       puttyStroke: this.puttyStroke,
       /** WebGL frames drawn so far (stays still while another tab is in front). */
       renders: this.stage.renderer.info.render.frame,
@@ -804,6 +856,14 @@ export class Game {
     this.fx.sparkle(center.x, center.y, this.itemRadiusPx(), c.golden);
     this.save();
     await wait(1250);
+    // from item POLISH_FROM: polish (optional, up to +30 %) or sell right away
+    if (canPolish(c.n) && this.state.current === c) {
+      if (await this.polishStep(c)) {
+        this.stage.turnToAngles(this.beforeAngles.yaw, this.beforeAngles.pitch);
+        this.stage.setZoom(1);
+        await wait(700);
+      }
+    }
     const after = this.stage.snapshot();
     this.ui.refresh();
     await this.ui.showFinish({ before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), isNew });
@@ -811,6 +871,94 @@ export class Game {
     this.newItem();
     await this.loadCurrent();
     this.save();
+  }
+
+  /**
+   * «Отполировать» / «Продать сразу», then the rag: shine 0..100 % over the visible surface, the price grows with it.
+   * Resolves true if the item was polished. The «Новое» card comes first, once.
+   */
+  private async polishStep(c: NonNullable<GameState['current']>): Promise<boolean> {
+    const tips = this.data.profile.tipsSeen;
+    const first = !tips.includes(introTip('polish'));
+    if (first) {
+      await this.showIntro('polish');
+      tips.push(introTip('polish'));
+      this.save();
+    }
+    this.phase = 'choose';
+    const base = basePrice(this.state);
+    const pick = await this.ui.choosePolish(base, Math.round(POLISH_MAX_BONUS * 100), first);
+    if (pick !== 'polish' || this.state.current !== c) {
+      this.phase = 'finishing';
+      return false;
+    }
+    this.phase = 'polish';
+    this.cleaner.polishReset();
+    this.polishShare = 0;
+    this.polishEndT = -1;
+    this.polishTeach = first;
+    this.polishHand = first;
+    this.polishIdle = 0;
+    this.sound.setTool('rag');
+    this.ui.setCursorTool('rag', this.state.skin);
+    this.ui.setPolish(0, base);
+    await this.ui.polishing();
+    this.input.cancel();
+    this.ui.showHint(false);
+    this.sound.stopScrub();
+    this.sound.setTool(this.state.tool);
+    this.ui.setCursorTool(this.state.tool, this.state.skin);
+    this.phase = 'finishing';
+    const share = this.cleaner.polishShare();
+    if (share < 0.01 || this.state.current !== c) return false;
+    setPolish(this.state, share);
+    this.logEvent('polish_done', { item: c.itemId, percent: Math.round(share * 100) });
+    this.sound.chime(true);
+    const center = this.stage.toScreen(this.stage.pivot.position);
+    this.fx.sparkle(center.x, center.y, this.itemRadiusPx(), false);
+    this.save();
+    return true;
+  }
+
+  /** Per frame while polishing: shine and price, the sound of the rag, the hand on the intro item, the end at 100 %. */
+  private polishFrame(dt: number, real: number) {
+    // the stand turns slowly while the rag works, so rubbing in one place goes all around the item
+    if (this.input.cleaning) this.stage.spin(dt * 0.9);
+    const target = this.input.cleaning ? Math.min(1, this.moveDist / Math.max(dt, 1e-3) / 1400 + 0.1) : 0;
+    this.speed += (target - this.speed) * Math.min(1, dt * 12);
+    this.sound.scrub(this.speed < 0.02 ? 0 : this.speed * 0.8);
+    this.moveDist = 0;
+    this.progressTimer += dt;
+    if (this.painted && this.progressTimer > 0.12) {
+      this.progressTimer = 0;
+      this.painted = false;
+      const prev = this.polishShare;
+      this.polishShare = this.cleaner.polishShare();
+      if (this.polishShare > prev + 0.002) this.polishIdle = 0;
+      this.ui.setPolish(this.polishShare, polishedPrice(basePrice(this.state), this.polishShare));
+      // full shine: a moment to enjoy it, then on to the sale
+      if (this.polishShare >= 0.995 && this.polishEndT < 0) this.polishEndT = 0.8;
+    }
+    if (this.polishEndT >= 0 && !this.input.cleaning) {
+      this.polishEndT -= dt;
+      if (this.polishEndT < 0) {
+        this.polishEndT = 1e9;
+        this.ui.endPolish();
+      }
+    }
+    // the intro item: the hand rubs on the item until the first touch; 8 s without shine → the hand again
+    if (this.polishTeach) {
+      if (!this.input.cleaning) this.polishIdle += Math.min(real, 0.5);
+      if (this.polishIdle > 8 && !this.polishHand) {
+        this.polishIdle = 0;
+        this.polishHand = true;
+      }
+      if (this.polishHand && !this.input.cleaning) {
+        // a point on the item, found once per showing (raycasts; the item stands still while nobody rubs)
+        this.polishHandPt ??= this.debugItemPoint();
+        if (this.polishHandPt) this.ui.showHint(true, this.polishHandPt.x, this.polishHandPt.y, 'rub');
+      }
+    }
   }
 
   private sell(silent: boolean) {
@@ -918,7 +1066,7 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'buy_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'buy_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],
@@ -928,6 +1076,7 @@ export class Game {
       [t('stats.restored'), fmtNum(s.restored)],
       [t('stats.avg_clean'), s.stats.timedItems ? fmtDuration(s.stats.activeItemSeconds / s.stats.timedItems) : '—'],
       [t('stats.golden'), fmtNum(golden)],
+      [t('stats.polished'), fmtNum(s.stats.polished)],
       [t('stats.coins_earned'), fmtNum(Math.floor(s.stats.coinsEarned))],
       [t('stats.coins_items'), fmtNum(Math.floor(s.stats.coinsFromItems))],
       [t('stats.coins_helpers'), fmtNum(Math.floor(s.stats.coinsFromHelpers))],
@@ -1168,6 +1317,8 @@ export class Game {
       } else if (!this.handTipSeen() && this.cleaner.progress >= 0.03) this.ui.showHint(false);
     }
 
+    if (this.phase === 'polish') this.polishFrame(dt, c.playSeconds);
+
     if (this.phase === 'finishing' && this.item) {
       this.finishT += dt;
       if (this.finishT < 0.7) this.cleaner.fillAll(Math.min(1, dt * 1.8));
@@ -1177,7 +1328,7 @@ export class Game {
     } else if (this.item && this.item.uniforms.uShine.value) this.item.uniforms.uShine.value = 0;
 
     // cursor follows the finger / mouse
-    const showCursor = this.phase === 'clean' && !this.sheetOpen && (this.input.cleaning || this.finePointer);
+    const showCursor = (this.phase === 'clean' || this.phase === 'polish') && !this.sheetOpen && (this.input.cleaning || this.finePointer);
     this.ui.setCursor(this.input.pos.x, this.input.pos.y, showCursor, this.input.cleaning);
 
     this.ui.refreshCoins();
@@ -1205,6 +1356,9 @@ const tmpView = new THREE.Vector3();
 const CRACK_I = LAYERS.findIndex((l) => l.id === 'crack');
 /** How close to a crack a stroke must start to become a putty stroke, item units (a fingertip's tolerance). */
 const PUTTY_REACH = 0.12;
+/** The polishing rag: radius (item units) and shine per dab at full speed. */
+const RAG_RADIUS = 0.3;
+const RAG_RATE = 0.22;
 const ORIGIN = { x: 0, y: 0, z: 0 };
 const peelTip = { x: 0, y: 0, z: 0 };
 const START_VIEW = startViewDir();

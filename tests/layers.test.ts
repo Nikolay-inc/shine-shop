@@ -73,19 +73,21 @@ describe('layers', () => {
     expect(introSequenceErrors(seq40([[12, 'goblet'], [20, 'oilcan'], [35, 'horse']])).some((e) => /crack first appeared on horse/.test(e))).toBe(true);
   });
 
-  it('intro items come exactly at their numbers: cobwebs on #12, stickers on #20, cracks on #35', () => {
+  it('intro items come exactly at their numbers: cobwebs on #12, stickers on #20, cracks on #35, polishing on #50', () => {
     expect(introItemAt(12)?.id).toBe('goblet');
     expect(introItemAt(20)?.id).toBe('oilcan');
     expect(introItemAt(35)?.id).toBe('metaljug');
-    for (let n = 1; n <= 200; n++) if (n !== 12 && n !== 20 && n !== 35) expect(introItemAt(n)).toBeNull();
+    expect(introItemAt(50)?.id).toBe('vase');
+    for (let n = 1; n <= 200; n++) if (![12, 20, 35, 50].includes(n)) expect(introItemAt(n)).toBeNull();
     for (const seed of [1, 7, 42]) {
       const s = createState(seed);
-      for (let i = 0; i < 45; i++) {
+      for (let i = 0; i < 55; i++) {
         const c = startNextItem(s);
         expect(c.n).toBe(i + 1);
         if (c.n === 12) expect(c.itemId).toBe('goblet');
         if (c.n === 20) expect(c.itemId).toBe('oilcan');
         if (c.n === 35) expect(c.itemId).toBe('metaljug');
+        if (c.n === 50) expect(c.itemId).toBe('vase');
         // nothing with a layer shows up before its item number
         const it = itemById(c.itemId);
         if (c.n < 12) expect(it.layers.web ?? 0).toBe(0);

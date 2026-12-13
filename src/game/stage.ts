@@ -328,6 +328,12 @@ export class Stage {
     this.turnTo = null;
   }
 
+  /** Turns the item about its vertical axis by `rad` (the stand spins slowly while polishing). */
+  spin(rad: number) {
+    this.yaw += rad;
+    this.turnTo = null;
+  }
+
   release() {
     /* keep velocity for inertia */
   }

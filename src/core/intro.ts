@@ -1,13 +1,13 @@
 // Rules for introducing new things to the player (docs/PLAN.md, «Новые слои реставрации и обучение новичка»):
 // each layer appears no earlier than its intro item, and anything beyond rubbing has a tutorial (card + hand).
 // Checked statically here and on real sim runs (scripts/sim.ts --check = npm run verify).
-import { ITEMS, LAYERS, SPECIAL_TOOLS, TOOLS, type ItemDef, type LayerDef, type LayerId } from './config';
+import { ITEMS, LAYERS, POLISH_FROM, SPECIAL_TOOLS, TOOLS, type IntroId, type ItemDef, type LayerDef } from './config';
 
 /** On the intro item only light dust may come with the new layer. */
 export const INTRO_MAX_DUST = 0.8;
 
 /** Tutorial card text key for a layer (src/i18n): one line, one highlighted word. */
-export const introKey = (id: LayerId) => `intro.${id}`;
+export const introKey = (id: IntroId) => `intro.${id}`;
 
 /** Layers that need a tutorial of their own: everything that is not rubbed (the first item's hand teaches rubbing). */
 export const needsIntro = (l: LayerDef) => l.from > 1 || l.gesture !== 'rub';
@@ -41,7 +41,16 @@ export function introErrors(items: readonly ItemDef[] = ITEMS, layers: readonly 
     // no item shows the layer before item number `from`
     for (const it of items) if ((it.layers[l.id] ?? 0) > 0 && it.unlockAt + 1 < l.from) errors.push(`layer ${l.id}: item ${it.id} can appear as #${it.unlockAt + 1}, before #${l.from}`);
   }
-  for (const it of items) if (it.intro && !layers.some((l) => l.id === it.intro)) errors.push(`item ${it.id}: intro of unknown ${it.intro}`);
+  for (const it of items) if (it.intro && it.intro !== 'polish' && !layers.some((l) => l.id === it.intro)) errors.push(`item ${it.id}: intro of unknown ${it.intro}`);
+  // polishing (not a layer): one light intro item at number POLISH_FROM, with its card
+  const pol = items.filter((i) => i.intro === 'polish');
+  if (pol.length !== 1) errors.push(`polish: needs exactly one intro item, has ${pol.length}`);
+  if (!hasText(introKey('polish'))) errors.push(`polish: no tutorial card text ${introKey('polish')}`);
+  for (const p of pol) {
+    if (p.unlockAt !== POLISH_FROM - 1) errors.push(`polish: intro item ${p.id} unlocks at ${p.unlockAt}, must be ${POLISH_FROM - 1} (item #${POLISH_FROM})`);
+    if (p.layers.dust > INTRO_MAX_DUST) errors.push(`polish: intro item ${p.id} has heavy dust ${p.layers.dust} (max ${INTRO_MAX_DUST})`);
+    for (const l of layers) if (l.id !== 'dust' && (p.layers[l.id] ?? 0) > 0) errors.push(`polish: intro item ${p.id} also has ${l.id}`);
+  }
   // two intros on the same item number cannot both be forced
   const nums = items.filter((i) => i.intro).map((i) => i.unlockAt + 1);
   if (new Set(nums).size !== nums.length) errors.push('two intro items share an item number');
@@ -61,5 +70,8 @@ export function introSequenceErrors(sequence: readonly string[], items: readonly
     if (n < l.from) errors.push(`layer ${l.id} first appeared on item #${n} (${sequence[n - 1]}), before #${l.from}`);
     if (needsIntro(l) && byId.get(sequence[n - 1])?.intro !== l.id) errors.push(`layer ${l.id} first appeared on ${sequence[n - 1]}, not on its intro item`);
   }
+  // polishing is first offered on item POLISH_FROM: that must be its intro item
+  const at = sequence[POLISH_FROM - 1];
+  if (at && byId.get(at)?.intro !== 'polish') errors.push(`polishing first offered on ${at} (#${POLISH_FROM}), not on its intro item`);
   return errors;
 }

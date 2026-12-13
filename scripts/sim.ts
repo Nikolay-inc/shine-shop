@@ -2,7 +2,7 @@
 // npm run sim            — timeline for one seed + summary over many seeds
 // npm run sim -- --check — exit 1 if pacing target fails (new purchase every 1–3 min in first 15 min)
 import {
-  HELPERS, ITEM_OVERHEAD_SECONDS, SPECIAL_TOOLS, TOOLS, buyHelper, specialAvailable, buyTool, cleanSeconds, completeItem, createState,
+  HELPERS, ITEM_OVERHEAD_SECONDS, POLISH_FROM, POLISH_SECONDS, POLISH_SIM_ITEMS, POLISH_SIM_SHARE, SPECIAL_TOOLS, canPolish, setPolish, TOOLS, buyHelper, specialAvailable, buyTool, cleanSeconds, completeItem, createState,
   helperCost, introErrors, introSequenceErrors, itemById, sellCurrent, startNextItem, tickHelpers, toolById,
   totalHelperRate, type GameState,
 } from '../src/core';
@@ -53,6 +53,7 @@ export function simulate(seed: number) {
   let t = 0;
   let items = 0;
   let golden = 0;
+  let polished = 0;
   const sequence: string[] = [];
   while (t < DURATION) {
     const cur = startNextItem(s);
@@ -62,8 +63,16 @@ export function simulate(seed: number) {
     const dur = cleanSeconds(itemById(cur.itemId), toolById(s.tool), s.toolsOwned) + ITEM_OVERHEAD_SECONDS;
     // time over the item's layers (cleanSeconds sums them); helpers work while the player cleans
     for (let left = dur; left > 0; left -= 1) tickHelpers(s, Math.min(1, left));
-    t += dur;
     completeItem(s);
+    // polishing (from item POLISH_FROM): the average player polishes every other item, almost fully
+    let polishT = 0;
+    if (canPolish(cur.n) && polished < (items + 1 - (POLISH_FROM - 1)) * POLISH_SIM_ITEMS) {
+      setPolish(s, POLISH_SIM_SHARE);
+      polishT = POLISH_SECONDS * POLISH_SIM_SHARE;
+      for (let left = polishT; left > 0; left -= 1) tickHelpers(s, Math.min(1, left));
+      polished++;
+    }
+    t += dur + polishT;
     sellCurrent(s);
     items++;
     // greedy: buy the cheapest available upgrade while affordable
@@ -73,7 +82,7 @@ export function simulate(seed: number) {
       purchases.push({ t, what: opt.what, cost: opt.cost, kind: opt.kind });
     }
   }
-  return { purchases, items, golden, state: s, sequence };
+  return { purchases, items, golden, state: s, sequence, polished };
 }
 
 const mmss = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -124,7 +133,7 @@ if (isMain) {
   }
   const { ok, gaps, mean } = meetsTarget(run.purchases);
   const in15 = run.purchases.filter((p) => p.t <= TARGET_WINDOW).length;
-  console.log(`\nПредметов восстановлено: ${run.items}, золотых находок: ${run.golden}`);
+  console.log(`\nПредметов восстановлено: ${run.items}, золотых находок: ${run.golden}, отполировано: ${run.polished}`);
   console.log(`Монет в конце: ${Math.floor(run.state.economy.coins)}, доход помощников: ${totalHelperRate(run.state.helpers).toFixed(1)} мон/с`);
   console.log(`Первые 15 минут: ${in15} покупок, интервалы (с): ${gaps.map((g) => Math.round(g)).join(', ')}`);
   console.log(`Средний интервал: ${Math.round(mean)} с, максимальный: ${Math.round(Math.max(...gaps))} с`);

@@ -2,7 +2,7 @@
 // cleaned in a loop by the layer's gesture. Rendered with the game's WebGL renderer into a render target and
 // copied into a 2D canvas — no second WebGL context.
 import * as THREE from 'three';
-import { layerById, type Gesture, type LayerId } from '../core';
+import { layerById, type Gesture, type IntroId } from '../core';
 import { createDirtUniforms, patchMaterial } from './dirtMaterial';
 import { setStickerUniforms, stickerAtlas } from './stickerArt';
 
@@ -67,8 +67,10 @@ export class IntroPreview {
   /** Frames drawn (e2e checks the animation runs). */
   frames = 0;
 
-  constructor(private renderer: THREE.WebGLRenderer, readonly layer: LayerId, readonly size = 256) {
-    const l = layerById(layer);
+  constructor(private renderer: THREE.WebGLRenderer, readonly layer: IntroId, readonly size = 256) {
+    // polishing is not a layer: the rag rubs mask 0 B on a clean, dull tile
+    const polish = layer === 'polish';
+    const l = polish ? { id: 'polish', mask: 0, channel: 2, gesture: 'rub' as Gesture } : layerById(layer);
     this.gesture = l.gesture;
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.canvas.height = size;
@@ -80,6 +82,7 @@ export class IntroPreview {
     this.maskCtx = this.mask.getContext('2d')!;
     this.maskTex = new THREE.CanvasTexture(this.mask);
     this.maskTex.colorSpace = THREE.NoColorSpace;
+    this.maskTex.flipY = false; // canvas row y ↔ mask v, like the item masks and the dirt data (the hand is drawn there)
     this.color = ['rgb(255,0,0)', 'rgb(0,255,0)', 'rgb(0,0,255)'][l.channel];
     // dirt: only this layer, everywhere on the tile
     const data = [new Uint8Array(TEX * TEX * 4), new Uint8Array(TEX * TEX * 4)];
@@ -94,7 +97,7 @@ export class IntroPreview {
         const d = Math.min(...line.map((p) => Math.hypot(p.x - x, p.y - y)));
         v = Math.round(255 * Math.max(0, Math.min(1, (0.03 - d) / 0.015)));
       }
-      data[l.mask][k * 4 + l.channel] = v;
+      if (!polish) data[l.mask][k * 4 + l.channel] = v;
     }
     this.dirt = data.map((d) => {
       const t = new THREE.DataTexture(d, TEX, TEX, THREE.RGBAFormat);
@@ -112,6 +115,7 @@ export class IntroPreview {
     u.uMask.value = l.mask === 0 ? this.maskTex : blank;
     u.uMask2.value = l.mask === 1 ? this.maskTex : blank;
     u.uSeed.value = 3.1;
+    u.uDull.value = polish ? 1 : 0;
     if (layer === 'sticker') {
       // one sticker in the middle of the tile (the tile is a dome up to z = 0.12)
       this.atlas = stickerAtlas(7);
@@ -121,7 +125,9 @@ export class IntroPreview {
     const geo = new THREE.PlaneGeometry(1, 1, 24, 24);
     // a slightly domed tile so the light plays on it
     const pos = geo.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) pos.setZ(i, 0.12 * (1 - (pos.getX(i) ** 2 + pos.getY(i) ** 2) * 2));
+    // (polishing: a rounder dome, so the highlights stay small glints instead of one big sheen)
+    const dome = polish ? 0.3 : 0.12;
+    for (let i = 0; i < pos.count; i++) pos.setZ(i, dome * (1 - (pos.getX(i) ** 2 + pos.getY(i) ** 2) * 2));
     geo.computeVertexNormals();
     // mask uv: canvas row y ↔ v down (like the item masks)
     const uv = geo.getAttribute('uv');
@@ -131,7 +137,10 @@ export class IntroPreview {
       muv[i * 2 + 1] = 1 - uv.getY(i);
     }
     geo.setAttribute('maskUv', new THREE.BufferAttribute(muv, 2));
-    const base = new THREE.MeshStandardMaterial({ color: 0xc9a66b, roughness: 0.35, metalness: 0.6 });
+    // polishing: a glazed tile (dull → glossy shows best without an environment map); layers: brass
+    const base = polish
+      ? new THREE.MeshStandardMaterial({ color: 0x5f8fc4, roughness: 0.4, metalness: 0 })
+      : new THREE.MeshStandardMaterial({ color: 0xc9a66b, roughness: 0.35, metalness: 0.6 });
     this.mesh = new THREE.Mesh(geo, patchMaterial(base, u));
     base.dispose();
     this.mesh.rotation.x = -0.35;

@@ -2,7 +2,7 @@
 import { GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, SPECIAL_TOOLS, TOOLS, type RarityId } from './config';
 import {
   helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
-  introItemAt, offlineEarnings, pickItem, rollRarity, specialAvailable, toolById,
+  canPolish, introItemAt, offlineEarnings, pickItem, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
 
@@ -17,6 +17,8 @@ export interface CurrentItem {
   startedAt?: number;
   /** Seconds of actual cleaning: phase clean, no sheet or window open, tab visible. */
   activeSeconds?: number;
+  /** Shine from polishing 0..1 (3.4; raises the price up to +30 %). */
+  polish?: number;
 }
 
 export interface AlbumEntry {
@@ -35,6 +37,8 @@ export interface Stats {
   /** Sum of active cleaning seconds over finished items and how many items it covers (average on the stats screen). */
   activeItemSeconds: number;
   timedItems: number;
+  /** Items sold polished (3.4). */
+  polished: number;
 }
 
 /** Currencies (save v2): coins — for tools, helpers, skins; shine — for the shop (from stage 5). */
@@ -94,7 +98,7 @@ export function createState(seed: number): GameState {
     rng: seed >>> 0,
     current: null,
     recent: [],
-    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0 },
+    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0 },
     session: null,
     pendingOffline: null,
   };
@@ -152,7 +156,24 @@ export function completeItem(s: GameState): { isNew: boolean } {
 export function currentPrice(s: GameState): number {
   const c = s.current;
   if (!c) return 0;
-  return itemPrice(itemById(c.itemId), c.rarity, c.golden);
+  const base = itemPrice(itemById(c.itemId), c.rarity, c.golden);
+  return c.polish ? polishedPrice(base, c.polish) : base;
+}
+
+/** Price before polishing (the «Продать сразу» button). */
+export function basePrice(s: GameState): number {
+  const c = s.current;
+  return c ? itemPrice(itemById(c.itemId), c.rarity, c.golden) : 0;
+}
+
+/** Polishing result for the finished current item (0..1); only from item POLISH_FROM. Counts it once in stats. */
+export function setPolish(s: GameState, share: number): void {
+  const c = s.current;
+  if (!c || !c.done || !canPolish(c.n)) return;
+  const k = Math.min(1, Math.max(0, share));
+  if (!(k > 0)) return;
+  if (!c.polish) s.stats.polished++;
+  c.polish = k;
 }
 
 export function sellCurrent(s: GameState): number {

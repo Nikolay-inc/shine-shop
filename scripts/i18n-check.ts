@@ -139,6 +139,11 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     await page.click('#intro-ok');
     await sleep(300);
   }
+  // every card is checked: none may open later over the windows and the polish buttons below
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.data.profile.tipsSeen.push(...g.introIds().map((id: string) => `intro:${id}`));
+  });
   await openTab(page, 'profile');
   // reset confirmation (from the profile)
   await page.click('[data-action="reset"]');
@@ -162,6 +167,24 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   await page.waitForSelector('#sell-btn', { visible: true, timeout: 30_000 * T });
   await sleep(300);
   out.push(...(await audit(page, `${lang} before/after`)));
+  await page.click('#sell-btn');
+  await sleep(800);
+  // polishing from item #50 (the card was checked above): the choice, then the rag with a long price
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    void g.debugJump(50);
+  });
+  await page.waitForFunction(() => (window as any).__shine.state.current?.n === 50 && (window as any).__shine.debugInfo().phase === 'clean', { timeout: 30_000 * T });
+  await page.evaluate(() => (window as any).__shine.debugCleanAll());
+  await page.waitForSelector('#sell-now', { visible: true, timeout: 30_000 * T });
+  out.push(...(await audit(page, `${lang} polish choice`)));
+  await page.click('#polish-btn');
+  await sleep(300);
+  await page.evaluate(() => (window as any).__shine.ui.setPolish(0.87, 123456));
+  out.push(...(await audit(page, `${lang} polishing`)));
+  await page.click('#polish-done');
+  await page.waitForSelector('#sell-btn', { visible: true, timeout: 30_000 * T });
+  await sleep(300);
   await page.click('#sell-btn');
   await sleep(800);
   await page.close();

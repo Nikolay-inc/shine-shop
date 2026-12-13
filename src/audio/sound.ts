@@ -15,6 +15,8 @@ const VOICES: Record<string, ToolVoice> = {
   brush: { freq: 2600, range: 2200, q: 1.4, gain: 0.42, type: 'bandpass' },
   washer: { freq: 1200, range: 900, q: 0.45, gain: 0.5, type: 'bandpass' },
   laser: { freq: 5200, range: 2400, q: 4, gain: 0.16, type: 'bandpass', hum: 120 },
+  // polishing rag: soft, low cloth rubbing
+  rag: { freq: 480, range: 380, q: 0.6, gain: 0.34, type: 'lowpass' },
 };
 
 export class Sound {

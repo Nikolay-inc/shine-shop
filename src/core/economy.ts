@@ -1,6 +1,6 @@
 // Pure economy formulas. No Three.js, no DOM.
 import {
-  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, LAYERS, NO_REPEAT, OFFLINE_CAP_SECONDS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
+  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, LAYERS, NO_REPEAT, OFFLINE_CAP_SECONDS, POLISH_FROM, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
   type HelperDef, type IntroId, type ItemDef, type LayerDef, type LayerId, type RarityId, type ToolDef,
 } from './config';
 
@@ -81,8 +81,17 @@ export function specialAvailable(t: ToolDef, restored: number): boolean {
 
 /** Item number (1-based) on which an intro happens. */
 export function introFrom(id: IntroId): number {
-  return layerById(id).from;
+  return id === 'polish' ? POLISH_FROM : layerById(id).from;
 }
+
+/** Price with polishing: `share` 0..1 of the shine adds up to POLISH_MAX_BONUS (rounded to whole coins). */
+export function polishedPrice(price: number, share: number): number {
+  const k = Math.min(1, Math.max(0, Number.isFinite(share) ? share : 0));
+  return Math.round(price * (1 + POLISH_MAX_BONUS * k));
+}
+
+/** Is polishing offered on item number `n`? */
+export const canPolish = (n: number) => n >= POLISH_FROM;
 
 /** The item that introduces something new as item number `n` (it is shown then, whatever the random pick). */
 export function introItemAt(n: number): ItemDef | null {

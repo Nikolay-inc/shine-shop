@@ -1,5 +1,6 @@
 // Cleaning masks: two 512² canvas textures sampled by the dirt shader.
-//   mask 0: R = dust removed, G = rust removed;  mask 1: R = web removed, G = sticker removed, B = crack removed.
+//   mask 0: R = dust removed, G = rust removed, B = polished (3.4);  mask 1: R = web removed, G = sticker removed,
+//   B = crack removed.
 // Alpha is always 255 (putImageData with transparency would alter the values).
 // The brush is 3D: every surface texel within the tool radius of the touched point gets cleaned, so UV seams,
 // fragmented UV islands and nooks next to the touched surface behave naturally on any model.
@@ -13,6 +14,8 @@ import { inPlane, peelOrder, stickerLocal, type Crack, type Sticker } from './la
 const CLEAN_AT = 0.8;
 const NL = LAYERS.length;
 const CRACK = LAYERS.findIndex((l) => l.id === 'crack');
+/** A texel polished this much counts as fully shiny. */
+const POLISH_FULL = 0.7;
 
 function maskCanvas(size: number) {
   const canvas = document.createElement('canvas');
@@ -58,6 +61,8 @@ export class Cleaner {
   readonly optional = new Uint8Array(NL);
   /** Crack lines on this item. */
   cracks: Crack[] = [];
+  /** Polish 0..1 per texel (after the auto-finish, with the rag); empty until polishReset(). */
+  private polished = new Float32Array(0);
   progress = 0;
   /** Stickers on this item; `peeled[i]` — fully peeled. */
   stickers: Sticker[] = [];
@@ -120,6 +125,71 @@ export class Cleaner {
   restart() {
     const l = this.last;
     if (l) this.reset(l.raster, l.layers, l.amounts, l.stickers, l.cracks);
+  }
+
+  // ---------- polishing: the rag after the auto-finish ----------
+
+  /** Starts polishing this item: nothing polished yet. */
+  polishReset() {
+    const N = this.size * this.size;
+    if (this.polished.length !== N) this.polished = new Float32Array(N);
+    else this.polished.fill(0);
+    const d = this.masks[0].img.data;
+    for (let k = 0; k < N; k++) d[k * 4 + 2] = 0;
+    this.masks[0].dirty = true;
+  }
+
+  /** One rag dab at item-space (x, y, z): adds `rate` (0..1) of shine at the centre, soft edge. Hot path. */
+  polishDab(x: number, y: number, z: number, radius: number, rate: number) {
+    const r = this.raster;
+    const P = this.polished;
+    if (!r || !P.length || rate <= 0) return;
+    const pos = r.pos, start = r.cellStart, items = r.cellItems, img = this.masks[0].img.data;
+    const { min, cell, dim } = GRID;
+    const lo = (v: number) => Math.min(dim - 1, Math.max(0, Math.floor((v - radius - min) / cell)));
+    const hi = (v: number) => Math.min(dim - 1, Math.max(0, Math.floor((v + radius - min) / cell)));
+    const r2 = radius * radius;
+    const x0 = lo(x), x1 = hi(x), y0 = lo(y), y1 = hi(y), z0 = lo(z), z1 = hi(z);
+    let touched = false;
+    for (let cz = z0; cz <= z1; cz++) for (let cy = y0; cy <= y1; cy++) {
+      const row = (cz * dim + cy) * dim;
+      const end = start[row + x1 + 1];
+      for (let i = start[row + x0]; i < end; i++) {
+        const k = items[i];
+        const k3 = k * 3;
+        const dx = pos[k3] - x, dy = pos[k3 + 1] - y, dz = pos[k3 + 2] - z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= r2) continue;
+        const old = P[k];
+        if (old >= 1) continue;
+        const t = 1 - d2 / r2;
+        const nv = old + rate * (t < 0.5 ? t * 2 : 1);
+        P[k] = nv > 1 ? 1 : nv;
+        img[k * 4 + 2] = (P[k] * 255) | 0;
+        touched = true;
+      }
+    }
+    if (touched) this.masks[0].dirty = true;
+  }
+
+  /** Shine 0..1: polished share of the visible surface (a texel counts in full from POLISH_FULL). */
+  polishShare(): number {
+    const r = this.raster;
+    const P = this.polished;
+    if (!r || !P.length || !r.visibleCount) return 0;
+    const cov = r.covered;
+    let sum = 0;
+    for (let k = 0; k < cov.length; k++) if (cov[k] === 1) sum += P[k] >= POLISH_FULL ? 1 : P[k] / POLISH_FULL;
+    return sum / r.visibleCount;
+  }
+
+  /** Polishes everything (debug / e2e on slow software GL). */
+  polishAll() {
+    if (!this.polished.length) this.polishReset();
+    this.polished.fill(1);
+    const d = this.masks[0].img.data;
+    for (let k = 0; k < this.polished.length; k++) d[k * 4 + 2] = 255;
+    this.masks[0].dirty = true;
   }
 
   // ---------- cracks: the putty brush along the line ----------

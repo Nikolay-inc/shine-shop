@@ -1,5 +1,5 @@
 // Material patch: blends the clean material with the restoration layers using the cleaning masks.
-// Mask 0 (canvas): R = dust removed, G = rust removed. Dirt 0 (data): R = dust, G = rust.
+// Mask 0 (canvas): R = dust removed, G = rust removed, B = polished (3.4). Dirt 0 (data): R = dust, G = rust.
 // Mask 1 (canvas): R = web removed, G = sticker removed, B = crack removed. Dirt 1 (data): R = web, G = sticker, B = crack.
 // Stickers: the paper is drawn from the sticker atlas through each sticker's frame (uStk*), so its text stays sharp;
 // the sticker channel of mask 1 below PEELED = paper, from PEELED to 1 = the sticky trace being rubbed off.
@@ -21,6 +21,8 @@ export interface DirtUniforms {
   uStkN: { value: THREE.Vector3[] };
   uStkRow: { value: number[] };
   uStkCount: { value: number };
+  /** 1 = the clean surface looks dull until polished (items from POLISH_FROM); the polish is mask 0 B. */
+  uDull: { value: number };
   /** Soft glow of the mask-1 layers (web, sticker, crack) 0..1 — the new layer pulses at the item start. */
   uPulse2: { value: THREE.Vector3 };
 }
@@ -32,7 +34,7 @@ export function createDirtUniforms(): DirtUniforms {
   return {
     uMask: { value: null }, uDirt: { value: null }, uMask2: { value: null }, uDirt2: { value: null }, uGold: { value: 0 }, uShine: { value: 0 }, uSeed: { value: 0 },
     uStkTex: { value: null }, uStkC: { value: v3s() }, uStkU: { value: v3s() }, uStkV: { value: v3s() }, uStkN: { value: v3s() },
-    uStkRow: { value: [0, 0, 0] }, uStkCount: { value: 0 }, uPulse2: { value: new THREE.Vector3() },
+    uStkRow: { value: [0, 0, 0] }, uStkCount: { value: 0 }, uPulse2: { value: new THREE.Vector3() }, uDull: { value: 0 },
   };
 }
 
@@ -43,6 +45,7 @@ uniform sampler2D uMask2;
 uniform sampler2D uDirt2;
 uniform float uGold;
 uniform float uShine;
+uniform float uDull;
 uniform float uSeed;
 uniform sampler2D uStkTex;
 uniform vec3 uStkC[${MAX_STICKERS}];
@@ -113,6 +116,10 @@ float ssThreads = max(max(1.0 - smoothstep(0.0, 0.05, ssW1), 1.0 - smoothstep(0.
 float ssWeb = ssWebAmt * (0.2 + 0.8 * ssThreads);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.89, 0.86), ssWeb * 0.85);
 float ssDirty = max(max(ssRust, ssDust), max(ssWeb * 0.6, max(max(ssSticker, ssTrace * 0.5), ssCrack)));
+// polishing: a clean but dull surface (a touch darker, no highlights) until the rag brings the shine up
+float ssPol = ssMask.b;
+float ssDullK = uDull * (1.0 - ssPol) * (1.0 - ssDirty);
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(ssLum), 0.25 * ssDullK) * (1.0 - 0.14 * ssDullK);
 `;
 
 /** Converts any glTF/three material into a patched MeshStandardMaterial sharing `u`. */
@@ -150,10 +157,10 @@ export function patchMaterial(src: THREE.Material, u: DirtUniforms): THREE.MeshS
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\n' + NOISE)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + DIRT)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.93, ssDirty);')
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.0, ssDirty * 0.9);\nmetalnessFactor = mix(metalnessFactor, 1.0, uGold * 0.6);')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.86, 0.6) * uShine * (1.0 - ssDirty) * 0.5;\ntotalEmissiveRadiance += vec3(1.0, 0.85, 0.55) * (ssWebAmt * uPulse2.x + ssSticker * uPulse2.y + ssCrack * uPulse2.z) * 0.6;');
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.93, ssDirty);\nroughnessFactor = mix(roughnessFactor, max(roughnessFactor, 0.8), ssDullK);\nroughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.14), ssPol * uDull * (1.0 - ssDirty));')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.0, ssDirty * 0.9);\nmetalnessFactor = mix(metalnessFactor, 1.0, uGold * 0.6);\nmetalnessFactor = min(1.0, metalnessFactor + 0.3 * ssPol * step(0.4, metalnessFactor));')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.86, 0.6) * uShine * (1.0 - ssDirty) * 0.5;\ntotalEmissiveRadiance += vec3(1.0, 0.85, 0.55) * (ssWebAmt * uPulse2.x + ssSticker * uPulse2.y + ssCrack * uPulse2.z) * 0.6;\n// polished glint: a crisp highlight from the key light side, moving as the item turns\nfloat ssGl = pow(max(dot(normal, normalize(normalize(vec3(0.3, 0.4, 0.85)) + normalize(vViewPosition))), 0.0), 40.0);\ntotalEmissiveRadiance += vec3(1.0, 0.93, 0.8) * ssGl * ssMask.b * uDull * (1.0 - ssDirty) * 1.6;');
   };
-  m.customProgramCacheKey = () => 'shine-dirt-v4';
+  m.customProgramCacheKey = () => 'shine-dirt-v6';
   return m;
 }

@@ -10,7 +10,8 @@ export type LayerId = 'dust' | 'rust' | 'web' | 'sticker' | 'crack';
 /** What the player does to remove a layer (the hand hint shows it). */
 export type Gesture = 'rub' | 'swipe' | 'peel' | 'trace';
 /** Things introduced to the player one by one: the layers and the polishing step. */
-export type IntroId = LayerId;
+/** What an item can introduce: a layer, or polishing (an optional step after the auto-finish, not a layer). */
+export type IntroId = LayerId | 'polish';
 
 export interface LayerDef {
   id: LayerId;
@@ -121,7 +122,8 @@ export const ITEMS: ItemDef[] = [
   { id: 'metaljug', price: 63, layers: { dust: 0.8, crack: 2 }, intro: 'crack', unlockAt: 34, sizeCm: 29, shape: 'jug', model: 'metaljug', look: 'copper' },
   { id: 'kettle', price: 72, layers: { dust: 1.5, rust: 0.45, web: 0.15 }, unlockAt: 38, sizeCm: 37, shape: 'kettle', model: 'kettle', look: 'brass' },
   { id: 'horse', price: 82, layers: { dust: 1.3, crack: 2 }, unlockAt: 43, sizeCm: 22, shape: 'vase', model: 'horse', look: 'copper' },
-  { id: 'vase', price: 94, layers: { dust: 1.6, rust: 0.2, web: 0.2, sticker: 2 }, unlockAt: 48, sizeCm: 44, shape: 'vase', model: 'vase', look: 'ceramic' },
+  // #50: polishing for the first time (a light item: the glaze shows the shine well)
+  { id: 'vase', price: 94, layers: { dust: 0.8 }, intro: 'polish', unlockAt: 49, sizeCm: 44, shape: 'vase', model: 'vase', look: 'ceramic' },
   { id: 'lantern', price: 108, layers: { dust: 1.6, rust: 0.5, web: 0.2 }, unlockAt: 54, sizeCm: 29, shape: 'lantern', model: 'lantern', look: 'brass' },
   { id: 'camera', price: 124, layers: { dust: 1.7, rust: 0.45, sticker: 2, crack: 1 }, unlockAt: 60, sizeCm: 26, shape: 'camera', model: 'camera', look: 'brass' },
   { id: 'drill', price: 142, layers: { dust: 1.7, rust: 0.55, crack: 2 }, unlockAt: 67, sizeCm: 49, shape: 'wrench', model: 'drill', look: 'iron' },
@@ -130,6 +132,18 @@ export const ITEMS: ItemDef[] = [
   { id: 'oillamp', price: 212, layers: { dust: 1.8, rust: 0.5, web: 0.15, crack: 2 }, unlockAt: 90, sizeCm: 80, shape: 'lantern', model: 'oillamp', look: 'brass' },
   { id: 'chest', price: 245, layers: { dust: 1.9, rust: 0.5, web: 0.2, sticker: 3, crack: 3 }, unlockAt: 100, sizeCm: 96, shape: 'camera', model: 'chest', look: 'iron' },
 ];
+
+/**
+ * Polishing (3.4): an optional step after the auto-finish, from item number POLISH_FROM. The rag raises the shine
+ * 0..1 (share of the visible surface polished); the price grows linearly up to +POLISH_MAX_BONUS.
+ */
+export const POLISH_FROM = 50;
+export const POLISH_MAX_BONUS = 0.3;
+/** Seconds of rubbing for a full shine (the sim; the game measures the real surface). */
+export const POLISH_SECONDS = 8;
+/** In the sim the average player polishes this share of the items (from POLISH_FROM), to POLISH_SIM_SHARE. */
+export const POLISH_SIM_ITEMS = 0.5;
+export const POLISH_SIM_SHARE = 0.9;
 
 /** How many recent items are not repeated when choosing the next one. */
 export const NO_REPEAT = 3;

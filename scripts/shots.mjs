@@ -414,7 +414,29 @@ async function checkIntroCards(page, tag, safe) {
       for (let i = 0; i < d.length; i += 4 * 97) { const v = d[i] + d[i + 1] + d[i + 2]; sum += v; sum2 += v * v; n++; }
       return { frames: window.__shine.introPreview?.frames ?? 0, spread: Math.sqrt(sum2 / n - (sum / n) ** 2), hand: !!document.querySelector('#modal .intro-hand svg') };
     });
-    await sleep(500);
+    // the picture changes where the hand is (the mask and the hand use the same coordinates)
+    const near = await page.evaluate(async () => {
+      const c = document.querySelector('#modal .intro-anim canvas');
+      const pv = window.__shine.introPreview;
+      if (!c || !pv) return null;
+      const g = c.getContext('2d');
+      const grab = () => g.getImageData(0, 0, c.width, c.height).data;
+      const a = grab();
+      const h0 = pv.handAt();
+      await new Promise((r) => setTimeout(r, 250));
+      const b = grab();
+      const h1 = pv.handAt();
+      let sx = 0, sy = 0, n = 0;
+      for (let y = 0; y < c.height; y += 2) for (let x = 0; x < c.width; x += 2) {
+        const i = (y * c.width + x) * 4;
+        if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 40) { sx += x; sy += y; n++; }
+      }
+      if (n < 4) return { n };
+      const hx = (h0.x + h1.x) / 2, hy = (h0.y + h1.y) / 2;
+      return { n, off: Math.hypot(sx / n - hx, sy / n - hy) / c.width };
+    });
+    if (near && near.n >= 4 && near.off > 0.25) failures.push(`[${tag}] intro ${id}: the picture changes away from the hand (${(near.off * 100) | 0}% of the card)`);
+    await sleep(250);
     const b = await page.evaluate(() => window.__shine.introPreview?.frames ?? 0);
     if (!a) failures.push(`[${tag}] intro ${id}: no preview canvas`);
     else {
@@ -432,6 +454,108 @@ async function checkIntroCards(page, tag, safe) {
     const st = await page.evaluate(() => ({ open: window.__shine.ui.modalOpen, preview: !!window.__shine.introPreview }));
     if (st.open || st.preview) failures.push(`[${tag}] intro ${id}: card did not close (${JSON.stringify(st)})`);
   }
+}
+
+/**
+ * 3.4: polishing. Item #50 (the vase): after the auto-finish the «Новое» card, then «Отполировать» / «Продать сразу»;
+ * the rag raises the shine and the price (up to +30 %), the hand shows the rub and comes back after 8 s without shine;
+ * «Готово» sells at the polished price and logs polish_done with the percent; the stats screen counts it.
+ * The next item from #50 sold with «Продать сразу»: base price, no polish_done.
+ */
+async function checkPolish(page, tag) {
+  const label = `[${tag}] polish #50`;
+  void page.evaluate(() => window.__shine.debugJump(50));
+  await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean' && window.__shine.state.current?.n === 50, { timeout: 30000 * T });
+  let d = await info(page);
+  if (d.item !== 'vase') failures.push(`${label}: item ${d.item}, expected vase`);
+  if (d.dull !== 1) failures.push(`${label}: the clean surface is not dull before polishing`);
+  await page.evaluate(() => window.__shine.debugCleanAll());
+  await page.waitForSelector('#intro-ok', { visible: true, timeout: 30000 * T });
+  const text = await page.$eval('#modal .modal-text', (e) => e.innerHTML);
+  if ((text.match(/<b>/g) ?? []).length !== 1) failures.push(`${label}: card text needs one highlighted word: ${text}`);
+  await shot(page, `${tag}-polish-card.png`);
+  await page.click('#intro-ok');
+  await page.waitForSelector('#polish-btn', { visible: true, timeout: 10000 * T });
+  await sleep(300);
+  const choose = await page.evaluate(() => ({
+    sell: document.querySelector('#sell-now')?.textContent ?? '',
+    pulse: document.querySelector('#polish-btn')?.classList.contains('pulse'),
+    tools: getComputedStyle(document.querySelector('#tools')).visibility,
+    base: window.__shine.debugInfo().polish?.price,
+  }));
+  if (!choose.pulse) failures.push(`${label}: «Отполировать» is not highlighted the first time`);
+  if (!choose.sell.includes(String(choose.base))) failures.push(`${label}: «Продать сразу» does not show the price ${choose.base}: ${choose.sell}`);
+  if (choose.tools !== 'hidden') failures.push(`${label}: the tool palette shows over the polish buttons`);
+  await shot(page, `${tag}-polish-choose.png`);
+  await smallText(page, `${tag} polish choose`);
+  let bad = await brokenText(page, '#polish-bar .btn');
+  if (bad.length) failures.push(`${label}: ${bad.join('; ')}`);
+  await page.click('#polish-btn');
+  await sleep(500);
+  d = await info(page);
+  if (d.phase !== 'polish') failures.push(`${label}: phase ${d.phase} after «Отполировать»`);
+  if (d.hint?.gesture !== 'rub') failures.push(`${label}: no hand showing the rag (${JSON.stringify(d.hint)})`);
+  // rub with the rag
+  const rub = async (ms) => {
+    const c = await info(page);
+    await page.touchscreen.touchStart(c.x, c.y);
+    const t0 = Date.now();
+    for (let i = 0; Date.now() - t0 < ms; i++) await page.touchscreen.touchMove(c.x + Math.cos(i * 0.3) * c.r * 0.6, c.y + Math.sin(i * 0.39) * c.r * 0.7);
+    await page.touchscreen.touchEnd();
+    await sleep(300);
+  };
+  await rub(1500 * Math.min(T, 2));
+  d = await info(page);
+  if (d.hint) failures.push(`${label}: the hand stays while polishing`);
+  if (!(d.polish?.share > 0.02)) failures.push(`${label}: rubbing did not raise the shine (${JSON.stringify(d.polish)})`);
+  const t0 = Date.now();
+  try {
+    await page.waitForFunction(() => window.__shine.debugInfo().polish?.hand === true, { timeout: 20000 * T });
+    const waited = (Date.now() - t0) / 1000;
+    if (waited < 6.5) failures.push(`${label}: the hand came back after ${waited.toFixed(1)} s (expected 8 s without shine)`);
+  } catch {
+    failures.push(`${label}: no hand after 8 s without polishing`);
+  }
+  if (T === 1) await rub(5000);
+  else await page.evaluate(() => window.__shine.debugPolishAll());
+  await sleep(400);
+  const mid = await page.evaluate(() => ({ share: window.__shine.debugInfo().polish?.share ?? 1, done: document.querySelector('#polish-done')?.textContent ?? '', bar: document.querySelector('#progress-text')?.textContent ?? '' }));
+  if (!(mid.share > 0.5)) failures.push(`${label}: the shine is ${(mid.share * 100) | 0}% after rubbing all around`);
+  await shot(page, `${tag}-polish-rag.png`);
+  bad = await brokenText(page, '#polish-bar .btn, #item-info');
+  if (bad.length) failures.push(`${label}: ${bad.join('; ')}`);
+  if ((await info(page)).phase === 'polish') await page.click('#polish-done').catch(() => {}); // (full shine ends it by itself)
+  await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
+  const sold = await page.evaluate(() => {
+    const g = window.__shine;
+    const ev = g.log.events.filter((e) => e.type === 'polish_done');
+    return { ev: ev.at(-1)?.data, n: ev.length, price: g.state.current?.polish ? document.querySelector('#sell-btn')?.textContent ?? '' : '', polish: g.state.current?.polish ?? 0 };
+  });
+  if (sold.n !== 1 || !(sold.ev?.percent > 50) || sold.ev?.item !== 'vase') failures.push(`${label}: polish_done ${JSON.stringify(sold)}`);
+  const expect = Math.round(choose.base * (1 + 0.3 * sold.polish));
+  if (!sold.price.includes(String(expect))) failures.push(`${label}: sold at «${sold.price}», expected ${expect} (base ${choose.base}, shine ${sold.polish.toFixed(2)})`);
+  await page.click('#sell-btn');
+  await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 60000 * T });
+  // the stats screen counts it
+  await page.click('[data-tab="profile"]');
+  await sleep(400);
+  const stats = await page.$eval('#screen-body', (e) => e.textContent);
+  if (!/Отполировано\s*1/.test(stats)) failures.push(`${label}: the stats screen does not count the polished item`);
+  await page.click('[data-tab="workshop"]');
+  await sleep(300);
+  // the next item: «Продать сразу» sells at the base price, without polish_done; the hand never shows again
+  await page.evaluate(() => window.__shine.debugCleanAll());
+  await page.waitForSelector('#sell-now', { visible: true, timeout: 30000 * T });
+  if (await page.$('#modal .intro-anim')) failures.push(`${label}: the polish card shows a second time`);
+  const base2 = (await info(page)).polish?.price;
+  await page.click('#sell-now');
+  await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
+  const price2 = await page.$eval('#sell-btn', (e) => e.textContent);
+  if (!price2.includes(String(base2))) failures.push(`${label}: «Продать сразу» sold at «${price2}», expected ${base2}`);
+  const n2 = await page.evaluate(() => window.__shine.log.events.filter((e) => e.type === 'polish_done').length);
+  if (n2 !== 1) failures.push(`${label}: «Продать сразу» logged polish_done`);
+  await page.click('#sell-btn');
+  await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 60000 * T });
 }
 
 /**
@@ -907,7 +1031,8 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step('widget overlap checked (26 items)', true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked'); await checkLayerIntros(page, tag);
-    step('new layers checked (cobweb #12, sticker #20, crack #35)', true);
+    step('new layers checked (cobweb #12, sticker #20, crack #35)', true); await checkPolish(page, tag);
+    step('polishing checked (#50)', true);
     await page.click('[data-tab="collection"]');
     await sleep(400);
     await shot(page, `${tag}-08-album.png`);
