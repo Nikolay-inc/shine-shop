@@ -5,7 +5,9 @@
       "file": "watch.glb",
       "polyhaven": "pocket_watch",
       "url": "https://polyhaven.com/a/pocket_watch",
+      "license": "CC0",
       "bytes": 259092,
+      "tris": 7807,
       "dimsCm": [
         6,
         2,
@@ -16,7 +18,9 @@
       "file": "compass.glb",
       "polyhaven": "seadogs_compass",
       "url": "https://polyhaven.com/a/seadogs_compass",
+      "license": "CC0",
       "bytes": 501272,
+      "tris": 11645,
       "dimsCm": [
         8,
         15,
@@ -27,7 +31,9 @@
       "file": "magnifier.glb",
       "polyhaven": "magnifying_glass_01",
       "url": "https://polyhaven.com/a/magnifying_glass_01",
+      "license": "CC0",
       "bytes": 129800,
+      "tris": 7240,
       "dimsCm": [
         13,
         3,
@@ -38,7 +44,9 @@
       "file": "elephant.glb",
       "polyhaven": "carved_wooden_elephant",
       "url": "https://polyhaven.com/a/carved_wooden_elephant",
+      "license": "CC0",
       "bytes": 315940,
+      "tris": 2752,
       "dimsCm": [
         11,
         6,
@@ -49,7 +57,9 @@
       "file": "teaset.glb",
       "polyhaven": "tea_set_01",
       "url": "https://polyhaven.com/a/tea_set_01",
-      "bytes": 250548,
+      "license": "CC0",
+      "bytes": 300032,
+      "tris": 23574,
       "dimsCm": [
         92,
         48,
@@ -60,7 +70,9 @@
       "file": "pliers.glb",
       "polyhaven": "pliers",
       "url": "https://polyhaven.com/a/pliers",
+      "license": "CC0",
       "bytes": 275212,
+      "tris": 4540,
       "dimsCm": [
         6,
         2,
@@ -71,7 +83,9 @@
       "file": "brassvase.glb",
       "polyhaven": "brass_vase_04",
       "url": "https://polyhaven.com/a/brass_vase_04",
+      "license": "CC0",
       "bytes": 162132,
+      "tris": 2760,
       "dimsCm": [
         8,
         6,
@@ -82,7 +96,9 @@
       "file": "hammer.glb",
       "polyhaven": "cross_pein_hammer",
       "url": "https://polyhaven.com/a/cross_pein_hammer",
+      "license": "CC0",
       "bytes": 205052,
+      "tris": 2124,
       "dimsCm": [
         10,
         2,
@@ -93,7 +109,9 @@
       "file": "goblets.glb",
       "polyhaven": "brass_goblets",
       "url": "https://polyhaven.com/a/brass_goblets",
+      "license": "CC0",
       "bytes": 646688,
+      "tris": 9600,
       "dimsCm": [
         45,
         30,
@@ -104,7 +122,9 @@
       "file": "jug.glb",
       "polyhaven": "jug_01",
       "url": "https://polyhaven.com/a/jug_01",
+      "license": "CC0",
       "bytes": 112096,
+      "tris": 3538,
       "dimsCm": [
         28,
         17,
@@ -115,7 +135,9 @@
       "file": "oilcan.glb",
       "polyhaven": "small_oil_can_01",
       "url": "https://polyhaven.com/a/small_oil_can_01",
-      "bytes": 355452,
+      "license": "CC0",
+      "bytes": 350932,
+      "tris": 14398,
       "dimsCm": [
         27,
         10,
@@ -126,7 +148,9 @@
       "file": "wrench.glb",
       "polyhaven": "adjustable_wrench",
       "url": "https://polyhaven.com/a/adjustable_wrench",
+      "license": "CC0",
       "bytes": 446736,
+      "tris": 2695,
       "dimsCm": [
         7,
         3,
@@ -137,7 +161,9 @@
       "file": "binocular.glb",
       "polyhaven": "vintage_binocular",
       "url": "https://polyhaven.com/a/vintage_binocular",
-      "bytes": 452472,
+      "license": "CC0",
+      "bytes": 447896,
+      "tris": 14399,
       "dimsCm": [
         19,
         20,
@@ -148,7 +174,9 @@
       "file": "metaljug.glb",
       "polyhaven": "metal_jug",
       "url": "https://polyhaven.com/a/metal_jug",
+      "license": "CC0",
       "bytes": 181144,
+      "tris": 6040,
       "dimsCm": [
         20,
         20,
@@ -159,7 +187,9 @@
       "file": "kettle.glb",
       "polyhaven": "brass_pot_02",
       "url": "https://polyhaven.com/a/brass_pot_02",
+      "license": "CC0",
       "bytes": 127188,
+      "tris": 1672,
       "dimsCm": [
         37,
         30,
@@ -170,7 +200,9 @@
       "file": "horse.glb",
       "polyhaven": "horse_statue_01",
       "url": "https://polyhaven.com/a/horse_statue_01",
+      "license": "CC0",
       "bytes": 316120,
+      "tris": 14998,
       "dimsCm": [
         16,
         11,
@@ -181,7 +213,9 @@
       "file": "vase.glb",
       "polyhaven": "antique_ceramic_vase_01",
       "url": "https://polyhaven.com/a/antique_ceramic_vase_01",
+      "license": "CC0",
       "bytes": 180212,
+      "tris": 9408,
       "dimsCm": [
         26,
         26,
@@ -192,7 +226,9 @@
       "file": "lantern.glb",
       "polyhaven": "Lantern_01",
       "url": "https://polyhaven.com/a/Lantern_01",
-      "bytes": 422196,
+      "license": "CC0",
+      "bytes": 398192,
+      "tris": 14593,
       "dimsCm": [
         12,
         10,
@@ -203,7 +239,9 @@
       "file": "camera.glb",
       "polyhaven": "Camera_01",
       "url": "https://polyhaven.com/a/Camera_01",
-      "bytes": 864556,
+      "license": "CC0",
+      "bytes": 844932,
+      "tris": 12164,
       "dimsCm": [
         21,
         26,
@@ -214,7 +252,9 @@
       "file": "drill.glb",
       "polyhaven": "vintage_hand_drill",
       "url": "https://polyhaven.com/a/vintage_hand_drill",
+      "license": "CC0",
       "bytes": 610376,
+      "tris": 8338,
       "dimsCm": [
         12,
         14,
@@ -225,7 +265,9 @@
       "file": "microscope.glb",
       "polyhaven": "vintage_microscope",
       "url": "https://polyhaven.com/a/vintage_microscope",
-      "bytes": 344792,
+      "license": "CC0",
+      "bytes": 340780,
+      "tris": 14492,
       "dimsCm": [
         11,
         18,
@@ -236,7 +278,9 @@
       "file": "mantelclock.glb",
       "polyhaven": "mantel_clock_01",
       "url": "https://polyhaven.com/a/mantel_clock_01",
+      "license": "CC0",
       "bytes": 310980,
+      "tris": 12960,
       "dimsCm": [
         48,
         25,
@@ -247,7 +291,9 @@
       "file": "oillamp.glb",
       "polyhaven": "vintage_oil_lamp",
       "url": "https://polyhaven.com/a/vintage_oil_lamp",
+      "license": "CC0",
       "bytes": 283792,
+      "tris": 7208,
       "dimsCm": [
         22,
         22,
@@ -258,11 +304,455 @@
       "file": "chest.glb",
       "polyhaven": "treasure_chest",
       "url": "https://polyhaven.com/a/treasure_chest",
-      "bytes": 666016,
+      "license": "CC0",
+      "bytes": 600424,
+      "tris": 10586,
       "dimsCm": [
         96,
         52,
         62
+      ]
+    },
+    "wallclock": {
+      "file": "wallclock.glb",
+      "polyhaven": "wall_clock",
+      "url": "https://polyhaven.com/a/wall_clock",
+      "license": "CC0",
+      "bytes": 177628,
+      "tris": 3658,
+      "dimsCm": [
+        32,
+        5,
+        32
+      ]
+    },
+    "phoneclock": {
+      "file": "phoneclock.glb",
+      "polyhaven": "vintage_telephone_wall_clock",
+      "url": "https://polyhaven.com/a/vintage_telephone_wall_clock",
+      "license": "CC0",
+      "bytes": 444060,
+      "tris": 14398,
+      "dimsCm": [
+        34,
+        19,
+        50
+      ]
+    },
+    "spectacles": {
+      "file": "spectacles.glb",
+      "polyhaven": "round_spectacles",
+      "url": "https://polyhaven.com/a/round_spectacles",
+      "license": "CC0",
+      "bytes": 295940,
+      "tris": 11810,
+      "dimsCm": [
+        16,
+        15,
+        5
+      ]
+    },
+    "multimeter": {
+      "file": "multimeter.glb",
+      "polyhaven": "retro_multimeter",
+      "url": "https://polyhaven.com/a/retro_multimeter",
+      "license": "CC0",
+      "bytes": 190724,
+      "tris": 8948,
+      "dimsCm": [
+        22,
+        20,
+        28
+      ]
+    },
+    "videocam": {
+      "file": "videocam.glb",
+      "polyhaven": "vintage_video_camera",
+      "url": "https://polyhaven.com/a/vintage_video_camera",
+      "license": "CC0",
+      "bytes": 416768,
+      "tris": 14398,
+      "dimsCm": [
+        7,
+        13,
+        14
+      ]
+    },
+    "cassette": {
+      "file": "cassette.glb",
+      "polyhaven": "cassette_player",
+      "url": "https://polyhaven.com/a/cassette_player",
+      "license": "CC0",
+      "bytes": 366252,
+      "tris": 4830,
+      "dimsCm": [
+        13,
+        5,
+        24
+      ]
+    },
+    "instrument": {
+      "file": "instrument.glb",
+      "polyhaven": "vintage_spacecraft_instrument",
+      "url": "https://polyhaven.com/a/vintage_spacecraft_instrument",
+      "license": "CC0",
+      "bytes": 412796,
+      "tris": 13279,
+      "dimsCm": [
+        41,
+        20,
+        27
+      ]
+    },
+    "enamelpot": {
+      "file": "enamelpot.glb",
+      "polyhaven": "pot_enamel_01",
+      "url": "https://polyhaven.com/a/pot_enamel_01",
+      "license": "CC0",
+      "bytes": 201924,
+      "tris": 11416,
+      "dimsCm": [
+        26,
+        18,
+        18
+      ]
+    },
+    "woodplate": {
+      "file": "woodplate.glb",
+      "polyhaven": "carved_wooden_plate",
+      "url": "https://polyhaven.com/a/carved_wooden_plate",
+      "license": "CC0",
+      "bytes": 163600,
+      "tris": 2112,
+      "dimsCm": [
+        27,
+        27,
+        4
+      ]
+    },
+    "woodbowl": {
+      "file": "woodbowl.glb",
+      "polyhaven": "wooden_bowl_02",
+      "url": "https://polyhaven.com/a/wooden_bowl_02",
+      "license": "CC0",
+      "bytes": 420364,
+      "tris": 4666,
+      "dimsCm": [
+        13,
+        12,
+        7
+      ]
+    },
+    "elkettle": {
+      "file": "elkettle.glb",
+      "polyhaven": "vintage_electric_kettle",
+      "url": "https://polyhaven.com/a/vintage_electric_kettle",
+      "license": "CC0",
+      "bytes": 431696,
+      "tris": 14399,
+      "dimsCm": [
+        32,
+        25,
+        30
+      ]
+    },
+    "brasspan": {
+      "file": "brasspan.glb",
+      "polyhaven": "brass_pan_01",
+      "url": "https://polyhaven.com/a/brass_pan_01",
+      "license": "CC0",
+      "bytes": 184076,
+      "tris": 4340,
+      "dimsCm": [
+        19,
+        45,
+        5
+      ]
+    },
+    "handplane": {
+      "file": "handplane.glb",
+      "polyhaven": "hand_plane_no4",
+      "url": "https://polyhaven.com/a/hand_plane_no4",
+      "license": "CC0",
+      "bytes": 415604,
+      "tris": 8220,
+      "dimsCm": [
+        33,
+        8,
+        20
+      ]
+    },
+    "hacksaw": {
+      "file": "hacksaw.glb",
+      "polyhaven": "rusted_hacksaw",
+      "url": "https://polyhaven.com/a/rusted_hacksaw",
+      "license": "CC0",
+      "bytes": 325952,
+      "tris": 6546,
+      "dimsCm": [
+        50,
+        3,
+        11
+      ]
+    },
+    "blowtorch": {
+      "file": "blowtorch.glb",
+      "polyhaven": "brass_blowtorch",
+      "url": "https://polyhaven.com/a/brass_blowtorch",
+      "license": "CC0",
+      "bytes": 351068,
+      "tris": 11750,
+      "dimsCm": [
+        13,
+        26,
+        21
+      ]
+    },
+    "hatchet": {
+      "file": "hatchet.glb",
+      "polyhaven": "hatchet",
+      "url": "https://polyhaven.com/a/hatchet",
+      "license": "CC0",
+      "bytes": 253296,
+      "tris": 5250,
+      "dimsCm": [
+        3,
+        10,
+        29
+      ]
+    },
+    "toolbox": {
+      "file": "toolbox.glb",
+      "polyhaven": "metal_toolbox",
+      "url": "https://polyhaven.com/a/metal_toolbox",
+      "license": "CC0",
+      "bytes": 460056,
+      "tris": 14228,
+      "dimsCm": [
+        40,
+        29,
+        35
+      ]
+    },
+    "tape": {
+      "file": "tape.glb",
+      "polyhaven": "measuring_tape_01",
+      "url": "https://polyhaven.com/a/measuring_tape_01",
+      "license": "CC0",
+      "bytes": 176128,
+      "tris": 2868,
+      "dimsCm": [
+        4,
+        17,
+        7
+      ]
+    },
+    "mousetrap": {
+      "file": "mousetrap.glb",
+      "polyhaven": "mousetrap",
+      "url": "https://polyhaven.com/a/mousetrap",
+      "license": "CC0",
+      "bytes": 347136,
+      "tris": 5136,
+      "dimsCm": [
+        5,
+        10,
+        2
+      ]
+    },
+    "woodlantern": {
+      "file": "woodlantern.glb",
+      "polyhaven": "wooden_lantern_01",
+      "url": "https://polyhaven.com/a/wooden_lantern_01",
+      "license": "CC0",
+      "bytes": 480940,
+      "tris": 8321,
+      "dimsCm": [
+        22,
+        23,
+        53
+      ]
+    },
+    "bucket": {
+      "file": "bucket.glb",
+      "polyhaven": "wooden_bucket_01",
+      "url": "https://polyhaven.com/a/wooden_bucket_01",
+      "license": "CC0",
+      "bytes": 321364,
+      "tris": 5116,
+      "dimsCm": [
+        37,
+        34,
+        55
+      ]
+    },
+    "signallamp": {
+      "file": "signallamp.glb",
+      "polyhaven": "signal_flashlight",
+      "url": "https://polyhaven.com/a/signal_flashlight",
+      "license": "CC0",
+      "bytes": 324708,
+      "tris": 9730,
+      "dimsCm": [
+        7,
+        4,
+        15
+      ]
+    },
+    "searchlight": {
+      "file": "searchlight.glb",
+      "polyhaven": "portable_searchlight",
+      "url": "https://polyhaven.com/a/portable_searchlight",
+      "license": "CC0",
+      "bytes": 262360,
+      "tris": 14398,
+      "dimsCm": [
+        17,
+        25,
+        19
+      ]
+    },
+    "megaphone": {
+      "file": "megaphone.glb",
+      "polyhaven": "Megaphone_01",
+      "url": "https://polyhaven.com/a/Megaphone_01",
+      "license": "CC0",
+      "bytes": 257996,
+      "tris": 14399,
+      "dimsCm": [
+        37,
+        23,
+        30
+      ]
+    },
+    "dagger": {
+      "file": "dagger.glb",
+      "polyhaven": "ornate_medieval_dagger",
+      "url": "https://polyhaven.com/a/ornate_medieval_dagger",
+      "license": "CC0",
+      "bytes": 377628,
+      "tris": 6290,
+      "dimsCm": [
+        12,
+        2,
+        35
+      ]
+    },
+    "fishknife": {
+      "file": "fishknife.glb",
+      "polyhaven": "fish_knife",
+      "url": "https://polyhaven.com/a/fish_knife",
+      "license": "CC0",
+      "bytes": 493044,
+      "tris": 2736,
+      "dimsCm": [
+        3,
+        2,
+        22
+      ]
+    },
+    "hat": {
+      "file": "hat.glb",
+      "polyhaven": "fishermans_hat",
+      "url": "https://polyhaven.com/a/fishermans_hat",
+      "license": "CC0",
+      "bytes": 381100,
+      "tris": 10304,
+      "dimsCm": [
+        32,
+        35,
+        12
+      ]
+    },
+    "candlestick": {
+      "file": "candlestick.glb",
+      "polyhaven": "wooden_candlestick",
+      "url": "https://polyhaven.com/a/wooden_candlestick",
+      "license": "CC0",
+      "bytes": 515672,
+      "tris": 14393,
+      "dimsCm": [
+        10,
+        10,
+        22
+      ]
+    },
+    "frame": {
+      "file": "frame.glb",
+      "polyhaven": "standing_picture_frame_01",
+      "url": "https://polyhaven.com/a/standing_picture_frame_01",
+      "license": "CC0",
+      "bytes": 142992,
+      "tris": 1634,
+      "dimsCm": [
+        20,
+        10,
+        25
+      ]
+    },
+    "ceramicvase": {
+      "file": "ceramicvase.glb",
+      "polyhaven": "ceramic_vase_01",
+      "url": "https://polyhaven.com/a/ceramic_vase_01",
+      "license": "CC0",
+      "bytes": 104256,
+      "tris": 10296,
+      "dimsCm": [
+        20,
+        21,
+        40
+      ]
+    },
+    "sungka": {
+      "file": "sungka.glb",
+      "polyhaven": "sungka_board",
+      "url": "https://polyhaven.com/a/sungka_board",
+      "license": "CC0",
+      "bytes": 149332,
+      "tris": 7304,
+      "dimsCm": [
+        14,
+        60,
+        4
+      ]
+    },
+    "bust": {
+      "file": "bust.glb",
+      "polyhaven": "marble_bust_01",
+      "url": "https://polyhaven.com/a/marble_bust_01",
+      "license": "CC0",
+      "bytes": 341764,
+      "tris": 14398,
+      "dimsCm": [
+        27,
+        30,
+        51
+      ]
+    },
+    "horsehead": {
+      "file": "horsehead.glb",
+      "polyhaven": "horse_head",
+      "url": "https://polyhaven.com/a/horse_head",
+      "license": "CC0",
+      "bytes": 238672,
+      "tris": 12068,
+      "dimsCm": [
+        21,
+        33,
+        42
+      ]
+    },
+    "ukulele": {
+      "file": "ukulele.glb",
+      "polyhaven": "Ukulele_01",
+      "url": "https://polyhaven.com/a/Ukulele_01",
+      "license": "CC0",
+      "bytes": 323288,
+      "tris": 8912,
+      "dimsCm": [
+        18,
+        5,
+        53
       ]
     }
   }

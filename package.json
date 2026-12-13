@@ -13,7 +13,8 @@
     "models": "node scripts/fetch-models.mjs",
     "e2e": "node scripts/e2e.mjs",
     "shots": "node scripts/shots.mjs",
-    "i18n-check": "tsx scripts/i18n-check.ts"
+    "i18n-check": "tsx scripts/i18n-check.ts",
+    "weight": "tsx scripts/weight.ts"
   },
   "dependencies": {
     "three": "^0.170.0",

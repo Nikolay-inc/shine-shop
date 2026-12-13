@@ -131,6 +131,41 @@ export const ITEMS: ItemDef[] = [
   { id: 'mantelclock', price: 185, layers: { dust: 1.8, rust: 0.4, web: 0.15, sticker: 3 }, unlockAt: 82, sizeCm: 48, shape: 'camera', model: 'mantelclock', look: 'brass' },
   { id: 'oillamp', price: 212, layers: { dust: 1.8, rust: 0.5, web: 0.15, crack: 2 }, unlockAt: 90, sizeCm: 80, shape: 'lantern', model: 'oillamp', look: 'brass' },
   { id: 'chest', price: 245, layers: { dust: 1.9, rust: 0.5, web: 0.2, sticker: 3, crack: 3 }, unlockAt: 100, sizeCm: 96, shape: 'camera', model: 'chest', look: 'iron' },
+  // stage 4.1: 34 more (Poly Haven, docs/models.md); prices and unlockAt are provisional until the 4.3 curve
+  { id: 'wallclock', price: 262, layers: { dust: 1.6, web: 0.2, sticker: 1 }, unlockAt: 106, sizeCm: 32, shape: 'watch', model: 'wallclock', look: 'brass' },
+  { id: 'woodplate', price: 279, layers: { dust: 1.5, crack: 2 }, unlockAt: 112, sizeCm: 27, shape: 'coin', model: 'woodplate', look: 'clay' },
+  { id: 'tape', price: 297, layers: { dust: 1.6, rust: 0.5, sticker: 1 }, unlockAt: 118, sizeCm: 17, shape: 'watch', model: 'tape', look: 'iron' },
+  { id: 'woodlantern', price: 316, layers: { dust: 1.7, rust: 0.45, web: 0.25 }, unlockAt: 124, sizeCm: 53, shape: 'lantern', model: 'woodlantern', look: 'iron' },
+  { id: 'candlestick', price: 337, layers: { dust: 1.6, web: 0.2, crack: 1 }, unlockAt: 130, sizeCm: 22, shape: 'vase', model: 'candlestick', look: 'clay' },
+  { id: 'spectacles', price: 359, layers: { dust: 1.5, rust: 0.3 }, unlockAt: 136, sizeCm: 16, shape: 'key', model: 'spectacles', look: 'silver' },
+  { id: 'enamelpot', price: 382, layers: { dust: 1.7, rust: 0.35, sticker: 2, crack: 1 }, unlockAt: 142, sizeCm: 26, shape: 'kettle', model: 'enamelpot', look: 'ceramic' },
+  { id: 'handplane', price: 407, layers: { dust: 1.8, rust: 0.55, web: 0.15 }, unlockAt: 148, sizeCm: 33, shape: 'wrench', model: 'handplane', look: 'iron' },
+  { id: 'signallamp', price: 434, layers: { dust: 1.7, rust: 0.5, sticker: 1 }, unlockAt: 154, sizeCm: 15, shape: 'lantern', model: 'signallamp', look: 'iron' },
+  { id: 'frame', price: 462, layers: { dust: 1.7, web: 0.2, sticker: 2 }, unlockAt: 160, sizeCm: 25, shape: 'camera', model: 'frame', look: 'brass' },
+  { id: 'cassette', price: 492, layers: { dust: 1.8, sticker: 3 }, unlockAt: 166, sizeCm: 24, shape: 'camera', model: 'cassette', look: 'iron' },
+  { id: 'woodbowl', price: 524, layers: { dust: 1.7, web: 0.2, crack: 2 }, unlockAt: 172, sizeCm: 13, shape: 'cup', model: 'woodbowl', look: 'clay' },
+  { id: 'hacksaw', price: 558, layers: { dust: 1.7, rust: 0.6 }, unlockAt: 178, sizeCm: 50, shape: 'wrench', model: 'hacksaw', look: 'iron' },
+  { id: 'bucket', price: 594, layers: { dust: 1.9, web: 0.25, crack: 2 }, unlockAt: 184, sizeCm: 55, shape: 'jug', model: 'bucket', look: 'clay' },
+  { id: 'ceramicvase', price: 633, layers: { dust: 1.7, sticker: 2, crack: 2 }, unlockAt: 190, sizeCm: 40, shape: 'vase', model: 'ceramicvase', look: 'ceramic' },
+  { id: 'multimeter', price: 674, layers: { dust: 1.8, rust: 0.35, sticker: 2 }, unlockAt: 196, sizeCm: 28, shape: 'camera', model: 'multimeter', look: 'iron' },
+  { id: 'brasspan', price: 718, layers: { dust: 1.8, rust: 0.5 }, unlockAt: 202, sizeCm: 45, shape: 'cup', model: 'brasspan', look: 'brass' },
+  { id: 'hatchet', price: 764, layers: { dust: 1.8, rust: 0.6, web: 0.15 }, unlockAt: 208, sizeCm: 29, shape: 'wrench', model: 'hatchet', look: 'iron' },
+  { id: 'fishknife', price: 814, layers: { dust: 1.7, rust: 0.5, sticker: 1 }, unlockAt: 214, sizeCm: 22, shape: 'key', model: 'fishknife', look: 'silver' },
+  { id: 'horsehead', price: 867, layers: { dust: 1.8, web: 0.2, crack: 2 }, unlockAt: 220, sizeCm: 42, shape: 'vase', model: 'horsehead', look: 'clay' },
+  { id: 'videocam', price: 923, layers: { dust: 1.8, rust: 0.3, sticker: 2 }, unlockAt: 226, sizeCm: 14, shape: 'camera', model: 'videocam', look: 'iron' },
+  { id: 'elkettle', price: 983, layers: { dust: 1.8, rust: 0.4, sticker: 2 }, unlockAt: 232, sizeCm: 32, shape: 'kettle', model: 'elkettle', look: 'silver' },
+  { id: 'mousetrap', price: 1047, layers: { dust: 1.8, rust: 0.4, web: 0.3 }, unlockAt: 238, sizeCm: 10, shape: 'key', model: 'mousetrap', look: 'clay' },
+  { id: 'dagger', price: 1115, layers: { dust: 1.8, rust: 0.55, crack: 1 }, unlockAt: 244, sizeCm: 35, shape: 'key', model: 'dagger', look: 'silver' },
+  { id: 'sungka', price: 1188, layers: { dust: 1.9, web: 0.2, crack: 2 }, unlockAt: 250, sizeCm: 60, shape: 'camera', model: 'sungka', look: 'clay' },
+  { id: 'instrument', price: 1265, layers: { dust: 1.9, rust: 0.45, sticker: 3 }, unlockAt: 256, sizeCm: 41, shape: 'camera', model: 'instrument', look: 'iron' },
+  { id: 'blowtorch', price: 1347, layers: { dust: 1.9, rust: 0.5, sticker: 1 }, unlockAt: 262, sizeCm: 26, shape: 'kettle', model: 'blowtorch', look: 'brass' },
+  { id: 'searchlight', price: 1435, layers: { dust: 1.9, rust: 0.5, web: 0.2 }, unlockAt: 268, sizeCm: 25, shape: 'lantern', model: 'searchlight', look: 'iron' },
+  { id: 'bust', price: 1528, layers: { dust: 1.9, web: 0.2, crack: 3 }, unlockAt: 274, sizeCm: 51, shape: 'vase', model: 'bust', look: 'porcelain' },
+  { id: 'phoneclock', price: 1627, layers: { dust: 1.9, rust: 0.4, web: 0.2, sticker: 2 }, unlockAt: 280, sizeCm: 50, shape: 'camera', model: 'phoneclock', look: 'brass' },
+  { id: 'toolbox', price: 1733, layers: { dust: 1.9, rust: 0.6, sticker: 3 }, unlockAt: 286, sizeCm: 40, shape: 'camera', model: 'toolbox', look: 'iron' },
+  { id: 'hat', price: 1846, layers: { dust: 2.0, web: 0.3, sticker: 1 }, unlockAt: 292, sizeCm: 35, shape: 'cup', model: 'hat', look: 'clay' },
+  { id: 'ukulele', price: 1966, layers: { dust: 1.9, web: 0.25, sticker: 2, crack: 2 }, unlockAt: 298, sizeCm: 53, shape: 'key', model: 'ukulele', look: 'clay' },
+  { id: 'megaphone', price: 2093, layers: { dust: 2.0, rust: 0.5, sticker: 2, crack: 1 }, unlockAt: 304, sizeCm: 37, shape: 'lantern', model: 'megaphone', look: 'iron' },
 ];
 
 /**
@@ -138,6 +173,9 @@ export const ITEMS: ItemDef[] = [
  * 0..1 (share of the visible surface polished); the price grows linearly up to +POLISH_MAX_BONUS.
  */
 export const POLISH_FROM = 50;
+
+/** Models loaded ahead of time (4.1): at the start only the first 8 items, the rest as they open. */
+export const PRELOAD_ITEMS = 8;
 export const POLISH_MAX_BONUS = 0.3;
 /** Seconds of rubbing for a full shine (the sim; the game measures the real surface). */
 export const POLISH_SECONDS = 8;

@@ -1,6 +1,6 @@
 // Pure economy formulas. No Three.js, no DOM.
 import {
-  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, LAYERS, NO_REPEAT, OFFLINE_CAP_SECONDS, POLISH_FROM, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
+  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, LAYERS, NO_REPEAT, OFFLINE_CAP_SECONDS, POLISH_FROM, PRELOAD_ITEMS, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
   type HelperDef, type IntroId, type ItemDef, type LayerDef, type LayerId, type RarityId, type ToolDef,
 } from './config';
 
@@ -88,6 +88,18 @@ export function introFrom(id: IntroId): number {
 export function polishedPrice(price: number, share: number): number {
   const k = Math.min(1, Math.max(0, Number.isFinite(share) ? share : 0));
   return Math.round(price * (1 + POLISH_MAX_BONUS * k));
+}
+
+/**
+ * Items whose models are worth having loaded (4.1): the newest unlocked and the next to unlock, `n` in all, in
+ * unlock order. At the start that is the first PRELOAD_ITEMS items; the rest load as they open.
+ */
+export function preloadItems(restored: number, n = PRELOAD_ITEMS): ItemDef[] {
+  const byUnlock = [...ITEMS].sort((a, b) => a.unlockAt - b.unlockAt);
+  const next = byUnlock.findIndex((i) => i.unlockAt > restored);
+  const end = next < 0 ? byUnlock.length : next;
+  const from = Math.max(0, Math.min(end - Math.ceil(n / 2), byUnlock.length - n));
+  return byUnlock.slice(from, from + n);
 }
 
 /** Is polishing offered on item number `n`? */

@@ -381,7 +381,7 @@ async function checkTabs(page, tag, safe) {
   if (selected.join() !== 'profile') failures.push(`[${tag}] tab selection did not follow (${selected})`);
   await page.click('[data-tab="collection"]');
   await sleep(300);
-  if ((await page.$$eval('#screen-body .acard', (l) => l.length)) !== 26) failures.push(`[${tag}] collection tab does not show 26 cards`);
+  { const n = await page.$$eval('#screen-body .acard', (l) => l.length), all = await page.evaluate(() => window.__shine.debugItemIds().length); if (n !== all) failures.push(`[${tag}] collection tab shows ${n} cards of ${all}`); }
   await page.click('[data-tab="profile"]');
   await sleep(300);
   if (!(await page.$('#screen-body table.stats')) || !(await page.$('#screen-body [data-action="reset"]'))) failures.push(`[${tag}] profile tab has no statistics / reset`);
@@ -955,11 +955,20 @@ async function run(browser, vw, vh, tag, full, safe = false) {
       sessionStorage.setItem('__shots', '1');
     }
   });
+  // 4.1 lazy loading: at the start only the models of the first 8 items are fetched
+  const glbs = new Set();
+  page.on('request', (r) => r.url().endsWith('.glb') && glbs.add(r.url().split('/').pop().replace('.glb', '')));
   step(`${tag}: open`);
   await page.goto(safe ? `${URL_}${URL_.includes('?') ? '&' : '?'}safe=${SAFE.top},${SAFE.bottom}` : URL_, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60000 * T });
   step(`${tag}: first item ready`, true);
   await sleep(900);
+  {
+    const allowed = new Set(await page.evaluate(() => window.__shine.debugPreloadModels()));
+    const extra = [...glbs].filter((k) => !allowed.has(k));
+    if (allowed.size > 8) failures.push(`[${tag}] ${allowed.size} models to preload at the start (≤ 8)`);
+    if (extra.length) failures.push(`[${tag}] models fetched at the start beyond the first 8 items: ${extra.join(', ')}`);
+  }
   await smallText(page, `${tag} hud`);
   if (safe) await checkSafeArea(page, `${tag} hud`);
   await shot(page, `${tag}-01-first-run.png`);
@@ -1029,7 +1038,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('time/sessions checked'); await checkSheetsAndQuality(page);
     step('sheets/quality checked', true); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkIntroCards(page, tag, false);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
-    step('widget overlap checked (26 items)', true); report.uvItems = (await checkUvMask(page)).length;
+    step(`widget overlap checked (${report.itemsCheckedForOverlap} items)`, true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked'); await checkLayerIntros(page, tag);
     step('new layers checked (cobweb #12, sticker #20, crack #35)', true); await checkPolish(page, tag);
     step('polishing checked (#50)', true);

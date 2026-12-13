@@ -5,7 +5,7 @@ import {
   addPendingOffline, collectPendingOffline, completeItem, currentPrice, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
-  introKey, introTip, layerById, needsIntro, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
+  introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { Ui, type TabId, type UiActions } from '../ui/ui';
@@ -272,7 +272,7 @@ export class Game {
     this.phase = 'clean';
     await this.introduceNew(def);
     // warm up upcoming models in the background
-    for (const it of ITEMS) if (it.unlockAt <= this.state.restored + 8) this.factory.preload(it);
+    for (const it of preloadItems(this.state.restored)) this.factory.preload(it);
   }
 
   /**
@@ -714,6 +714,12 @@ export class Game {
   /** e2e: screen points (canvas px) along the visible rest of a crack (where the hand leads); [] if none. */
   debugCrack(): { x: number; y: number }[] {
     return this.visibleCrackPx();
+  }
+
+  /** e2e (4.1): model keys the game may fetch now — the preload window and the item on the stand. */
+  debugPreloadModels(): string[] {
+    const cur = this.state.current ? itemById(this.state.current.itemId) : null;
+    return [...new Set([...preloadItems(this.state.restored), ...(cur ? [cur] : [])].map((i) => i.model).filter((m): m is string => !!m))];
   }
 
   /** e2e on slow software GL: full shine at once (then «Готово» sells it). */
