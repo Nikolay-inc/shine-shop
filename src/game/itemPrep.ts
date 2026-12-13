@@ -30,6 +30,8 @@ export interface Raster {
   pos: Float32Array;
   /** 0 = empty, 1 = visible surface, 2 = hidden surface. */
   covered: Uint8Array;
+  /** Unit surface normal per texel (xyz, from the vertex normals): the brush skips the other side of a thin wall (Б18). */
+  nrm?: Float32Array;
   /** Spatial hash (CSR): texels per grid cell, for the 3D brush. */
   cellStart: Int32Array;
   cellItems: Int32Array;
@@ -372,6 +374,34 @@ function isGlassMat(m: THREE.Material) {
   return (s.transmission ?? 0) > 0 || (m.transparent && m.opacity < 0.95) || /glass/i.test(m.name);
 }
 
+const triA = new THREE.Vector3();
+const triB = new THREE.Vector3();
+const triC = new THREE.Vector3();
+const nA = new THREE.Vector3();
+const nB = new THREE.Vector3();
+const nC = new THREE.Vector3();
+const bary = new THREE.Vector3();
+
+/**
+ * Unit vertex normal interpolated at item-space point `p` on triangle (a, b, c), (0, 0, 0) if there is none: the
+ * same normals the raster stores, so the brush facing test (Б18) compares like with like — three's
+ * `intersection.normal` is turned towards the ray, which would break on models with inward normals.
+ */
+export function surfaceNormal(geo: THREE.BufferGeometry, a: number, b: number, c: number, p: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  const P = geo.getAttribute('position');
+  const N = geo.getAttribute('normal');
+  if (!N) return out.set(0, 0, 0);
+  triA.fromBufferAttribute(P, a);
+  triB.fromBufferAttribute(P, b);
+  triC.fromBufferAttribute(P, c);
+  if (!THREE.Triangle.getBarycoord(p, triA, triB, triC, bary)) bary.set(1 / 3, 1 / 3, 1 / 3);
+  nA.fromBufferAttribute(N, a).multiplyScalar(bary.x);
+  nB.fromBufferAttribute(N, b).multiplyScalar(bary.y);
+  nC.fromBufferAttribute(N, c).multiplyScalar(bary.z);
+  out.copy(nA).add(nB).add(nC);
+  return out.lengthSq() > 1e-12 ? out.normalize() : out.set(0, 0, 0);
+}
+
 /** Rasterizes all triangles in maskUv space into MASK² texels with item-space positions and normals. */
 function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[], renderer?: THREE.WebGLRenderer): Raster {
   const S = MASK;
@@ -444,6 +474,12 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
   const visDirs = vis ? vis.dirs : covered.map((c) => (c ? VIS_DIRS / 2 : 0));
   if (vis) for (let k = 0; k < N; k++) if (covered[k] && !vis.seen[k]) covered[k] = 2;
 
+  for (let k = 0; k < N; k++) {
+    if (!covered[k]) continue;
+    const l = Math.hypot(nrm[k * 3], nrm[k * 3 + 1], nrm[k * 3 + 2]);
+    if (l > 0) for (let j = 0; j < 3; j++) nrm[k * 3 + j] /= l;
+  }
+
   // low-res representatives (first visible texel per LOW² block) + their normals
   const B = S / LOW;
   const low = new Int32Array(LOW * LOW).fill(-1);
@@ -460,10 +496,9 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
       const b = by * LOW + bx;
       low[b] = rep;
       lowCount++;
-      const l = Math.hypot(nrm[rep * 3], nrm[rep * 3 + 1], nrm[rep * 3 + 2]) || 1;
-      lowNrm[b * 3] = nrm[rep * 3] / l;
-      lowNrm[b * 3 + 1] = nrm[rep * 3 + 1] / l;
-      lowNrm[b * 3 + 2] = nrm[rep * 3 + 2] / l;
+      lowNrm[b * 3] = nrm[rep * 3];
+      lowNrm[b * 3 + 1] = nrm[rep * 3 + 1];
+      lowNrm[b * 3 + 2] = nrm[rep * 3 + 2];
     }
   }
   let visibleCount = 0, coveredCount = 0, overlapCount = 0;
@@ -492,7 +527,7 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
   const fill = count.slice(0, cells);
   const cellItems = new Int32Array(total);
   for (let k = 0; k < N; k++) if (covered[k]) cellItems[fill[cellOf(k)]++] = k;
-  return { size: S, pos, covered, cellStart, cellItems, low, lowNrm, lowCount, visibleCount, coveredCount, overlapCount, overlap, visDirs, visTotal: VIS_DIRS };
+  return { size: S, pos, covered, nrm, cellStart, cellItems, low, lowNrm, lowCount, visibleCount, coveredCount, overlapCount, overlap, visDirs, visTotal: VIS_DIRS };
 }
 
 const VIS_DIRS = 40;

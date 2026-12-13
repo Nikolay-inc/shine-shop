@@ -1,12 +1,14 @@
 // Three.js stage: workshop backdrop, pedestal, warm light with soft shadows, the item pivot, picking.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { PreparedItem } from './itemPrep';
+import { surfaceNormal, type PreparedItem } from './itemPrep';
 
 export interface Hit {
   /** Hit point in item space (unit-sphere coordinates). */
   local: THREE.Vector3;
   point: THREE.Vector3;
+  /** Unit surface normal at the hit in item space, from the vertex normals as stored (not turned towards the ray). */
+  normal: THREE.Vector3;
 }
 
 const PEDESTAL_TOP = 0;
@@ -32,6 +34,7 @@ const tmpQ = new THREE.Quaternion();
 const tmpE = new THREE.Euler(0, 0, 0, 'XYZ');
 const camTarget = new THREE.Vector3();
 const hitLocal = new THREE.Vector3();
+const hitNormal = new THREE.Vector3();
 const scratchScreen = { x: 0, y: 0 };
 const scratchRect = { left: 0, top: 0, right: 0, bottom: 0 };
 
@@ -400,7 +403,10 @@ export class Stage {
     const hits = this.raycaster.intersectObjects(this.item.meshes, false);
     const hit = hits[0];
     if (!hit) return null;
-    return { local: hit.object.worldToLocal(hitLocal.copy(hit.point)), point: hit.point };
+    const local = hit.object.worldToLocal(hitLocal.copy(hit.point));
+    const mesh = hit.object as THREE.Mesh;
+    const normal = hit.face ? surfaceNormal(mesh.geometry, hit.face.a, hit.face.b, hit.face.c, local, hitNormal) : hitNormal.set(0, 0, 0);
+    return { local, point: hit.point, normal };
   }
 
   /** Projects a world point to canvas pixels. */
