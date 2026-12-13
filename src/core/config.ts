@@ -76,6 +76,24 @@ export const layerById = (id: LayerId): LayerDef => {
  */
 export type ItemLayers = Partial<Record<LayerId, number>> & { dust: number };
 
+/** Album sets (4.2). The order is the order of the album tabs. */
+export type CollectionId = 'clocks' | 'tea' | 'workshop' | 'sea' | 'living';
+export interface CollectionDef {
+  id: CollectionId;
+  /** Skin given for the complete set (the coins: collectionCoins in economy.ts). */
+  skin: string;
+}
+export const COLLECTIONS: CollectionDef[] = [
+  { id: 'clocks', skin: 'clockwork' },
+  { id: 'tea', skin: 'porcelain' },
+  { id: 'workshop', skin: 'oak' },
+  { id: 'sea', skin: 'marine' },
+  { id: 'living', skin: 'velvet' },
+];
+export const COLLECTION_SIZE = 12;
+/** Coins for a complete set: this share of the base prices of its items. */
+export const COLLECTION_REWARD_SHARE = 0.5;
+
 export interface ItemDef {
   id: string;
   /** Base sell price in coins (before rarity). */
@@ -94,6 +112,8 @@ export interface ItemDef {
   model?: string;
   /** For sets (tea set, goblets): node names of the piece to show. */
   nodes?: string[];
+  /** Album set the item belongs to (4.2): 5 collections of 12. */
+  collection: CollectionId;
   /** Base material look for the procedural fallback. */
   look: 'brass' | 'copper' | 'silver' | 'iron' | 'ceramic' | 'clay' | 'porcelain';
 }
@@ -101,71 +121,71 @@ export interface ItemDef {
 const TEA = 'tea_set_01_';
 
 export const ITEMS: ItemDef[] = [
-  { id: 'watch', price: 6, layers: { dust: 1.0 }, unlockAt: 0, sizeCm: 8, shape: 'watch', model: 'watch', look: 'silver' },
-  { id: 'compass', price: 7, layers: { dust: 1.0 }, unlockAt: 0, sizeCm: 15, shape: 'watch', model: 'compass', look: 'brass' },
-  { id: 'magnifier', price: 8, layers: { dust: 1.0 }, unlockAt: 0, sizeCm: 27, shape: 'key', model: 'magnifier', look: 'brass' },
-  { id: 'elephant', price: 9, layers: { dust: 1.1 }, unlockAt: 0, sizeCm: 11, shape: 'vase', model: 'elephant', look: 'clay' },
-  { id: 'teacup', price: 12, layers: { dust: 1.1, rust: 0.1 }, unlockAt: 3, sizeCm: 9, shape: 'cup', model: 'teaset', nodes: [`${TEA}cup_small_01`], look: 'porcelain' },
-  { id: 'pliers', price: 16, layers: { dust: 1.0, rust: 0.45 }, unlockAt: 5, sizeCm: 18, shape: 'key', model: 'pliers', look: 'iron' },
-  { id: 'sugarbowl', price: 19, layers: { dust: 1.2, rust: 0.1 }, unlockAt: 7, sizeCm: 11, shape: 'cup', model: 'teaset', nodes: [`${TEA}sugar_cup_01`, `${TEA}sugar_cup_01_lid`], look: 'porcelain' },
-  { id: 'brassvase', price: 23, layers: { dust: 1.2, rust: 0.35 }, unlockAt: 9, sizeCm: 17, shape: 'vase', model: 'brassvase', look: 'brass' },
+  { id: 'watch', collection: 'clocks', price: 6, layers: { dust: 1.0 }, unlockAt: 0, sizeCm: 8, shape: 'watch', model: 'watch', look: 'silver' },
+  { id: 'compass', collection: 'sea', price: 7, layers: { dust: 1.0 }, unlockAt: 0, sizeCm: 15, shape: 'watch', model: 'compass', look: 'brass' },
+  { id: 'magnifier', collection: 'clocks', price: 8, layers: { dust: 1.0 }, unlockAt: 0, sizeCm: 27, shape: 'key', model: 'magnifier', look: 'brass' },
+  { id: 'elephant', collection: 'living', price: 9, layers: { dust: 1.1 }, unlockAt: 0, sizeCm: 11, shape: 'vase', model: 'elephant', look: 'clay' },
+  { id: 'teacup', collection: 'tea', price: 12, layers: { dust: 1.1, rust: 0.1 }, unlockAt: 3, sizeCm: 9, shape: 'cup', model: 'teaset', nodes: [`${TEA}cup_small_01`], look: 'porcelain' },
+  { id: 'pliers', collection: 'workshop', price: 16, layers: { dust: 1.0, rust: 0.45 }, unlockAt: 5, sizeCm: 18, shape: 'key', model: 'pliers', look: 'iron' },
+  { id: 'sugarbowl', collection: 'tea', price: 19, layers: { dust: 1.2, rust: 0.1 }, unlockAt: 7, sizeCm: 11, shape: 'cup', model: 'teaset', nodes: [`${TEA}sugar_cup_01`, `${TEA}sugar_cup_01_lid`], look: 'porcelain' },
+  { id: 'brassvase', collection: 'living', price: 23, layers: { dust: 1.2, rust: 0.35 }, unlockAt: 9, sizeCm: 17, shape: 'vase', model: 'brassvase', look: 'brass' },
   // #12: cobwebs for the first time (light dust only), then light items with webs before mixing
-  { id: 'goblet', price: 27, layers: { dust: 0.8, web: 0.2 }, intro: 'web', unlockAt: 11, sizeCm: 20, shape: 'vase', model: 'goblets', nodes: ['brass_goblet_01'], look: 'brass' },
-  { id: 'hammer', price: 32, layers: { dust: 1.2, rust: 0.5 }, unlockAt: 14, sizeCm: 30, shape: 'wrench', model: 'hammer', look: 'iron' },
-  { id: 'jug', price: 36, layers: { dust: 1.1, web: 0.15 }, unlockAt: 17, sizeCm: 28, shape: 'jug', model: 'jug', look: 'ceramic' },
+  { id: 'goblet', collection: 'tea', price: 27, layers: { dust: 0.8, web: 0.2 }, intro: 'web', unlockAt: 11, sizeCm: 20, shape: 'vase', model: 'goblets', nodes: ['brass_goblet_01'], look: 'brass' },
+  { id: 'hammer', collection: 'workshop', price: 32, layers: { dust: 1.2, rust: 0.5 }, unlockAt: 14, sizeCm: 30, shape: 'wrench', model: 'hammer', look: 'iron' },
+  { id: 'jug', collection: 'tea', price: 36, layers: { dust: 1.1, web: 0.15 }, unlockAt: 17, sizeCm: 28, shape: 'jug', model: 'jug', look: 'ceramic' },
   // #20: stickers for the first time
-  { id: 'oilcan', price: 41, layers: { dust: 0.8, sticker: 1 }, intro: 'sticker', unlockAt: 19, sizeCm: 27, shape: 'kettle', model: 'oilcan', look: 'iron' },
-  { id: 'wrench', price: 42, layers: { dust: 1.3, rust: 0.55 }, unlockAt: 23, sizeCm: 25, shape: 'wrench', model: 'wrench', look: 'iron' },
-  { id: 'teapot', price: 48, layers: { dust: 1.2, web: 0.15, sticker: 1 }, unlockAt: 26, sizeCm: 20, shape: 'kettle', model: 'teaset', nodes: [`${TEA}teapot_01`, `${TEA}teapot_01_lid`], look: 'porcelain' },
-  { id: 'binocular', price: 55, layers: { dust: 1.4, rust: 0.4, sticker: 2 }, unlockAt: 30, sizeCm: 20, shape: 'camera', model: 'binocular', look: 'brass' },
+  { id: 'oilcan', collection: 'workshop', price: 41, layers: { dust: 0.8, sticker: 1 }, intro: 'sticker', unlockAt: 19, sizeCm: 27, shape: 'kettle', model: 'oilcan', look: 'iron' },
+  { id: 'wrench', collection: 'workshop', price: 42, layers: { dust: 1.3, rust: 0.55 }, unlockAt: 23, sizeCm: 25, shape: 'wrench', model: 'wrench', look: 'iron' },
+  { id: 'teapot', collection: 'tea', price: 48, layers: { dust: 1.2, web: 0.15, sticker: 1 }, unlockAt: 26, sizeCm: 20, shape: 'kettle', model: 'teaset', nodes: [`${TEA}teapot_01`, `${TEA}teapot_01_lid`], look: 'porcelain' },
+  { id: 'binocular', collection: 'sea', price: 55, layers: { dust: 1.4, rust: 0.4, sticker: 2 }, unlockAt: 30, sizeCm: 20, shape: 'camera', model: 'binocular', look: 'brass' },
   // #35: cracks for the first time (the putty brush shows up in the shop then)
-  { id: 'metaljug', price: 63, layers: { dust: 0.8, crack: 2 }, intro: 'crack', unlockAt: 34, sizeCm: 29, shape: 'jug', model: 'metaljug', look: 'copper' },
-  { id: 'kettle', price: 72, layers: { dust: 1.5, rust: 0.45, web: 0.15 }, unlockAt: 38, sizeCm: 37, shape: 'kettle', model: 'kettle', look: 'brass' },
-  { id: 'horse', price: 82, layers: { dust: 1.3, crack: 2 }, unlockAt: 43, sizeCm: 22, shape: 'vase', model: 'horse', look: 'copper' },
+  { id: 'metaljug', collection: 'tea', price: 63, layers: { dust: 0.8, crack: 2 }, intro: 'crack', unlockAt: 34, sizeCm: 29, shape: 'jug', model: 'metaljug', look: 'copper' },
+  { id: 'kettle', collection: 'tea', price: 72, layers: { dust: 1.5, rust: 0.45, web: 0.15 }, unlockAt: 38, sizeCm: 37, shape: 'kettle', model: 'kettle', look: 'brass' },
+  { id: 'horse', collection: 'living', price: 82, layers: { dust: 1.3, crack: 2 }, unlockAt: 43, sizeCm: 22, shape: 'vase', model: 'horse', look: 'copper' },
   // #50: polishing for the first time (a light item: the glaze shows the shine well)
-  { id: 'vase', price: 94, layers: { dust: 0.8 }, intro: 'polish', unlockAt: 49, sizeCm: 44, shape: 'vase', model: 'vase', look: 'ceramic' },
-  { id: 'lantern', price: 108, layers: { dust: 1.6, rust: 0.5, web: 0.2 }, unlockAt: 54, sizeCm: 29, shape: 'lantern', model: 'lantern', look: 'brass' },
-  { id: 'camera', price: 124, layers: { dust: 1.7, rust: 0.45, sticker: 2, crack: 1 }, unlockAt: 60, sizeCm: 26, shape: 'camera', model: 'camera', look: 'brass' },
-  { id: 'drill', price: 142, layers: { dust: 1.7, rust: 0.55, crack: 2 }, unlockAt: 67, sizeCm: 49, shape: 'wrench', model: 'drill', look: 'iron' },
-  { id: 'microscope', price: 162, layers: { dust: 1.7, rust: 0.45, web: 0.15 }, unlockAt: 74, sizeCm: 40, shape: 'lantern', model: 'microscope', look: 'brass' },
-  { id: 'mantelclock', price: 185, layers: { dust: 1.8, rust: 0.4, web: 0.15, sticker: 3 }, unlockAt: 82, sizeCm: 48, shape: 'camera', model: 'mantelclock', look: 'brass' },
-  { id: 'oillamp', price: 212, layers: { dust: 1.8, rust: 0.5, web: 0.15, crack: 2 }, unlockAt: 90, sizeCm: 80, shape: 'lantern', model: 'oillamp', look: 'brass' },
-  { id: 'chest', price: 245, layers: { dust: 1.9, rust: 0.5, web: 0.2, sticker: 3, crack: 3 }, unlockAt: 100, sizeCm: 96, shape: 'camera', model: 'chest', look: 'iron' },
+  { id: 'vase', collection: 'living', price: 94, layers: { dust: 0.8 }, intro: 'polish', unlockAt: 49, sizeCm: 44, shape: 'vase', model: 'vase', look: 'ceramic' },
+  { id: 'lantern', collection: 'sea', price: 108, layers: { dust: 1.6, rust: 0.5, web: 0.2 }, unlockAt: 54, sizeCm: 29, shape: 'lantern', model: 'lantern', look: 'brass' },
+  { id: 'camera', collection: 'clocks', price: 124, layers: { dust: 1.7, rust: 0.45, sticker: 2, crack: 1 }, unlockAt: 60, sizeCm: 26, shape: 'camera', model: 'camera', look: 'brass' },
+  { id: 'drill', collection: 'workshop', price: 142, layers: { dust: 1.7, rust: 0.55, crack: 2 }, unlockAt: 67, sizeCm: 49, shape: 'wrench', model: 'drill', look: 'iron' },
+  { id: 'microscope', collection: 'clocks', price: 162, layers: { dust: 1.7, rust: 0.45, web: 0.15 }, unlockAt: 74, sizeCm: 40, shape: 'lantern', model: 'microscope', look: 'brass' },
+  { id: 'mantelclock', collection: 'clocks', price: 185, layers: { dust: 1.8, rust: 0.4, web: 0.15, sticker: 3 }, unlockAt: 82, sizeCm: 48, shape: 'camera', model: 'mantelclock', look: 'brass' },
+  { id: 'oillamp', collection: 'living', price: 212, layers: { dust: 1.8, rust: 0.5, web: 0.15, crack: 2 }, unlockAt: 90, sizeCm: 80, shape: 'lantern', model: 'oillamp', look: 'brass' },
+  { id: 'chest', collection: 'sea', price: 245, layers: { dust: 1.9, rust: 0.5, web: 0.2, sticker: 3, crack: 3 }, unlockAt: 100, sizeCm: 96, shape: 'camera', model: 'chest', look: 'iron' },
   // stage 4.1: 34 more (Poly Haven, docs/models.md); prices and unlockAt are provisional until the 4.3 curve
-  { id: 'wallclock', price: 262, layers: { dust: 1.6, web: 0.2, sticker: 1 }, unlockAt: 106, sizeCm: 32, shape: 'watch', model: 'wallclock', look: 'brass' },
-  { id: 'woodplate', price: 279, layers: { dust: 1.5, crack: 2 }, unlockAt: 112, sizeCm: 27, shape: 'coin', model: 'woodplate', look: 'clay' },
-  { id: 'tape', price: 297, layers: { dust: 1.6, rust: 0.5, sticker: 1 }, unlockAt: 118, sizeCm: 17, shape: 'watch', model: 'tape', look: 'iron' },
-  { id: 'woodlantern', price: 316, layers: { dust: 1.7, rust: 0.45, web: 0.25 }, unlockAt: 124, sizeCm: 53, shape: 'lantern', model: 'woodlantern', look: 'iron' },
-  { id: 'candlestick', price: 337, layers: { dust: 1.6, web: 0.2, crack: 1 }, unlockAt: 130, sizeCm: 22, shape: 'vase', model: 'candlestick', look: 'clay' },
-  { id: 'spectacles', price: 359, layers: { dust: 1.5, rust: 0.3 }, unlockAt: 136, sizeCm: 16, shape: 'key', model: 'spectacles', look: 'silver' },
-  { id: 'enamelpot', price: 382, layers: { dust: 1.7, rust: 0.35, sticker: 2, crack: 1 }, unlockAt: 142, sizeCm: 26, shape: 'kettle', model: 'enamelpot', look: 'ceramic' },
-  { id: 'handplane', price: 407, layers: { dust: 1.8, rust: 0.55, web: 0.15 }, unlockAt: 148, sizeCm: 33, shape: 'wrench', model: 'handplane', look: 'iron' },
-  { id: 'signallamp', price: 434, layers: { dust: 1.7, rust: 0.5, sticker: 1 }, unlockAt: 154, sizeCm: 15, shape: 'lantern', model: 'signallamp', look: 'iron' },
-  { id: 'frame', price: 462, layers: { dust: 1.7, web: 0.2, sticker: 2 }, unlockAt: 160, sizeCm: 25, shape: 'camera', model: 'frame', look: 'brass' },
-  { id: 'cassette', price: 492, layers: { dust: 1.8, sticker: 3 }, unlockAt: 166, sizeCm: 24, shape: 'camera', model: 'cassette', look: 'iron' },
-  { id: 'woodbowl', price: 524, layers: { dust: 1.7, web: 0.2, crack: 2 }, unlockAt: 172, sizeCm: 13, shape: 'cup', model: 'woodbowl', look: 'clay' },
-  { id: 'hacksaw', price: 558, layers: { dust: 1.7, rust: 0.6 }, unlockAt: 178, sizeCm: 50, shape: 'wrench', model: 'hacksaw', look: 'iron' },
-  { id: 'bucket', price: 594, layers: { dust: 1.9, web: 0.25, crack: 2 }, unlockAt: 184, sizeCm: 55, shape: 'jug', model: 'bucket', look: 'clay' },
-  { id: 'ceramicvase', price: 633, layers: { dust: 1.7, sticker: 2, crack: 2 }, unlockAt: 190, sizeCm: 40, shape: 'vase', model: 'ceramicvase', look: 'ceramic' },
-  { id: 'multimeter', price: 674, layers: { dust: 1.8, rust: 0.35, sticker: 2 }, unlockAt: 196, sizeCm: 28, shape: 'camera', model: 'multimeter', look: 'iron' },
-  { id: 'brasspan', price: 718, layers: { dust: 1.8, rust: 0.5 }, unlockAt: 202, sizeCm: 45, shape: 'cup', model: 'brasspan', look: 'brass' },
-  { id: 'hatchet', price: 764, layers: { dust: 1.8, rust: 0.6, web: 0.15 }, unlockAt: 208, sizeCm: 29, shape: 'wrench', model: 'hatchet', look: 'iron' },
-  { id: 'fishknife', price: 814, layers: { dust: 1.7, rust: 0.5, sticker: 1 }, unlockAt: 214, sizeCm: 22, shape: 'key', model: 'fishknife', look: 'silver' },
-  { id: 'horsehead', price: 867, layers: { dust: 1.8, web: 0.2, crack: 2 }, unlockAt: 220, sizeCm: 42, shape: 'vase', model: 'horsehead', look: 'clay' },
-  { id: 'videocam', price: 923, layers: { dust: 1.8, rust: 0.3, sticker: 2 }, unlockAt: 226, sizeCm: 14, shape: 'camera', model: 'videocam', look: 'iron' },
-  { id: 'elkettle', price: 983, layers: { dust: 1.8, rust: 0.4, sticker: 2 }, unlockAt: 232, sizeCm: 32, shape: 'kettle', model: 'elkettle', look: 'silver' },
-  { id: 'mousetrap', price: 1047, layers: { dust: 1.8, rust: 0.4, web: 0.3 }, unlockAt: 238, sizeCm: 10, shape: 'key', model: 'mousetrap', look: 'clay' },
-  { id: 'dagger', price: 1115, layers: { dust: 1.8, rust: 0.55, crack: 1 }, unlockAt: 244, sizeCm: 35, shape: 'key', model: 'dagger', look: 'silver' },
-  { id: 'sungka', price: 1188, layers: { dust: 1.9, web: 0.2, crack: 2 }, unlockAt: 250, sizeCm: 60, shape: 'camera', model: 'sungka', look: 'clay' },
-  { id: 'instrument', price: 1265, layers: { dust: 1.9, rust: 0.45, sticker: 3 }, unlockAt: 256, sizeCm: 41, shape: 'camera', model: 'instrument', look: 'iron' },
-  { id: 'blowtorch', price: 1347, layers: { dust: 1.9, rust: 0.5, sticker: 1 }, unlockAt: 262, sizeCm: 26, shape: 'kettle', model: 'blowtorch', look: 'brass' },
-  { id: 'searchlight', price: 1435, layers: { dust: 1.9, rust: 0.5, web: 0.2 }, unlockAt: 268, sizeCm: 25, shape: 'lantern', model: 'searchlight', look: 'iron' },
-  { id: 'bust', price: 1528, layers: { dust: 1.9, web: 0.2, crack: 3 }, unlockAt: 274, sizeCm: 51, shape: 'vase', model: 'bust', look: 'porcelain' },
-  { id: 'phoneclock', price: 1627, layers: { dust: 1.9, rust: 0.4, web: 0.2, sticker: 2 }, unlockAt: 280, sizeCm: 50, shape: 'camera', model: 'phoneclock', look: 'brass' },
-  { id: 'toolbox', price: 1733, layers: { dust: 1.9, rust: 0.6, sticker: 3 }, unlockAt: 286, sizeCm: 40, shape: 'camera', model: 'toolbox', look: 'iron' },
-  { id: 'hat', price: 1846, layers: { dust: 2.0, web: 0.3, sticker: 1 }, unlockAt: 292, sizeCm: 35, shape: 'cup', model: 'hat', look: 'clay' },
-  { id: 'ukulele', price: 1966, layers: { dust: 1.9, web: 0.25, sticker: 2, crack: 2 }, unlockAt: 298, sizeCm: 53, shape: 'key', model: 'ukulele', look: 'clay' },
-  { id: 'megaphone', price: 2093, layers: { dust: 2.0, rust: 0.5, sticker: 2, crack: 1 }, unlockAt: 304, sizeCm: 37, shape: 'lantern', model: 'megaphone', look: 'iron' },
+  { id: 'wallclock', collection: 'clocks', price: 262, layers: { dust: 1.6, web: 0.2, sticker: 1 }, unlockAt: 106, sizeCm: 32, shape: 'watch', model: 'wallclock', look: 'brass' },
+  { id: 'woodplate', collection: 'tea', price: 279, layers: { dust: 1.5, crack: 2 }, unlockAt: 112, sizeCm: 27, shape: 'coin', model: 'woodplate', look: 'clay' },
+  { id: 'tape', collection: 'workshop', price: 297, layers: { dust: 1.6, rust: 0.5, sticker: 1 }, unlockAt: 118, sizeCm: 17, shape: 'watch', model: 'tape', look: 'iron' },
+  { id: 'woodlantern', collection: 'sea', price: 316, layers: { dust: 1.7, rust: 0.45, web: 0.25 }, unlockAt: 124, sizeCm: 53, shape: 'lantern', model: 'woodlantern', look: 'iron' },
+  { id: 'candlestick', collection: 'living', price: 337, layers: { dust: 1.6, web: 0.2, crack: 1 }, unlockAt: 130, sizeCm: 22, shape: 'vase', model: 'candlestick', look: 'clay' },
+  { id: 'spectacles', collection: 'clocks', price: 359, layers: { dust: 1.5, rust: 0.3 }, unlockAt: 136, sizeCm: 16, shape: 'key', model: 'spectacles', look: 'silver' },
+  { id: 'enamelpot', collection: 'tea', price: 382, layers: { dust: 1.7, rust: 0.35, sticker: 2, crack: 1 }, unlockAt: 142, sizeCm: 26, shape: 'kettle', model: 'enamelpot', look: 'ceramic' },
+  { id: 'handplane', collection: 'workshop', price: 407, layers: { dust: 1.8, rust: 0.55, web: 0.15 }, unlockAt: 148, sizeCm: 33, shape: 'wrench', model: 'handplane', look: 'iron' },
+  { id: 'signallamp', collection: 'sea', price: 434, layers: { dust: 1.7, rust: 0.5, sticker: 1 }, unlockAt: 154, sizeCm: 15, shape: 'lantern', model: 'signallamp', look: 'iron' },
+  { id: 'frame', collection: 'living', price: 462, layers: { dust: 1.7, web: 0.2, sticker: 2 }, unlockAt: 160, sizeCm: 25, shape: 'camera', model: 'frame', look: 'brass' },
+  { id: 'cassette', collection: 'clocks', price: 492, layers: { dust: 1.8, sticker: 3 }, unlockAt: 166, sizeCm: 24, shape: 'camera', model: 'cassette', look: 'iron' },
+  { id: 'woodbowl', collection: 'tea', price: 524, layers: { dust: 1.7, web: 0.2, crack: 2 }, unlockAt: 172, sizeCm: 13, shape: 'cup', model: 'woodbowl', look: 'clay' },
+  { id: 'hacksaw', collection: 'workshop', price: 558, layers: { dust: 1.7, rust: 0.6 }, unlockAt: 178, sizeCm: 50, shape: 'wrench', model: 'hacksaw', look: 'iron' },
+  { id: 'bucket', collection: 'sea', price: 594, layers: { dust: 1.9, web: 0.25, crack: 2 }, unlockAt: 184, sizeCm: 55, shape: 'jug', model: 'bucket', look: 'clay' },
+  { id: 'ceramicvase', collection: 'living', price: 633, layers: { dust: 1.7, sticker: 2, crack: 2 }, unlockAt: 190, sizeCm: 40, shape: 'vase', model: 'ceramicvase', look: 'ceramic' },
+  { id: 'multimeter', collection: 'clocks', price: 674, layers: { dust: 1.8, rust: 0.35, sticker: 2 }, unlockAt: 196, sizeCm: 28, shape: 'camera', model: 'multimeter', look: 'iron' },
+  { id: 'brasspan', collection: 'tea', price: 718, layers: { dust: 1.8, rust: 0.5 }, unlockAt: 202, sizeCm: 45, shape: 'cup', model: 'brasspan', look: 'brass' },
+  { id: 'hatchet', collection: 'workshop', price: 764, layers: { dust: 1.8, rust: 0.6, web: 0.15 }, unlockAt: 208, sizeCm: 29, shape: 'wrench', model: 'hatchet', look: 'iron' },
+  { id: 'fishknife', collection: 'sea', price: 814, layers: { dust: 1.7, rust: 0.5, sticker: 1 }, unlockAt: 214, sizeCm: 22, shape: 'key', model: 'fishknife', look: 'silver' },
+  { id: 'horsehead', collection: 'living', price: 867, layers: { dust: 1.8, web: 0.2, crack: 2 }, unlockAt: 220, sizeCm: 42, shape: 'vase', model: 'horsehead', look: 'clay' },
+  { id: 'videocam', collection: 'clocks', price: 923, layers: { dust: 1.8, rust: 0.3, sticker: 2 }, unlockAt: 226, sizeCm: 14, shape: 'camera', model: 'videocam', look: 'iron' },
+  { id: 'elkettle', collection: 'tea', price: 983, layers: { dust: 1.8, rust: 0.4, sticker: 2 }, unlockAt: 232, sizeCm: 32, shape: 'kettle', model: 'elkettle', look: 'silver' },
+  { id: 'mousetrap', collection: 'workshop', price: 1047, layers: { dust: 1.8, rust: 0.4, web: 0.3 }, unlockAt: 238, sizeCm: 10, shape: 'key', model: 'mousetrap', look: 'clay' },
+  { id: 'dagger', collection: 'sea', price: 1115, layers: { dust: 1.8, rust: 0.55, crack: 1 }, unlockAt: 244, sizeCm: 35, shape: 'key', model: 'dagger', look: 'silver' },
+  { id: 'sungka', collection: 'living', price: 1188, layers: { dust: 1.9, web: 0.2, crack: 2 }, unlockAt: 250, sizeCm: 60, shape: 'camera', model: 'sungka', look: 'clay' },
+  { id: 'instrument', collection: 'clocks', price: 1265, layers: { dust: 1.9, rust: 0.45, sticker: 3 }, unlockAt: 256, sizeCm: 41, shape: 'camera', model: 'instrument', look: 'iron' },
+  { id: 'blowtorch', collection: 'workshop', price: 1347, layers: { dust: 1.9, rust: 0.5, sticker: 1 }, unlockAt: 262, sizeCm: 26, shape: 'kettle', model: 'blowtorch', look: 'brass' },
+  { id: 'searchlight', collection: 'sea', price: 1435, layers: { dust: 1.9, rust: 0.5, web: 0.2 }, unlockAt: 268, sizeCm: 25, shape: 'lantern', model: 'searchlight', look: 'iron' },
+  { id: 'bust', collection: 'living', price: 1528, layers: { dust: 1.9, web: 0.2, crack: 3 }, unlockAt: 274, sizeCm: 51, shape: 'vase', model: 'bust', look: 'porcelain' },
+  { id: 'phoneclock', collection: 'clocks', price: 1627, layers: { dust: 1.9, rust: 0.4, web: 0.2, sticker: 2 }, unlockAt: 280, sizeCm: 50, shape: 'camera', model: 'phoneclock', look: 'brass' },
+  { id: 'toolbox', collection: 'workshop', price: 1733, layers: { dust: 1.9, rust: 0.6, sticker: 3 }, unlockAt: 286, sizeCm: 40, shape: 'camera', model: 'toolbox', look: 'iron' },
+  { id: 'hat', collection: 'sea', price: 1846, layers: { dust: 2.0, web: 0.3, sticker: 1 }, unlockAt: 292, sizeCm: 35, shape: 'cup', model: 'hat', look: 'clay' },
+  { id: 'ukulele', collection: 'living', price: 1966, layers: { dust: 1.9, web: 0.25, sticker: 2, crack: 2 }, unlockAt: 298, sizeCm: 53, shape: 'key', model: 'ukulele', look: 'clay' },
+  { id: 'megaphone', collection: 'sea', price: 2093, layers: { dust: 2.0, rust: 0.5, sticker: 2, crack: 1 }, unlockAt: 304, sizeCm: 37, shape: 'lantern', model: 'megaphone', look: 'iron' },
 ];
 
 /**
@@ -220,12 +240,20 @@ export interface SkinDef {
   /** Tint for the tool cursor and stroke particles. */
   color: string;
   accent: string;
+  /** Not sold: the reward for this complete collection (4.2). */
+  collection?: CollectionId;
 }
 
 export const SKINS: SkinDef[] = [
   { id: 'classic', cost: 0, color: '#f4c27a', accent: '#8a5a2b' },
   { id: 'mint', cost: 300, color: '#8fe3c8', accent: '#2f7f6a' },
   { id: 'gold', cost: 2000, color: '#ffd84d', accent: '#a8740f' },
+  // collection rewards (4.2)
+  { id: 'clockwork', cost: 0, color: '#d9b25c', accent: '#5e4210', collection: 'clocks' },
+  { id: 'porcelain', cost: 0, color: '#eef2f8', accent: '#3d63a8', collection: 'tea' },
+  { id: 'oak', cost: 0, color: '#c08a55', accent: '#5a3416', collection: 'workshop' },
+  { id: 'marine', cost: 0, color: '#6cb3dc', accent: '#1d4e6e', collection: 'sea' },
+  { id: 'velvet', cost: 0, color: '#d06a8c', accent: '#5e1a35', collection: 'living' },
 ];
 
 export interface HelperDef {

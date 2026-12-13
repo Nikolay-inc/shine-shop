@@ -11,6 +11,7 @@ export const ICONS = {
   album: svg('<path d="M10 8h22a6 6 0 016 6v26H16a6 6 0 01-6-6z" fill="currentColor"/><path d="M10 34a6 6 0 016-6h22" stroke="#fff4e3" stroke-width="2.5" fill="none"/><path d="M21 14l2 4 4.5.6-3.3 3 .8 4.4-4-2.1-4 2.1.8-4.4-3.3-3 4.5-.6z" fill="#fff4e3"/>'),
   lock: svg('<rect x="12" y="21" width="24" height="18" rx="3" fill="currentColor"/><path d="M17 21v-5a7 7 0 0114 0v5" stroke="currentColor" stroke-width="4" fill="none"/>'),
   close: svg('<path d="M14 14l20 20M34 14L14 34" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>'),
+  check: svg('<path d="M10 25l9 9 19-20" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>'),
   sparkle: svg('<path d="M24 4l4 16 16 4-16 4-4 16-4-16-16-4 16-4z" fill="currentColor"/>'),
   /** Shine (the second currency): a golden four-point star. */
   shine: svg('<path d="M24 3l5 16 16 5-16 5-5 16-5-16-16-5 16-5z" fill="#ffd84d" stroke="#b9861a" stroke-width="2.5" stroke-linejoin="round"/><path d="M24 13l2 9" stroke="#fff6c8" stroke-width="2.5" stroke-linecap="round"/>'),

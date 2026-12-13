@@ -913,6 +913,34 @@ button {
   color: var(--accent-2);
 }
 
+/* album 3D view and the collection reward (4.2) */
+.modal-card.viewer .modal-img,
+.modal-card.collection-done .modal-img {
+  width: auto;
+  height: auto;
+}
+.viewer-box {
+  width: min(260px, 66vw);
+  aspect-ratio: 1;
+  margin: 0 auto;
+  border-radius: 20px;
+  background: radial-gradient(circle at 50% 42%, #fff9ef 0%, var(--cream-2) 72%);
+  overflow: hidden;
+  touch-action: none;
+}
+.viewer-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+.col-done-ico {
+  display: block;
+  width: 72px;
+  height: 72px;
+  margin: 0 auto;
+}
+
 /* ---------- sheets ---------- */
 #sheet-backdrop {
   position: absolute;
@@ -1207,6 +1235,107 @@ button {
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+button.acard {
+  font: inherit;
+  color: inherit;
+  width: 100%;
+  cursor: pointer;
+}
+.acard-pic {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 4px;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #24170f;
+}
+.acard-pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.acard-pic .acard-ico {
+  margin: 0;
+}
+.col-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+/* all five on screen: 3 + 2 on a phone, one row when it fits */
+.col-tab {
+  flex: 1 1 28%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 2px solid #e3cfae;
+  border-radius: 12px;
+  background: #f6ead6;
+  font: inherit;
+  font-size: var(--fs-caption);
+  color: var(--ink-2);
+  line-height: 1.15;
+  text-align: center;
+  white-space: normal;
+  cursor: pointer;
+}
+.col-tab b {
+  font-weight: 800;
+  color: var(--ink);
+}
+.col-tab b svg {
+  width: 16px;
+  height: 16px;
+  color: #3f8f4e;
+}
+.col-tab.on {
+  background: #fff;
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.col-reward {
+  font-size: var(--fs-caption);
+  color: var(--ink-2);
+  margin: 0 0 8px;
+}
+.col-reward .nobr,
+.modal-card.collection-done .nobr {
+  white-space: nowrap;
+}
+.col-reward .ico svg,
+.modal-card.collection-done .modal-text .ico svg {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 2px;
+  vertical-align: -0.14em;
+}
+.col-reward.done {
+  color: #3f8f4e;
+  font-weight: 700;
+}
+.col-reward.done svg {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.12em;
+}
+.skin-reward {
+  display: block;
+  font-size: var(--fs-caption);
+  color: var(--ink-2);
+  line-height: 1.15;
+}
+.album + .legend {
+  margin-top: 10px;
 }
 .acard.locked {
   background: #efe3cf;

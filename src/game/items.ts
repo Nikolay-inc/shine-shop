@@ -82,6 +82,18 @@ export class ItemFactory {
     const sz = this.sizes.get(def.id) ?? { sizeCm, radiusCm: sizeCm * 0.6 };
     return { item: instantiate(t), ...sz };
   }
+
+  /**
+   * The item as it looks restored, without the dirt shader (the album's 3D view, 4.2): the template's own
+   * materials, in normalized item space. Shares geometry and materials with the template — do not dispose them.
+   */
+  async cleanModel(def: ItemDef): Promise<{ group: THREE.Group; box: THREE.Box3 }> {
+    await this.build(def);
+    const t = this.templates.get(def.id)!;
+    const group = new THREE.Group();
+    for (const p of t.geos) group.add(new THREE.Mesh(p.geo, p.mat));
+    return { group, box: t.box };
+  }
 }
 
 /** One piece of a set (e.g. the teapot + its lid from the tea set), keeping world transforms. */

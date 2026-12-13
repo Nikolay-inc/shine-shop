@@ -4,7 +4,7 @@
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { HELPERS, ITEMS, LAYERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, introKey, needsIntro } from '../src/core';
+import { COLLECTIONS, HELPERS, ITEMS, LAYERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, introKey, needsIntro } from '../src/core';
 import { LANGS, matchBrace, parseForms, table } from '../src/i18n';
 
 /** Placeholder names of a template, plural ones included (sorted, unique). */
@@ -54,6 +54,7 @@ export function dataKeys(): string[] {
     ...ITEMS.map((x) => `item.${x.id}`),
     ...[...TOOLS, ...SPECIAL_TOOLS].flatMap((x) => [`tool.${x.id}`, `tool_short.${x.id}`, `tool_gen.${x.id}`]),
     ...SKINS.map((x) => `skin.${x.id}`),
+    ...COLLECTIONS.map((x) => `collection.${x.id}`),
     ...HELPERS.flatMap((x) => [`helper.${x.id}`, `helper_short.${x.id}`]),
     ...RARITIES.map((x) => `rarity.${x.id}`),
     // the «Новое» card of every layer that needs its own tutorial

@@ -8,7 +8,7 @@ import {
 const crack: LayerDef = LAYERS.find((l) => l.id === 'crack')!;
 const ITEMS_NO_CRACK_INTRO = ITEMS.filter((i) => i.intro !== 'crack');
 const item = (id: string, unlockAt: number, layers: ItemDef['layers'], intro?: ItemDef['intro']): ItemDef =>
-  ({ id, price: 10, layers, unlockAt, sizeCm: 10, shape: 'cup', look: 'clay', ...(intro ? { intro } : {}) });
+  ({ id, price: 10, layers, unlockAt, sizeCm: 10, shape: 'cup', look: 'clay', collection: 'tea', ...(intro ? { intro } : {}) });
 
 describe('layers', () => {
   it('dust and rust go through the layer framework with the old numbers', () => {

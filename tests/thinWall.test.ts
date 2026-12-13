@@ -59,7 +59,7 @@ function rebuildHash(r: Raster & { nrm: Float32Array }): Raster & { nrm: Float32
   return { ...r, cellStart, cellItems };
 }
 
-const item: ItemDef = { id: 't', price: 1, layers: { dust: 1 }, unlockAt: 0, sizeCm: 10, shape: 'cup', look: 'clay' };
+const item: ItemDef = { id: 't', price: 1, layers: { dust: 1 }, unlockAt: 0, sizeCm: 10, shape: 'cup', look: 'clay', collection: 'tea' };
 const DUST = LAYERS.findIndex((l) => l.id === 'dust');
 /** The largest real brush: washer radius × BRUSH_SCALE ≈ 0.21 (the wall is ten times thinner). */
 const RADIUS = 0.21;

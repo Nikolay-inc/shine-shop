@@ -129,6 +129,25 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     await openTab(page, tab);
     out.push(...(await audit(page, `${lang} ${tab}`)));
   }
+  // 4.2: every album tab (collection names, the reward line), the 3D view of a card, the collection reward window
+  await openTab(page, 'collection');
+  for (const id of await page.$$eval('#screen-body .col-tab', (l) => l.map((e) => (e as HTMLElement).dataset.id!))) {
+    await page.click(`#screen-body .col-tab[data-id="${id}"]`);
+    await sleep(200);
+    out.push(...(await audit(page, `${lang} album ${id}`)));
+  }
+  await page.evaluate(() => void (window as any).__shine.viewItem('teacup'));
+  await page.waitForSelector('#modal .viewer-box canvas', { visible: true, timeout: 30_000 * T });
+  await sleep(400);
+  out.push(...(await audit(page, `${lang} album 3D`)));
+  await page.click('#viewer-ok');
+  await sleep(300);
+  await page.evaluate(() => void (window as any).__shine.ui.showCollectionDone({ id: 'workshop', coins: 123456, skin: 'clockwork' }));
+  await page.waitForSelector('#collection-ok', { visible: true });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} collection done`)));
+  await page.click('#collection-ok');
+  await sleep(300);
   // «Новое» cards of the layers that have one
   await openTab(page, 'workshop');
   for (const id of await page.evaluate(() => (window as any).__shine.introIds() as string[])) {

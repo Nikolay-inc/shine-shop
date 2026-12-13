@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
-  addPendingOffline, collectPendingOffline, completeItem, currentPrice, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
+  addPendingOffline, collectPendingOffline, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
@@ -19,6 +19,8 @@ import { makeDirt, type PreparedItem } from './itemPrep';
 import { setStickerUniforms, stickerAtlas } from './stickerArt';
 import { IntroPreview } from './introCard';
 import { ItemFactory } from './items';
+import { ThumbStore, thumbFrom } from './thumbs';
+import { ItemViewer } from './viewer';
 import { Stage, startViewDir } from './stage';
 
 type Phase = 'loading' | 'clean' | 'finishing' | 'choose' | 'polish' | 'sold';
@@ -35,6 +37,8 @@ export function safeStorage(): Storage | null {
   }
 }
 
+const RARITY_ORDER = ['common', 'rare', 'epic'];
+
 export class Game {
   private saves = new SaveService(safeStorage());
   private data!: SaveData;
@@ -47,6 +51,10 @@ export class Game {
   private ui!: Ui;
   private input!: Input;
   private factory = new ItemFactory();
+  /** Album pictures (4.2): the "after" snapshot of each item's best specimen, in IndexedDB. */
+  private thumbs = new ThumbStore();
+  /** The album's 3D view while its window is open (e2e turns it). */
+  viewer: ItemViewer | null = null;
   private item: PreparedItem | null = null;
   private dirtTex: THREE.Texture[] = [];
   private phase: Phase = 'loading';
@@ -132,6 +140,7 @@ export class Game {
     this.factory.setRenderer(this.stage.renderer);
     this.fx = new Fx(fxc);
     this.ui = new Ui(this.root, this.uiActions(), () => this.state);
+    void this.thumbs.init().then(() => this.ui.rerenderCollection());
     this.input = new Input(gl, {
       enabled: () => (this.phase === 'clean' || this.phase === 'polish') && !this.sheetOpen && !this.away && !this.ui.modalOpen,
       hitsItem: (x, y) => !!this.stage.pick(x, y),
@@ -782,6 +791,18 @@ export class Game {
     await this.loadCurrent();
   }
 
+  /** e2e (4.2): every card of the collection but the last is in the album; the last one goes on the stand. */
+  async debugAlmostCollection(id: CollectionId) {
+    if (this.phase !== 'clean') return;
+    const items = collectionItems(id);
+    const last = items[items.length - 1];
+    for (const it of items.slice(0, -1)) this.state.album[it.id] ??= { count: 1, best: 'common', golden: 0 };
+    delete this.state.album[last.id];
+    this.state.restored = Math.max(this.state.restored, last.unlockAt);
+    this.state.current = { itemId: last.id, rarity: 'common', golden: false, n: this.state.restored + 1, done: false, startedAt: Date.now() };
+    await this.loadCurrent();
+  }
+
   debugCleanAll() {
     if (this.phase !== 'clean') return;
     this.cleaner.fillAll(1);
@@ -854,7 +875,7 @@ export class Game {
     this.finishT = 0;
     const c = this.state.current!;
     const def = itemById(c.itemId);
-    const { isNew } = completeItem(this.state);
+    const { isNew, collection } = completeItem(this.state);
     const active = c.activeSeconds ?? 0;
     this.state.stats.activeItemSeconds += active;
     this.state.stats.timedItems++;
@@ -889,12 +910,58 @@ export class Game {
       }
     }
     const after = this.stage.snapshot();
+    this.saveThumb(def.id, c, after);
     this.ui.refresh();
     await this.ui.showFinish({ before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), isNew });
     this.sell(false);
+    // the set's reward before the next item: its «Новое» card must not open under this window
+    if (collection) await this.collectionDone(collection);
     this.newItem();
     await this.loadCurrent();
     this.save();
+  }
+
+  /** Album picture of the specimen just restored, if it is the first one or better than the saved one. */
+  private saveThumb(id: string, c: NonNullable<GameState['current']>, after: string) {
+    const rank = RARITY_ORDER.indexOf(c.rarity) + (c.golden ? 3 : 0);
+    if (!after || !this.thumbs.wants(id, rank)) return;
+    void thumbFrom(after)
+      .then((blob) => blob && this.thumbs.put(id, rank, blob))
+      .catch((e) => console.warn('album picture failed', e));
+  }
+
+  /** The last card of a collection: its reward (already credited by completeItem) in a window. */
+  private async collectionDone(r: CollectionReward) {
+    this.logEvent('collection_done', { collection: r.id, coins: r.coins, skin: r.skin });
+    this.sound.chime(true);
+    for (let i = 0; i < 5; i++) setTimeout(() => this.sound.coin(i), 300 + i * 70);
+    this.ui.refresh();
+    this.save();
+    await this.ui.showCollectionDone(r);
+  }
+
+  /** Album card tapped: the restored item turning in a window (no cleaning). */
+  private async viewItem(id: string) {
+    if (this.viewer) return;
+    const def = itemById(id);
+    const { group, box } = await this.factory.cleanModel(def);
+    const viewer = new ItemViewer(this.stage.renderer, group, box, this.stage.scene.environment);
+    this.viewer = viewer;
+    const e = this.state.album[id];
+    const done = this.ui.showViewer(id, e, viewer.canvas);
+    let last = performance.now();
+    let alive = true;
+    const loop = (now: number) => {
+      if (!alive) return;
+      if (!document.hidden && !this.stage.contextLost) viewer.step(Math.min(0.05, (now - last) / 1000));
+      last = now;
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+    await done;
+    alive = false;
+    this.viewer = null;
+    viewer.dispose();
   }
 
   /**
@@ -1067,9 +1134,12 @@ export class Game {
       resetProgress: () => {
         this.resetting = true;
         this.saves.reset(this.data.profile);
-        location.reload();
+        void this.thumbs.clear().finally(() => location.reload());
       },
       silhouette: (id: string) => this.silhouette(id),
+      thumb: (id: string) => this.thumbs.get(id),
+      thumbsVersion: () => this.thumbs.version,
+      viewItem: (id: string) => void this.viewItem(id),
       tabChanged: (tab: TabId) => {
         this.away = tab !== 'workshop';
         if (this.away) {
@@ -1090,7 +1160,7 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'buy_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],
@@ -1105,6 +1175,7 @@ export class Game {
       [t('stats.coins_items'), fmtNum(Math.floor(s.stats.coinsFromItems))],
       [t('stats.coins_helpers'), fmtNum(Math.floor(s.stats.coinsFromHelpers))],
       [t('stats.coins_offline'), fmtNum(Math.floor(s.stats.coinsOffline))],
+      [t('stats.coins_collections'), fmtNum(s.stats.coinsFromCollections)],
       [t('stats.helper_income'), t('stats.per_sec', { rate: fmtDec(totalHelperRate(s.helpers)) })],
       [t('stats.tools'), s.toolsOwned.map((id) => tk(`tool.${id}`)).join(', ')],
       ['FPS', `${Math.round(this.fps)} (pixel ratio ${this.stage.renderer.getPixelRatio()})`],

@@ -1,8 +1,8 @@
 // HTML/CSS interface over the canvas: HUD, goals, helper widget, tabs (workshop / store / collection / profile),
 // sheets on the workshop (shop, helpers), modals.
 import {
-  HELPERS, ITEMS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem,
-  layerRate, rarityById, totalHelperRate, type GameEvent, type GameState, type RarityId, type Gesture,
+  COLLECTIONS, HELPERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem,
+  layerRate, rarityById, totalHelperRate, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
 import { Modal } from './modal';
@@ -25,6 +25,11 @@ export interface UiActions {
   tabChanged(tab: TabId): void;
   /** Dark silhouette (data URL) of an item for the album's "next" card; null until it is rendered. */
   silhouette(itemId: string): string | null;
+  /** The album picture of an item (the "after" snapshot of its best specimen), or null; and its change counter. */
+  thumb(itemId: string): string | null;
+  thumbsVersion(): number;
+  /** Album card tapped: the restored item in a window, turning (4.2). */
+  viewItem(itemId: string): void;
 }
 
 type SheetKind = 'shop' | 'helpers';
@@ -47,6 +52,8 @@ export class Ui {
   /** The tab in front; everything but the workshop is an HTML screen over the paused canvas. */
   tab: TabId = 'workshop';
   private screenStamp = '';
+  /** Album tab (collection) in front; null until the player picks one — then the one with the next card. */
+  private albumCol: CollectionId | null = null;
   private sheetStamp = '';
   /** How many times the open sheet was fully re-rendered (e2e asserts it stays low while coins tick). */
   sheetRenders = 0;
@@ -255,7 +262,7 @@ export class Ui {
     // affordable marks
     this.el.tools.querySelectorAll<HTMLElement>('.tool.locked').forEach((b) => b.classList.toggle('afford', s.economy.coins >= Number(b.dataset.cost)));
     const next = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
-    const canShop = (next && s.economy.coins >= next.cost) || SKINS.some((k) => !s.skinsOwned.includes(k.id) && s.economy.coins >= k.cost);
+    const canShop = (next && s.economy.coins >= next.cost) || SKINS.some((k) => !k.collection && !s.skinsOwned.includes(k.id) && s.economy.coins >= k.cost);
     const canHelp = HELPERS.some((h) => s.economy.coins >= helperCost(h, s.helpers[h.id] ?? 0));
     this.el.shopBtn.classList.toggle('dot', !!canShop);
     this.el.helpersBtn.classList.toggle('dot', canHelp);
@@ -513,6 +520,33 @@ export class Ui {
     });
   }
 
+  /** A collection is complete: its name, the coins and the skin (already credited). */
+  async showCollectionDone(r: { id: CollectionId; coins: number; skin: string }): Promise<void> {
+    const sk = SKINS.find((k) => k.id === r.skin)!;
+    await this.modal.open({
+      cls: 'collection-done',
+      image: `<span class="col-done-ico" style="color:${sk.color}">${toolIcon(this.getState().tool, sk.color, sk.accent)}</span>`,
+      title: t('collection_done.title'),
+      text: t('collection_done.text', { name: tk(`collection.${r.id}`), n: collectionItems(r.id).length, coins: coinHtml(r.coins), skin: nm('skin', r.skin) }),
+      buttons: [{ id: 'collection-ok', kind: 'primary', big: true, html: t('collection_done.ok') }],
+    });
+  }
+
+  /** Album card: the restored item turning in a window; the finger turns it. Resolves when closed. */
+  showViewer(id: string, e: { count: number; best: RarityId; golden: number } | undefined, canvas: HTMLCanvasElement): Promise<unknown> {
+    const r = rarityById(e?.best ?? 'common');
+    const done = this.modal.open({
+      cls: 'viewer',
+      image: `<div class="viewer-box"></div>`,
+      title: nm('item', id),
+      subtitle: e ? t('album.count', { count: e.count, rarity: `<span style="color:${r.color}">${nm('rarity', r.id).toLocaleLowerCase()}</span>` }) : '',
+      text: t('viewer.hint'),
+      buttons: [{ id: 'viewer-ok', kind: 'primary', html: t('common.close') }],
+    });
+    this.root.querySelector<HTMLElement>('#modal .viewer-box')!.append(canvas);
+    return done;
+  }
+
   /** Offline reward; resolves on "Забрать" or when closed — either way the reward is collected, never lost. */
   async showOffline(coins: number, seconds: number): Promise<void> {
     await this.modal.open({
@@ -608,7 +642,7 @@ export class Ui {
   private renderScreen(force: boolean) {
     const s = this.getState();
     const tab = this.tab;
-    const stamp = JSON.stringify([tab, tab === 'collection' ? [s.album, s.restored] : 0]);
+    const stamp = JSON.stringify([tab, tab === 'collection' ? [s.album, s.restored, s.collections, this.albumCol, this.a.thumbsVersion()] : 0]);
     if (!force && stamp === this.screenStamp) return;
     this.screenStamp = stamp;
     $('#screen-title', this.root).textContent = t(`tab.${tab}`);
@@ -702,7 +736,9 @@ export class Ui {
         ? s.skin === k.id
           ? `<span class="tag">${t('shop.selected')}</span>`
           : `<button class="btn" data-action="select-skin" data-id="${k.id}">${t('shop.select')}</button>`
-        : this.priceBtn(k.cost, s.economy.coins, 'buy-skin', k.id);
+        : k.collection
+          ? `<small class="skin-reward">${t('shop.skin_reward', { name: tk(`collection.${k.collection}`) })}</small>`
+          : this.priceBtn(k.cost, s.economy.coins, 'buy-skin', k.id);
       return `<div class="card skin ${s.skin === k.id ? 'owned' : ''}"><div class="card-ico">${toolIcon(s.tool, k.color, k.accent)}</div><b>${nm('skin', k.id)}</b>${act}</div>`;
     }).join('');
     return `<h3>${t('shop.tools')}</h3>${tools}${special}<h3>${t('shop.skins')}</h3><div class="skins">${skins}</div>`;
@@ -726,11 +762,29 @@ export class Ui {
     }).join('') + `<p class="muted center">${t('helpers.note')}</p>`;
   }
 
+  /** The album tab shown: the player's pick, else the collection of the next card, else the first not complete. */
+  private shownCollection(s: GameState): CollectionId {
+    if (this.albumCol) return this.albumCol;
+    const next = nextLockedItem(s.restored);
+    return next?.collection ?? COLLECTIONS.find((c) => !collectionProgress(s, c.id).done)?.id ?? COLLECTIONS[0].id;
+  }
+
   private albumHtml(s: GameState): string {
     const ac = albumCount(s);
+    const col = this.shownCollection(s);
+    const tabs = COLLECTIONS.map((c) => {
+      const p = collectionProgress(s, c.id);
+      return `<button class="col-tab${c.id === col ? ' on' : ''}${p.done ? ' done' : ''}" role="tab" aria-selected="${c.id === col}" data-action="album-col" data-id="${c.id}">
+        <span>${tk(`collection.${c.id}`)}</span><b>${p.done ? ICONS.check : `${p.have}/${p.total}`}</b></button>`;
+    }).join('');
+    const p = collectionProgress(s, col);
+    const skin = tk(`skin.${COLLECTIONS.find((c) => c.id === col)!.skin}`);
+    const reward = p.done
+      ? `<div class="col-reward done">${ICONS.check} ${t('album.collected', { skin })}</div>`
+      : `<div class="col-reward">${t('album.reward', { coins: coinHtml(collectionCoins(col)), skin })}</div>`;
     // the next item in line is the same one the goal names (nextLockedItem); it shows its name and silhouette
     const next = nextLockedItem(s.restored);
-    const cards = ITEMS.map((it) => {
+    const cards = collectionItems(col).map((it) => {
       const e = s.album[it.id];
       if (!e && next && it.id === next.id) {
         const sil = this.a.silhouette(it.id);
@@ -743,14 +797,17 @@ export class Ui {
       }
       const r = rarityById(e.best);
       const rarity = `<span style="color:${r.color}">${nm('rarity', r.id).toLocaleLowerCase()}</span>`;
-      return `<div class="acard" style="--rc:${r.color}"><div class="acard-ico">${ICONS.sparkle}</div><b>${nm('item', it.id)}</b>
+      const pic = this.a.thumb(it.id);
+      return `<button class="acard owned" style="--rc:${r.color}" data-action="view-item" data-id="${it.id}">
+        <div class="acard-pic">${pic ? `<img src="${pic}" alt="">` : `<span class="acard-ico">${ICONS.sparkle}</span>`}</div><b>${nm('item', it.id)}</b>
         <small>${t('album.count', { count: e.count, rarity })}</small>
-        ${e.golden ? `<small class="gold">${t('album.golden', { n: e.golden })}</small>` : ''}</div>`;
+        ${e.golden ? `<small class="gold">${t('album.golden', { n: e.golden })}</small>` : ''}</button>`;
     }).join('');
     const legend =
       RARITIES.map((r) => `<span><i style="background:${r.color}"></i>${t('album.rarity_mul', { name: nm('rarity', r.id), mul: r.mul })}</span>`).join('') +
       `<span><i style="background:#ffd84d"></i>${t('album.legend_golden')}</span>`;
-    return `<div class="album-head">${t('album.head', { have: ac.have, total: ac.total, restored: s.restored })}</div><div class="legend">${legend}</div><div class="album">${cards}</div>`;
+    return `<div class="album-head">${t('album.head', { have: ac.have, total: ac.total, restored: s.restored })}</div>
+      <div class="col-tabs" role="tablist">${tabs}</div>${reward}<div class="album" data-col="${col}">${cards}</div><div class="legend">${legend}</div>`;
   }
 
   private statsHtml(): string {
@@ -790,6 +847,13 @@ export class Ui {
       case 'select-skin':
         this.a.selectSkin(id);
         break;
+      case 'album-col':
+        this.albumCol = id as CollectionId;
+        this.renderScreen(false);
+        break;
+      case 'view-item':
+        this.a.viewItem(id);
+        break;
       case 'buy-helper':
         this.a.buyHelper(id);
         break;
@@ -805,6 +869,11 @@ export class Ui {
         break;
     }
   }
+}
+
+/** A coin amount that does not break between the coin and the number. */
+function coinHtml(n: number): string {
+  return `<span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(n)}</span>`;
 }
 
 function star(g: CanvasRenderingContext2D, x: number, y: number, r: number) {

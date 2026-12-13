@@ -43,7 +43,8 @@ describe('save v1 → v2 migration (real v1 saves)', () => {
       for (const k of ['restored', 'toolsOwned', 'tool', 'skinsOwned', 'skin', 'helpers', 'helperProgress', 'album', 'bag', 'rng', 'current', 'recent', 'session', 'pendingOffline'])
         expect(s[k as keyof typeof s], k).toEqual(s1[k]);
       // stats: every v1 counter kept; counters added later start at 0
-      expect(s.stats).toEqual({ ...(s1.stats as object), polished: 0 });
+      expect(s.stats).toEqual({ ...(s1.stats as object), polished: 0, coinsFromCollections: 0 });
+      expect(s.collections).toEqual([]);
       // moved to the profile, not left behind in the state
       expect('coins' in s).toBe(false);
       expect('muted' in s).toBe(false);

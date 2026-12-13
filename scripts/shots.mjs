@@ -384,7 +384,13 @@ async function checkTabs(page, tag, safe) {
   if (selected.join() !== 'profile') failures.push(`[${tag}] tab selection did not follow (${selected})`);
   await page.click('[data-tab="collection"]');
   await sleep(300);
-  { const n = await page.$$eval('#screen-body .acard', (l) => l.length), all = await page.evaluate(() => window.__shine.debugItemIds().length); if (n !== all) failures.push(`[${tag}] collection tab shows ${n} cards of ${all}`); }
+  {
+    // 4.2: the album is split into 5 collections of 12, one tab each
+    const tabs = await page.$$eval('#screen-body .col-tab', (l) => l.length);
+    const n = await page.$$eval('#screen-body .acard', (l) => l.length);
+    const all = await page.evaluate(() => window.__shine.debugItemIds().length);
+    if (tabs * n !== all || n !== 12) failures.push(`[${tag}] album: ${tabs} collection tabs × ${n} cards ≠ ${all} items`);
+  }
   await page.click('[data-tab="profile"]');
   await sleep(300);
   if (!(await page.$('#screen-body table.stats')) || !(await page.$('#screen-body [data-action="reset"]'))) failures.push(`[${tag}] profile tab has no statistics / reset`);
@@ -795,6 +801,128 @@ async function checkTexts(page, tag, safe = false) {
   if (next && !next.img) failures.push(`[${tag}] album next card has no silhouette`);
 }
 
+/**
+ * 4.2 collections: every album tab has 12 cards and fitting texts; restored cards show their 128² "after" picture,
+ * kept in IndexedDB; a tap opens the item turning in a window (the finger turns it), the cross closes it; the last
+ * card of a set gives the reward once (coins + skin, a window, `collection_done`), the skin is in the shop as a reward.
+ */
+async function checkCollections(page, tag, safe) {
+  await page.click('[data-tab="collection"]');
+  await sleep(500);
+  const ids = await page.$$eval('#screen-body .col-tab', (l) => l.map((e) => e.dataset.id));
+  if (ids.length !== 5) failures.push(`[${tag}] album has ${ids.length} collection tabs, not 5`);
+  let pics = 0, owned = 0;
+  for (const id of ids) {
+    await page.click(`#screen-body .col-tab[data-id="${id}"]`);
+    await sleep(250);
+    const d = await page.evaluate(() => ({
+      on: document.querySelector('#screen-body .col-tab.on')?.dataset.id,
+      cards: document.querySelectorAll('#screen-body .album .acard').length,
+      owned: document.querySelectorAll('#screen-body .acard.owned').length,
+      pics: [...document.querySelectorAll('#screen-body .acard.owned .acard-pic img')].filter((i) => i.complete && i.naturalWidth === 128).length,
+      reward: !!document.querySelector('#screen-body .col-reward'),
+    }));
+    if (d.on !== id || d.cards !== 12 || !d.reward) failures.push(`[${tag}] album tab ${id}: on=${d.on}, ${d.cards} cards, reward line ${d.reward}`);
+    pics += d.pics;
+    owned += d.owned;
+    const bad = await brokenText(page, '#screen-body .col-tab span, #screen-body .acard b, #screen-body .acard small, #screen-body .col-reward');
+    if (bad.length) failures.push(`[${tag}] album ${id}: ${bad.join('; ')}`);
+    await smallText(page, `${tag} album ${id}`);
+    if (safe) await checkSafeArea(page, `${tag} album ${id}`);
+  }
+  if (pics < 3) failures.push(`[${tag}] album: only ${pics} of ${owned} restored cards show a 128² picture`);
+  const stored = await page.evaluate(() => new Promise((res) => {
+    const r = indexedDB.open('shine-shop');
+    r.onsuccess = () => {
+      const q = r.result.transaction('thumbs').objectStore('thumbs').count();
+      q.onsuccess = () => res(q.result);
+      q.onerror = () => res(-1);
+    };
+    r.onerror = () => res(-1);
+  }));
+  if (!(stored >= pics)) failures.push(`[${tag}] album pictures not in IndexedDB (${stored} stored, ${pics} shown)`);
+  // the 3D view: an owned card with a picture
+  const card = await page.$('#screen-body .acard.owned');
+  if (!card) {
+    const first = await page.$$eval('#screen-body .col-tab', (l) => l.find((e) => !/^0\//.test(e.querySelector('b').textContent))?.dataset.id);
+    if (first) await page.click(`#screen-body .col-tab[data-id="${first}"]`);
+    await sleep(250);
+  }
+  await page.click('#screen-body .acard.owned');
+  await page.waitForSelector('#modal .viewer-box canvas', { visible: true, timeout: 20000 * T });
+  await sleep(800);
+  const v0 = await page.evaluate(() => ({ f: window.__shine.viewer?.frames ?? 0, a: window.__shine.viewer?.angle ?? 0 }));
+  const box = await page.$eval('#modal .viewer-box canvas', (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+  await page.mouse.move(box.x + box.w * 0.3, box.y + box.h / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + box.w * (0.3 + i * 0.05), box.y + box.h / 2);
+  await page.mouse.up();
+  await sleep(400 * T);
+  const v1 = await page.evaluate(() => {
+    const c = document.querySelector('#modal .viewer-box canvas');
+    const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let drawn = 0;
+    for (let i = 3; i < px.length; i += 16) if (px[i] > 200) drawn++;
+    return { f: window.__shine.viewer?.frames ?? 0, a: window.__shine.viewer?.angle ?? 0, drawn: drawn / (px.length / 16) };
+  });
+  if (v1.f <= v0.f) failures.push(`[${tag}] album 3D view does not draw (${v0.f} → ${v1.f} frames)`);
+  if (Math.abs(v1.a - v0.a) < 0.5) failures.push(`[${tag}] album 3D view did not turn under the finger (${v0.a.toFixed(2)} → ${v1.a.toFixed(2)})`);
+  if (!(v1.drawn > 0.04)) failures.push(`[${tag}] album 3D view is empty (${(v1.drawn * 100).toFixed(1)}% drawn)`);
+  await shot(page, `${tag}-album-3d.png`);
+  await smallText(page, `${tag} album 3D`);
+  if (safe) await checkSafeArea(page, `${tag} album 3D`);
+  await page.click('#modal .modal-x');
+  await sleep(400);
+  if (await page.evaluate(() => !!window.__shine.viewer || window.__shine.ui.modalOpen)) failures.push(`[${tag}] album 3D view did not close`);
+  await page.click('[data-tab="workshop"]');
+  await sleep(500);
+  // the reward: the last card of a set
+  const before = await page.evaluate(() => ({ coins: window.__shine.state.economy.coins, n: window.__shine.log.count('collection_done') }));
+  await page.evaluate(() => window.__shine.debugAlmostCollection('sea'));
+  await page.evaluate(() => window.__shine.debugCleanAll());
+  await page.waitForFunction(() => [...document.querySelectorAll('#sell-btn, #sell-now')].some((e) => e.offsetParent !== null), { timeout: 30000 * T });
+  if (await page.$eval('#sell-now', (e) => e.offsetParent !== null).catch(() => false)) {
+    await page.click('#sell-now');
+    await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
+  }
+  await sleep(300);
+  await page.click('#sell-btn');
+  const got = await page.waitForSelector('#collection-ok', { visible: true, timeout: 10000 * T }).then(() => true, () => false);
+  if (!got) failures.push(`[${tag}] no reward window for the complete collection`);
+  else {
+    await shot(page, `${tag}-collection-done.png`);
+    await smallText(page, `${tag} collection done`);
+    const bad = await brokenText(page, '#modal .modal-title, #modal .modal-text, #modal .btn');
+    if (bad.length) failures.push(`[${tag}] collection reward: ${bad.join('; ')}`);
+    await page.click('#collection-ok');
+    await sleep(800);
+  }
+  const after = await page.evaluate(() => ({
+    coins: window.__shine.state.economy.coins,
+    n: window.__shine.log.count('collection_done'),
+    skin: window.__shine.state.skinsOwned.includes('marine'),
+    done: window.__shine.state.collections.includes('sea'),
+  }));
+  if (after.n !== before.n + 1 || !after.skin || !after.done) failures.push(`[${tag}] collection reward: event ${before.n}→${after.n}, skin ${after.skin}, done ${after.done}`);
+  if (!(after.coins > before.coins)) failures.push(`[${tag}] collection reward gave no coins (${before.coins} → ${after.coins})`);
+  await page.click('[data-tab="collection"]');
+  await sleep(300);
+  await page.click('#screen-body .col-tab[data-id="sea"]');
+  await sleep(250);
+  if (!(await page.$('#screen-body .col-tab[data-id="sea"].done')) || !(await page.$('#screen-body .col-reward.done'))) failures.push(`[${tag}] album does not show the sea collection as complete`);
+  await page.click('[data-tab="workshop"]');
+  await sleep(300);
+  await page.click('[data-sheet="shop"]').catch(() => {});
+  await sleep(400);
+  const shop = await page.evaluate(() => ({
+    reward: document.querySelectorAll('#sheet-body .card.skin .skin-reward').length,
+    buy: [...document.querySelectorAll('#sheet-body [data-action="buy-skin"]')].map((b) => b.dataset.id),
+  }));
+  if (shop.reward !== 4 || shop.buy.some((id) => ['clockwork', 'porcelain', 'oak', 'marine', 'velvet'].includes(id))) failures.push(`[${tag}] shop: reward skins ${JSON.stringify(shop)}`);
+  await page.click('#sheet-close').catch(() => {});
+  await sleep(300);
+}
+
 /** Б13: the corner helper widget must not cover any item (375×667, initial pose). */
 async function checkWidgetOverlap(page) {
   const items = await page.evaluate(() => window.__shine.debugItemIds());
@@ -1074,7 +1202,8 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('uv checked'); await checkThinWall(page);
     step('thin wall checked'); await checkLayerIntros(page, tag);
     step('new layers checked (cobweb #12, sticker #20, crack #35)', true); await checkPolish(page, tag);
-    step('polishing checked (#50)', true);
+    step('polishing checked (#50)', true); await checkCollections(page, tag, false);
+    step('collections checked', true);
     await page.click('[data-tab="collection"]');
     await sleep(400);
     await shot(page, `${tag}-08-album.png`);

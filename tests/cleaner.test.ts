@@ -51,7 +51,7 @@ function plate(): Raster {
   return { size: S, pos, covered, cellStart, cellItems, low, lowNrm, lowCount: LOW * LOW, visibleCount: N, coveredCount: N, overlapCount: 0, overlap: new Uint8Array(N), visDirs, visTotal: 40 };
 }
 
-const item = (layers: ItemDef['layers']): ItemDef => ({ id: 't', price: 1, layers, unlockAt: 0, sizeCm: 10, shape: 'cup', look: 'clay' });
+const item = (layers: ItemDef['layers']): ItemDef => ({ id: 't', price: 1, layers, unlockAt: 0, sizeCm: 10, shape: 'cup', look: 'clay', collection: 'tea' });
 const li = (id: string) => LAYERS.findIndex((l) => l.id === id);
 
 /** Rubs the whole plate (all 'rub' layers and the sticky trace) `passes` times. */

@@ -1,7 +1,7 @@
 // Pure economy formulas. No Three.js, no DOM.
 import {
-  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, LAYERS, NO_REPEAT, OFFLINE_CAP_SECONDS, POLISH_FROM, PRELOAD_ITEMS, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
-  type HelperDef, type IntroId, type ItemDef, type LayerDef, type LayerId, type RarityId, type ToolDef,
+  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, LAYERS, COLLECTION_REWARD_SHARE, NO_REPEAT, OFFLINE_CAP_SECONDS, POLISH_FROM, PRELOAD_ITEMS, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
+  type CollectionId, type HelperDef, type IntroId, type ItemDef, type LayerDef, type LayerId, type RarityId, type ToolDef,
 } from './config';
 
 export const itemById = (id: string): ItemDef => {
@@ -100,6 +100,16 @@ export function preloadItems(restored: number, n = PRELOAD_ITEMS): ItemDef[] {
   const end = next < 0 ? byUnlock.length : next;
   const from = Math.max(0, Math.min(end - Math.ceil(n / 2), byUnlock.length - n));
   return byUnlock.slice(from, from + n);
+}
+
+/** Items of a collection, in unlock order. */
+export function collectionItems(id: CollectionId): ItemDef[] {
+  return ITEMS.filter((i) => i.collection === id).sort((a, b) => a.unlockAt - b.unlockAt);
+}
+
+/** Coins for a complete collection: COLLECTION_REWARD_SHARE of its items' base prices. */
+export function collectionCoins(id: CollectionId): number {
+  return Math.round(collectionItems(id).reduce((n, i) => n + i.price, 0) * COLLECTION_REWARD_SHARE);
 }
 
 /** Is polishing offered on item number `n`? */

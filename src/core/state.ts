@@ -1,7 +1,7 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
-import { GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, SPECIAL_TOOLS, TOOLS, type RarityId } from './config';
+import { COLLECTIONS, GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type RarityId } from './config';
 import {
-  helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
+  collectionCoins, collectionItems, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
   canPolish, introItemAt, offlineEarnings, pickItem, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
@@ -39,6 +39,8 @@ export interface Stats {
   timedItems: number;
   /** Items sold polished (3.4). */
   polished: number;
+  /** Coins from collection rewards (4.2). */
+  coinsFromCollections: number;
 }
 
 /** Currencies (save v2): coins — for tools, helpers, skins; shine — for the shop (from stage 5). */
@@ -57,6 +59,8 @@ export interface GameState {
   helpers: Record<string, number>;
   helperProgress: Record<string, number>;
   album: Record<string, AlbumEntry>;
+  /** Collections already rewarded (4.2), in the order they were completed. */
+  collections: CollectionId[];
   /** Position in the current golden bag and the slot holding the golden find. */
   bag: { pos: number; golden: number };
   rng: number;
@@ -94,11 +98,12 @@ export function createState(seed: number): GameState {
     helpers: Object.fromEntries(HELPERS.map((h) => [h.id, 0])),
     helperProgress: Object.fromEntries(HELPERS.map((h) => [h.id, 0])),
     album: {},
+    collections: [],
     bag: { pos: 0, golden: 0 },
     rng: seed >>> 0,
     current: null,
     recent: [],
-    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0 },
+    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0 },
     session: null,
     pendingOffline: null,
   };
@@ -135,10 +140,13 @@ export function startNextItem(s: GameState): CurrentItem {
   return s.current;
 }
 
-/** Marks the current item restored and adds it to the album. Returns true if it is a new album card. */
-export function completeItem(s: GameState): { isNew: boolean } {
+/**
+ * Marks the current item restored and adds it to the album. `isNew` — a new album card; `collection` — the card
+ * completed its collection: the reward (coins and the collection's skin) is already credited.
+ */
+export function completeItem(s: GameState): { isNew: boolean; collection: CollectionReward | null } {
   const c = s.current;
-  if (!c || c.done) return { isNew: false };
+  if (!c || c.done) return { isNew: false, collection: null };
   c.done = true;
   s.restored++;
   const order: RarityId[] = ['common', 'rare', 'epic'];
@@ -150,7 +158,32 @@ export function completeItem(s: GameState): { isNew: boolean } {
     if (order.indexOf(c.rarity) > order.indexOf(e.best)) e.best = c.rarity;
     if (c.golden) e.golden++;
   }
-  return { isNew };
+  return { isNew, collection: isNew ? rewardCollection(s, itemById(c.itemId).collection) : null };
+}
+
+export interface CollectionReward {
+  id: CollectionId;
+  coins: number;
+  skin: string;
+}
+
+/** Album cards of a collection the player has, of how many. */
+export function collectionProgress(s: GameState, id: CollectionId): { have: number; total: number; done: boolean } {
+  const items = collectionItems(id);
+  const have = items.filter((i) => s.album[i.id]).length;
+  return { have, total: items.length, done: s.collections.includes(id) };
+}
+
+/** Credits the reward once, when every card of the collection is in the album. */
+export function rewardCollection(s: GameState, id: CollectionId): CollectionReward | null {
+  const p = collectionProgress(s, id);
+  if (p.done || p.have < p.total) return null;
+  const def = COLLECTIONS.find((x) => x.id === id)!;
+  const coins = collectionCoins(id);
+  s.collections.push(id);
+  earn(s, coins, 'collections');
+  if (!s.skinsOwned.includes(def.skin)) s.skinsOwned.push(def.skin);
+  return { id, coins, skin: def.skin };
 }
 
 export function currentPrice(s: GameState): number {
@@ -185,12 +218,13 @@ export function sellCurrent(s: GameState): number {
   return price;
 }
 
-function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline') {
+function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline' | 'collections') {
   s.economy.coins += amount;
   s.stats.coinsEarned += amount;
   if (src === 'items') s.stats.coinsFromItems += amount;
   if (src === 'helpers') s.stats.coinsFromHelpers += amount;
   if (src === 'offline') s.stats.coinsOffline += amount;
+  if (src === 'collections') s.stats.coinsFromCollections += amount;
 }
 
 export type BuyResult = { ok: true; cost: number } | { ok: false; reason: 'owned' | 'coins' | 'locked' | 'max' };
@@ -217,6 +251,7 @@ export function buySkin(s: GameState, id: string): BuyResult {
   const sk = SKINS.find((x) => x.id === id);
   if (!sk) throw new Error(`unknown skin ${id}`);
   if (s.skinsOwned.includes(id)) return { ok: false, reason: 'owned' };
+  if (sk.collection) return { ok: false, reason: 'locked' }; // a collection reward, not sold
   if (s.economy.coins < sk.cost) return { ok: false, reason: 'coins' };
   s.economy.coins -= sk.cost;
   s.skinsOwned.push(id);
