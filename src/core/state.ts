@@ -1,8 +1,8 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
-import { COLLECTIONS, GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type RarityId } from './config';
+import { COLLECTIONS, GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
 import {
   collectionCoins, collectionItems, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
-  canPolish, introItemAt, offlineEarnings, pickItem, polishedPrice, rollRarity, specialAvailable, toolById,
+  canPolish, introItemAt, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
 
@@ -131,13 +131,25 @@ export function drawGolden(s: GameState): boolean {
 export function startNextItem(s: GameState): CurrentItem {
   // the draw happens anyway, so the random sequence does not depend on intros
   const r = nextRandom(s);
-  const item = introItemAt(s.restored + 1) ?? pickItem(s.restored, r, s.recent);
+  const item = introItemAt(s.restored + 1) ?? newCardItem(s, r) ?? pickItem(s.restored, r, s.recent);
   const first = s.restored === 0;
   const rarity = first ? 'common' : rollRarity(nextRandom(s));
   const golden = drawGolden(s);
   s.current = { itemId: item.id, rarity, golden, n: s.restored + 1, done: false };
   s.recent = [...s.recent, item.id].slice(-6);
   return s.current;
+}
+
+/**
+ * An unlocked item without an album card comes first (4.3): a new card arrives as soon as its item opens, so the
+ * unlock curve sets the pace of new cards. Of several, the earliest unlocked; ties are drawn with `r`.
+ */
+export function newCardItem(s: GameState, r: number): ItemDef | null {
+  const fresh = unlockedItems(s.restored).filter((i) => !s.album[i.id]);
+  if (!fresh.length) return null;
+  const first = Math.min(...fresh.map((i) => i.unlockAt));
+  const pool = fresh.filter((i) => i.unlockAt === first);
+  return pool[Math.min(pool.length - 1, Math.floor(r * pool.length))];
 }
 
 /**

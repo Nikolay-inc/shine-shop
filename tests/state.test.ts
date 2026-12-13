@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GOLDEN_EVERY, PUTTY, addPendingOffline, collectPendingOffline, itemById, nextLockedItem, buyHelper, buySkin, buyTool, collectOffline, completeItem, createState, currentPrice, drawGolden,
-  goals, helperById, helperCycle, sellCurrent, startNextItem, tickHelpers,
+  goals, helperById, helperCycle, sellCurrent, startNextItem, tickHelpers, toolById,
 } from '../src/core';
 
 describe('golden bag', () => {
@@ -71,7 +71,7 @@ describe('shop', () => {
     expect(s.tool).toBe('brush');
     expect(buyTool(s, 'brush')).toEqual({ ok: false, reason: 'owned' });
     expect(buyTool(s, 'washer').ok).toBe(true);
-    expect(s.economy.coins).toBe(1000 - 55 - 600);
+    expect(s.economy.coins).toBe(1000 - toolById('brush').cost - toolById('washer').cost);
   });
   it('the putty brush is in the shop from item #35, any tool in hand, and is never put in hand', () => {
     const s = createState(1);
