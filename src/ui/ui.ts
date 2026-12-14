@@ -84,12 +84,14 @@ export class Ui {
             <button class="icon-btn" id="btn-sound" aria-label="${t('hud.sound')}"></button>
           </div>
         </header>
-        <div id="goals" class="ws"></div>
-        <button id="helper-widget" class="ws" aria-label="${t('hud.helpers')}">
-          <canvas width="128" height="96"></canvas>
-          <div class="hw-text"><b id="hw-title"></b><small id="hw-sub"></small></div>
-          <div class="bar"><i id="hw-bar"></i></div>
-        </button>
+        <div id="hud-left" class="ws">
+          <div id="goals"></div>
+          <button id="helper-widget" aria-label="${t('hud.helpers')}">
+            <canvas width="128" height="96"></canvas>
+            <div class="hw-text"><b id="hw-title"></b><small id="hw-sub"></small></div>
+            <div class="bar"><i id="hw-bar"></i></div>
+          </button>
+        </div>
         <div id="item-info" class="ws">
           <div class="item-line"><span id="item-name"></span><span id="item-badge" class="badge"></span></div>
           <div class="progress"><i id="progress-fill"></i><span id="progress-text">0%</span></div>
@@ -246,7 +248,7 @@ export class Ui {
           const icon = g.kind === 'tool' ? toolIcon(g.id, '#f4c27a', '#8a5a2b') : g.kind === 'helper' ? ICONS.helper : ICONS.album;
           const title = nm(g.kind === 'album' ? 'item' : g.kind, g.id);
           const short = g.kind === 'album' ? title : nm(g.kind === 'tool' ? 'tool_short' : 'helper_short', g.id);
-          return `<div class="goal" data-kind="${g.kind}" data-id="${g.id}" title="${title}"><span class="gi">${icon}</span><div class="gt"><span>${short}</span><div class="bar"><i></i></div></div><b></b></div>`;
+          return `<div class="goal" data-kind="${g.kind}" data-id="${g.id}" title="${title}"><span class="gi">${icon}</span><div class="gt"><span>${short}</span><div class="gp"><div class="bar"><i></i></div><b></b></div></div></div>`;
         })
         .join('');
     }

@@ -182,11 +182,23 @@ button {
   color: #a08a78;
 }
 
-#goals {
+/* goals and, under them, the helper widget: the widget follows the goals' height (two-line names) */
+#hud #hud-left {
   position: absolute;
   top: calc(56px + var(--safe-t));
   left: 10px;
   right: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+#hud-left > * {
+  pointer-events: auto;
+}
+#goals {
+  align-self: stretch;
   display: flex;
   gap: 8px;
 }
@@ -224,8 +236,21 @@ button {
   overflow-wrap: normal;
   word-break: normal;
 }
+/* the counter sits on the bar's row: the name gets the whole width of the goal */
+.goal .gp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+.goal .gp .bar {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
 .goal b {
   font-size: var(--fs-caption);
+  line-height: 1;
   white-space: nowrap;
 }
 .bar {
@@ -270,9 +295,7 @@ button {
 }
 
 #helper-widget {
-  position: absolute;
-  top: calc(102px + var(--safe-t));
-  left: 10px;
+  position: relative;
   width: 92px;
   padding: 4px 4px 6px;
   border-radius: 14px;

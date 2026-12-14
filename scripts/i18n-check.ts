@@ -12,6 +12,7 @@ import { mkdirSync } from 'node:fs';
 import net from 'node:net';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { createServer } from 'vite';
+import { ITEMS, TOOLS } from '../src/core/config';
 import { staticErrors } from './i18nStatic';
 // @ts-expect-error plain JS module shared with e2e
 import { chromeArgs, findChrome } from './shots.mjs';
@@ -81,6 +82,50 @@ async function closeSheet(page: Page) {
   await sleep(250);
 }
 
+/**
+ * Every name that can stand in a goal, with the counter it gets there: all album items (late ones have a
+ * three-digit "have/need") and all tools (coin counters). Once in the game's font and once in a wide one
+ * (Verdana; on Linux, where it is missing, DejaVu Sans — the font CI renders with): a long word must fit the line.
+ */
+async function checkGoalNames(page: Page, lang: string): Promise<string[]> {
+  const albumAt = ITEMS.filter((i) => i.unlockAt > 0).map((i) => i.unlockAt - 1);
+  const tools = TOOLS.map((t) => t.id);
+  const bad: string[] = await page.evaluate(
+    async ({ albumAt, tools }) => {
+      const g = (window as any).__shine;
+      const s = g.state;
+      const keep = { restored: s.restored, toolsOwned: s.toolsOwned, coins: s.economy.coins };
+      const out: string[] = [];
+      const style = document.createElement('style');
+      document.head.append(style);
+      // (no named helpers inside: tsx would wrap them in __name, which the page does not have)
+      const states: { owned: string[]; restored: number }[] = [
+        ...tools.map((_, i) => ({ owned: tools.slice(0, i), restored: albumAt[i % albumAt.length] })),
+        ...albumAt.map((r) => ({ owned: keep.toolsOwned, restored: r })),
+      ];
+      s.economy.coins = 99999;
+      for (const font of ['', "Verdana, 'DejaVu Sans', sans-serif"]) {
+        style.textContent = font ? `#goals { font-family: ${font} }` : '';
+        for (const st of states) {
+          s.toolsOwned = st.owned;
+          s.restored = st.restored;
+          g.ui.refresh();
+          for (const span of document.querySelectorAll<HTMLElement>('#goals .gt span'))
+            if (span.scrollWidth > span.clientWidth + 1) out.push(`${font ? 'wide font ' : ''}"${span.textContent}" ${span.scrollWidth} > ${span.clientWidth}`);
+        }
+      }
+      style.remove();
+      s.restored = keep.restored;
+      s.toolsOwned = keep.toolsOwned;
+      s.economy.coins = keep.coins;
+      g.ui.refresh();
+      return [...new Set(out)];
+    },
+    { albumAt, tools },
+  );
+  return bad.map((b) => `[${lang} goal names] ${b}`);
+}
+
 async function checkLocale(browser: Browser, url: string, lang: string): Promise<string[]> {
   const out: string[] = [];
   const page = await browser.newPage();
@@ -121,6 +166,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   });
   await sleep(300);
   out.push(...(await audit(page, `${lang} hud (putty goal)`)));
+  out.push(...(await checkGoalNames(page, lang)));
   await openSheet(page, 'shop');
   out.push(...(await audit(page, `${lang} shop (putty)`)));
   await closeSheet(page);
@@ -251,6 +297,18 @@ if (!args.includes('--static')) {
       const bad = [...(await checkLocale(browser, url!, lang)), ...(await checkNoWebgl(url!, lang))];
       console.log(`${lang}: ${bad.length ? `${bad.length} problem(s)` : 'OK'} (${Math.round((Date.now() - t0) / 1000)} s)`);
       errors.push(...bad);
+    }
+    // the full layout pass in Russian is npm run e2e; goal names are checked here in every language
+    if (!langs.includes('ru')) {
+      const page = await browser.newPage();
+      await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: 1, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+      await page.evaluateOnNewDocument(() => localStorage.clear());
+      await page.goto(`${url}${url!.includes('?') ? '&' : '?'}lang=ru${T > 1 ? '&quality=low' : ''}`, { waitUntil: 'load', timeout: 60_000 * T });
+      await page.waitForFunction(() => (window as any).__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+      const bad = await checkGoalNames(page, 'ru');
+      console.log(`ru goal names: ${bad.length ? `${bad.length} problem(s)` : 'OK'}`);
+      errors.push(...bad);
+      await page.close();
     }
   } catch (e) {
     errors.push(`run failed: ${(e as Error).message}`);
