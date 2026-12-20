@@ -168,24 +168,24 @@ export const ITEMS: ItemDef[] = [
   { id: 'bucket', collection: 'sea', price: 594, layers: { dust: 1.9, web: 0.25, crack: 2 }, unlockAt: 227, sizeCm: 55, shape: 'jug', model: 'bucket', look: 'clay' },
   { id: 'ceramicvase', collection: 'living', price: 633, layers: { dust: 1.7, sticker: 2, crack: 2 }, unlockAt: 240, sizeCm: 40, shape: 'vase', model: 'ceramicvase', look: 'ceramic' },
   { id: 'multimeter', collection: 'clocks', price: 674, layers: { dust: 1.8, rust: 0.35, sticker: 2 }, unlockAt: 254, sizeCm: 28, shape: 'camera', model: 'multimeter', look: 'iron' },
-  { id: 'brasspan', collection: 'tea', price: 718, layers: { dust: 1.8, rust: 0.5 }, unlockAt: 270, sizeCm: 45, shape: 'cup', model: 'brasspan', look: 'brass' },
-  { id: 'hatchet', collection: 'workshop', price: 764, layers: { dust: 1.8, rust: 0.6, web: 0.15 }, unlockAt: 287, sizeCm: 29, shape: 'wrench', model: 'hatchet', look: 'iron' },
-  { id: 'fishknife', collection: 'sea', price: 814, layers: { dust: 1.7, rust: 0.5, sticker: 1 }, unlockAt: 306, sizeCm: 22, shape: 'key', model: 'fishknife', look: 'silver' },
-  { id: 'horsehead', collection: 'living', price: 867, layers: { dust: 1.8, web: 0.2, crack: 2 }, unlockAt: 327, sizeCm: 42, shape: 'vase', model: 'horsehead', look: 'clay' },
-  { id: 'videocam', collection: 'clocks', price: 923, layers: { dust: 1.8, rust: 0.3, sticker: 2 }, unlockAt: 348, sizeCm: 14, shape: 'camera', model: 'videocam', look: 'iron' },
-  { id: 'elkettle', collection: 'tea', price: 983, layers: { dust: 1.8, rust: 0.4, sticker: 2 }, unlockAt: 372, sizeCm: 32, shape: 'kettle', model: 'elkettle', look: 'silver' },
-  { id: 'mousetrap', collection: 'workshop', price: 1047, layers: { dust: 1.8, rust: 0.4, web: 0.3 }, unlockAt: 395, sizeCm: 10, shape: 'key', model: 'mousetrap', look: 'clay' },
-  { id: 'dagger', collection: 'sea', price: 1115, layers: { dust: 1.8, rust: 0.55, crack: 1 }, unlockAt: 418, sizeCm: 35, shape: 'key', model: 'dagger', look: 'silver' },
-  { id: 'sungka', collection: 'living', price: 1188, layers: { dust: 1.9, web: 0.2, crack: 2 }, unlockAt: 442, sizeCm: 60, shape: 'camera', model: 'sungka', look: 'clay' },
-  { id: 'instrument', collection: 'clocks', price: 1265, layers: { dust: 1.9, rust: 0.45, sticker: 3 }, unlockAt: 466, sizeCm: 41, shape: 'camera', model: 'instrument', look: 'iron' },
-  { id: 'blowtorch', collection: 'workshop', price: 1347, layers: { dust: 1.9, rust: 0.5, sticker: 1 }, unlockAt: 489, sizeCm: 26, shape: 'kettle', model: 'blowtorch', look: 'brass' },
-  { id: 'searchlight', collection: 'sea', price: 1435, layers: { dust: 1.9, rust: 0.5, web: 0.2 }, unlockAt: 515, sizeCm: 25, shape: 'lantern', model: 'searchlight', look: 'iron' },
-  { id: 'bust', collection: 'living', price: 1528, layers: { dust: 1.9, web: 0.2, crack: 3 }, unlockAt: 540, sizeCm: 51, shape: 'vase', model: 'bust', look: 'porcelain' },
-  { id: 'phoneclock', collection: 'clocks', price: 1627, layers: { dust: 1.9, rust: 0.4, web: 0.2, sticker: 2 }, unlockAt: 566, sizeCm: 50, shape: 'camera', model: 'phoneclock', look: 'brass' },
-  { id: 'toolbox', collection: 'workshop', price: 1733, layers: { dust: 1.9, rust: 0.6, sticker: 3 }, unlockAt: 592, sizeCm: 40, shape: 'camera', model: 'toolbox', look: 'iron' },
-  { id: 'hat', collection: 'sea', price: 1846, layers: { dust: 2.0, web: 0.3, sticker: 1 }, unlockAt: 618, sizeCm: 35, shape: 'cup', model: 'hat', look: 'clay' },
-  { id: 'ukulele', collection: 'living', price: 1966, layers: { dust: 1.9, web: 0.25, sticker: 2, crack: 2 }, unlockAt: 644, sizeCm: 53, shape: 'key', model: 'ukulele', look: 'clay' },
-  { id: 'megaphone', collection: 'sea', price: 2093, layers: { dust: 2.0, rust: 0.5, sticker: 2, crack: 1 }, unlockAt: 670, sizeCm: 37, shape: 'lantern', model: 'megaphone', look: 'iron' },
+  { id: 'brasspan', collection: 'tea', price: 718, layers: { dust: 1.8, rust: 0.5 }, unlockAt: 268, sizeCm: 45, shape: 'cup', model: 'brasspan', look: 'brass' },
+  { id: 'hatchet', collection: 'workshop', price: 764, layers: { dust: 1.8, rust: 0.6, web: 0.15 }, unlockAt: 282, sizeCm: 29, shape: 'wrench', model: 'hatchet', look: 'iron' },
+  { id: 'fishknife', collection: 'sea', price: 814, layers: { dust: 1.7, rust: 0.5, sticker: 1 }, unlockAt: 296, sizeCm: 22, shape: 'key', model: 'fishknife', look: 'silver' },
+  { id: 'horsehead', collection: 'living', price: 867, layers: { dust: 1.8, web: 0.2, crack: 2 }, unlockAt: 310, sizeCm: 42, shape: 'vase', model: 'horsehead', look: 'clay' },
+  { id: 'videocam', collection: 'clocks', price: 923, layers: { dust: 1.8, rust: 0.3, sticker: 2 }, unlockAt: 324, sizeCm: 14, shape: 'camera', model: 'videocam', look: 'iron' },
+  { id: 'elkettle', collection: 'tea', price: 983, layers: { dust: 1.8, rust: 0.4, sticker: 2 }, unlockAt: 380, sizeCm: 32, shape: 'kettle', model: 'elkettle', look: 'silver' },
+  { id: 'mousetrap', collection: 'workshop', price: 1047, layers: { dust: 1.8, rust: 0.4, web: 0.3 }, unlockAt: 445, sizeCm: 10, shape: 'key', model: 'mousetrap', look: 'clay' },
+  { id: 'dagger', collection: 'sea', price: 1115, layers: { dust: 1.8, rust: 0.55, crack: 1 }, unlockAt: 520, sizeCm: 35, shape: 'key', model: 'dagger', look: 'silver' },
+  { id: 'sungka', collection: 'living', price: 1188, layers: { dust: 1.9, web: 0.2, crack: 2 }, unlockAt: 605, sizeCm: 60, shape: 'camera', model: 'sungka', look: 'clay' },
+  { id: 'instrument', collection: 'clocks', price: 1265, layers: { dust: 1.9, rust: 0.45, sticker: 3 }, unlockAt: 700, sizeCm: 41, shape: 'camera', model: 'instrument', look: 'iron' },
+  { id: 'blowtorch', collection: 'workshop', price: 1347, layers: { dust: 1.9, rust: 0.5, sticker: 1 }, unlockAt: 805, sizeCm: 26, shape: 'kettle', model: 'blowtorch', look: 'brass' },
+  { id: 'searchlight', collection: 'sea', price: 1435, layers: { dust: 1.9, rust: 0.5, web: 0.2 }, unlockAt: 920, sizeCm: 25, shape: 'lantern', model: 'searchlight', look: 'iron' },
+  { id: 'bust', collection: 'living', price: 1528, layers: { dust: 1.9, web: 0.2, crack: 3 }, unlockAt: 1045, sizeCm: 51, shape: 'vase', model: 'bust', look: 'porcelain' },
+  { id: 'phoneclock', collection: 'clocks', price: 1627, layers: { dust: 1.9, rust: 0.4, web: 0.2, sticker: 2 }, unlockAt: 1180, sizeCm: 50, shape: 'camera', model: 'phoneclock', look: 'brass' },
+  { id: 'toolbox', collection: 'workshop', price: 1733, layers: { dust: 1.9, rust: 0.6, sticker: 3 }, unlockAt: 1325, sizeCm: 40, shape: 'camera', model: 'toolbox', look: 'iron' },
+  { id: 'hat', collection: 'sea', price: 1846, layers: { dust: 2.0, web: 0.3, sticker: 1 }, unlockAt: 1480, sizeCm: 35, shape: 'cup', model: 'hat', look: 'clay' },
+  { id: 'ukulele', collection: 'living', price: 1966, layers: { dust: 1.9, web: 0.25, sticker: 2, crack: 2 }, unlockAt: 1645, sizeCm: 53, shape: 'key', model: 'ukulele', look: 'clay' },
+  { id: 'megaphone', collection: 'sea', price: 2093, layers: { dust: 2.0, rust: 0.5, sticker: 2, crack: 1 }, unlockAt: 1820, sizeCm: 37, shape: 'lantern', model: 'megaphone', look: 'iron' },
 ];
 
 /**
@@ -283,13 +283,26 @@ export interface RarityDef {
   chance: number;
   mul: number;
   color: string;
+  /** Shine for restoring an item of this rarity (5.1), before the multipliers below. */
+  shine: number;
 }
 
 export const RARITIES: RarityDef[] = [
-  { id: 'common', chance: 0.72, mul: 1, color: '#c9b8a0' },
-  { id: 'rare', chance: 0.2, mul: 1.5, color: '#6fb6ff' },
-  { id: 'epic', chance: 0.08, mul: 2.5, color: '#c58cff' },
+  { id: 'common', chance: 0.72, mul: 1, color: '#c9b8a0', shine: 1 },
+  { id: 'rare', chance: 0.2, mul: 1.5, color: '#6fb6ff', shine: 2 },
+  { id: 'epic', chance: 0.08, mul: 2.5, color: '#c58cff', shine: 4 },
 ];
+
+/**
+ * Shine (5.1) — the second currency, spent on the shop (stage 6). Every restored item gives its rarity's `shine`,
+ * ×SHINE_NEW_CARD for a new album card, ×SHINE_GOLDEN for a golden find and + up to SHINE_POLISH_BONUS for a full
+ * polish (linear in the shine 0..1); rounded, at least 1. A complete collection gives COLLECTION_SHINE.
+ * Orders and showcases add more from stage 6.
+ */
+export const SHINE_NEW_CARD = 2;
+export const SHINE_GOLDEN = 3;
+export const SHINE_POLISH_BONUS = 0.5;
+export const COLLECTION_SHINE = 25;
 
 /** One in GOLDEN_EVERY items is a golden find (shuffled bag: exactly 1 per block). */
 export const GOLDEN_EVERY = 20;

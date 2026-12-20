@@ -1,7 +1,8 @@
 // Event log for analytics / the "Статистика" screen.
 export type EventType =
   | 'item_start' | 'item_done' | 'sell' | 'buy_tool' | 'buy_skin' | 'buy_helper'
-  | 'offline_collect' | 'session_start' | 'session_end' | 'polish_done' | 'collection_done';
+  | 'offline_collect' | 'session_start' | 'session_end' | 'polish_done' | 'collection_done'
+  | 'earn_shine' | 'spend_shine';
 
 export interface GameEvent {
   t: number; // epoch ms

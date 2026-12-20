@@ -1,7 +1,7 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
 import { COLLECTIONS, GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
 import {
-  collectionCoins, collectionItems, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
+  collectionCoins, collectionItems, collectionShine, itemShine, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
   canPolish, introItemAt, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
@@ -19,6 +19,8 @@ export interface CurrentItem {
   activeSeconds?: number;
   /** Shine from polishing 0..1 (3.4; raises the price up to +30 %). */
   polish?: number;
+  /** Restoring it gave a new album card (set by completeItem; doubles its shine). */
+  newCard?: boolean;
 }
 
 export interface AlbumEntry {
@@ -41,6 +43,11 @@ export interface Stats {
   polished: number;
   /** Coins from collection rewards (4.2). */
   coinsFromCollections: number;
+  /** Shine (5.1): earned in all and by source, spent. */
+  shineEarned: number;
+  shineFromItems: number;
+  shineFromCollections: number;
+  shineSpent: number;
 }
 
 /** Currencies (save v2): coins — for tools, helpers, skins; shine — for the shop (from stage 5). */
@@ -103,7 +110,7 @@ export function createState(seed: number): GameState {
     rng: seed >>> 0,
     current: null,
     recent: [],
-    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0 },
+    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineSpent: 0 },
     session: null,
     pendingOffline: null,
   };
@@ -164,6 +171,7 @@ export function completeItem(s: GameState): { isNew: boolean; collection: Collec
   const order: RarityId[] = ['common', 'rare', 'epic'];
   const e = s.album[c.itemId];
   const isNew = !e;
+  c.newCard = isNew;
   if (!e) s.album[c.itemId] = { count: 1, best: c.rarity, golden: c.golden ? 1 : 0 };
   else {
     e.count++;
@@ -176,6 +184,7 @@ export function completeItem(s: GameState): { isNew: boolean; collection: Collec
 export interface CollectionReward {
   id: CollectionId;
   coins: number;
+  shine: number;
   skin: string;
 }
 
@@ -192,10 +201,12 @@ export function rewardCollection(s: GameState, id: CollectionId): CollectionRewa
   if (p.done || p.have < p.total) return null;
   const def = COLLECTIONS.find((x) => x.id === id)!;
   const coins = collectionCoins(id);
+  const shine = collectionShine(id);
   s.collections.push(id);
   earn(s, coins, 'collections');
+  earnShine(s, shine, 'collections');
   if (!s.skinsOwned.includes(def.skin)) s.skinsOwned.push(def.skin);
-  return { id, coins, skin: def.skin };
+  return { id, coins, shine, skin: def.skin };
 }
 
 export function currentPrice(s: GameState): number {
@@ -221,13 +232,40 @@ export function setPolish(s: GameState, share: number): void {
   c.polish = k;
 }
 
+/** Shine the finished current item gives when sold (with its polish); 0 before it is restored. */
+export function currentShine(s: GameState): number {
+  const c = s.current;
+  if (!c || !c.done) return 0;
+  return itemShine(c.rarity, { isNew: c.newCard, golden: c.golden, polish: c.polish });
+}
+
+/** Sells the finished current item: its price in coins and its shine (currentShine). Returns the coins. */
 export function sellCurrent(s: GameState): number {
   const c = s.current;
   if (!c || !c.done) return 0;
   const price = currentPrice(s);
   earn(s, price, 'items');
+  earnShine(s, currentShine(s), 'items');
   s.current = null;
   return price;
+}
+
+export type ShineSource = 'items' | 'collections';
+
+export function earnShine(s: GameState, amount: number, src: ShineSource) {
+  if (!(amount > 0)) return;
+  s.economy.shine += amount;
+  s.stats.shineEarned += amount;
+  if (src === 'items') s.stats.shineFromItems += amount;
+  if (src === 'collections') s.stats.shineFromCollections += amount;
+}
+
+/** Pays `amount` of shine (the shop, stage 6). False if there is not enough — nothing changes then. */
+export function spendShine(s: GameState, amount: number): boolean {
+  if (!(amount > 0) || s.economy.shine < amount) return false;
+  s.economy.shine -= amount;
+  s.stats.shineSpent += amount;
+  return true;
 }
 
 function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline' | 'collections') {

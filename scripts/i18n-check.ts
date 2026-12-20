@@ -188,7 +188,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   out.push(...(await audit(page, `${lang} album 3D`)));
   await page.click('#viewer-ok');
   await sleep(300);
-  await page.evaluate(() => void (window as any).__shine.ui.showCollectionDone({ id: 'workshop', coins: 123456, skin: 'clockwork' }));
+  await page.evaluate(() => void (window as any).__shine.ui.showCollectionDone({ id: 'workshop', coins: 123456, shine: 1234, skin: 'clockwork' }));
   await page.waitForSelector('#collection-ok', { visible: true });
   await sleep(300);
   out.push(...(await audit(page, `${lang} collection done`)));

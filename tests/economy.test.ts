@@ -97,9 +97,9 @@ describe('offline income', () => {
 describe('item pool', () => {
   it('starts with several items and unlocks new ones over time', () => {
     expect(unlockedItems(0).length).toBeGreaterThanOrEqual(4);
-    expect(unlockedItems(1000)).toHaveLength(ITEMS.length);
+    expect(unlockedItems(5000)).toHaveLength(ITEMS.length);
     expect(nextLockedItem(0)?.id).toBe('teacup');
-    expect(nextLockedItem(1000)).toBeNull();
+    expect(nextLockedItem(5000)).toBeNull();
     expect(ITEMS.length).toBeGreaterThanOrEqual(20);
   });
   it('never repeats the last 3 items', () => {

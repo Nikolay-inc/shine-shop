@@ -752,6 +752,30 @@ button {
   width: 30px;
   height: 30px;
 }
+.coin-pop.shine-pop {
+  color: #fff6c8;
+}
+.finish-shine {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-caption);
+  font-weight: 800;
+}
+.shine-amt {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.shine-amt .ico {
+  display: inline-flex;
+  width: 1.15em;
+  height: 1.15em;
+}
+.shine-amt .ico svg {
+  width: 100%;
+  height: 100%;
+}
 
 #toasts {
   position: absolute;

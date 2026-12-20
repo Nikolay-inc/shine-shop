@@ -462,13 +462,23 @@ export class Ui {
   // ---------- floating texts & toasts ----------
 
   coinPop(x: number, y: number, amount: number, big = false) {
+    this.pop('coin', x, y, amount, big);
+  }
+
+  /** Shine flies from the item to its counter in the header (5.1). */
+  shinePop(x: number, y: number, amount: number) {
+    this.pop('shine', x, y, amount, true);
+  }
+
+  private pop(kind: 'coin' | 'shine', x: number, y: number, amount: number, big: boolean) {
     const el = document.createElement('div');
-    el.className = `coin-pop ${big ? 'big' : ''}`;
-    el.innerHTML = `${ICONS.coin}+${fmt(amount)}`;
+    el.className = `coin-pop ${kind === 'shine' ? 'shine-pop' : ''} ${big ? 'big' : ''}`;
+    el.innerHTML = `${kind === 'shine' ? ICONS.shine : ICONS.coin}+${fmt(amount)}`;
     el.style.left = `${x}px`;
     el.style.top = `${y}px`;
     this.root.appendChild(el);
-    const target = $('#coins-pill', this.root).getBoundingClientRect();
+    const pillSel = kind === 'shine' ? '#shine-pill' : '#coins-pill';
+    const target = $(pillSel, this.root).getBoundingClientRect();
     const rootR = this.root.getBoundingClientRect();
     const dx = target.left - rootR.left + 30 - x;
     const dy = target.top - rootR.top + 16 - y;
@@ -481,7 +491,7 @@ export class Ui {
       { duration: big ? 1100 : 900, easing: 'cubic-bezier(.4,0,.2,1)' },
     ).onfinish = () => el.remove();
     setTimeout(() => {
-      const pill = $('#coins-pill', this.root);
+      const pill = $(pillSel, this.root);
       pill.classList.remove('bump');
       void pill.offsetWidth;
       pill.classList.add('bump');
@@ -504,7 +514,7 @@ export class Ui {
   }
 
   /** "До/после" card with price; resolves when the player taps "Продать" (no cross: the item has to be sold). */
-  async showFinish(opts: { before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; isNew: boolean }): Promise<void> {
+  async showFinish(opts: { before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; shine: number; isNew: boolean }): Promise<void> {
     const r = rarityById(opts.rarity);
     await this.modal.open({
       cls: `finish ${opts.golden ? 'golden' : ''}`,
@@ -517,19 +527,20 @@ export class Ui {
           <div class="ba-arrow">→</div>
           <figure><img src="${opts.after}" alt="${t('finish.after')}"/><figcaption>${t('finish.after')}</figcaption></figure>
         </div>
-        ${opts.isNew ? `<div class="new-card">${ICONS.album} ${t('finish.new_card')}</div>` : ''}`,
+        ${opts.isNew ? `<div class="new-card">${ICONS.album} ${t('finish.new_card')}</div>` : ''}
+        <div class="finish-shine">${t('finish.shine', { shine: shineHtml(opts.shine) })}</div>`,
       buttons: [{ id: 'sell-btn', kind: 'primary', big: true, html: `${t('finish.sell')} <span class="ico">${ICONS.coin}</span>${fmt(opts.price)}` }],
     });
   }
 
   /** A collection is complete: its name, the coins and the skin (already credited). */
-  async showCollectionDone(r: { id: CollectionId; coins: number; skin: string }): Promise<void> {
+  async showCollectionDone(r: { id: CollectionId; coins: number; shine: number; skin: string }): Promise<void> {
     const sk = SKINS.find((k) => k.id === r.skin)!;
     await this.modal.open({
       cls: 'collection-done',
       image: `<span class="col-done-ico" style="color:${sk.color}">${toolIcon(this.getState().tool, sk.color, sk.accent)}</span>`,
       title: t('collection_done.title'),
-      text: t('collection_done.text', { name: tk(`collection.${r.id}`), n: collectionItems(r.id).length, coins: coinHtml(r.coins), skin: nm('skin', r.skin) }),
+      text: t('collection_done.text', { name: tk(`collection.${r.id}`), n: collectionItems(r.id).length, coins: coinHtml(r.coins), shine: shineHtml(r.shine), skin: nm('skin', r.skin) }),
       buttons: [{ id: 'collection-ok', kind: 'primary', big: true, html: t('collection_done.ok') }],
     });
   }
@@ -876,6 +887,10 @@ export class Ui {
 /** A coin amount that does not break between the coin and the number. */
 function coinHtml(n: number): string {
   return `<span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(n)}</span>`;
+}
+
+function shineHtml(n: number): string {
+  return `<span class="nobr shine-amt"><span class="ico">${ICONS.shine}</span>${fmt(n)}</span>`;
 }
 
 function star(g: CanvasRenderingContext2D, x: number, y: number, r: number) {

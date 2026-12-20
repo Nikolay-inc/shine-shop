@@ -3,9 +3,8 @@
 // npm run sim -- --check — exit 1 if a pacing target fails: a purchase every 1–3 min in the first 15 min,
 //                          a new album card at least every 4 min in the first hour (4.3)
 import {
-  HELPERS, ITEMS, ITEM_OVERHEAD_SECONDS, TURN_SECONDS, POLISH_FROM, POLISH_SECONDS, POLISH_SIM_ITEMS, POLISH_SIM_SHARE, SPECIAL_TOOLS, canPolish, setPolish, TOOLS, buyHelper, specialAvailable, buyTool, cleanSeconds, completeItem, createState,
-  helperCost, introErrors, introSequenceErrors, itemById, sellCurrent, startNextItem, tickHelpers, toolById,
-  totalHelperRate, type GameState,
+  HELPERS, ITEMS, SIM_PLAYER, TOOLS, buyCheapest, createState, introErrors, introSequenceErrors, playItem, totalHelperRate,
+  type Upgrade,
 } from '../src/core';
 import { hasKey, tk } from '../src/i18n';
 
@@ -27,29 +26,7 @@ interface Purchase {
   kind: 'tool' | 'helper';
 }
 
-interface Option {
-  what: string;
-  kind: 'tool' | 'helper';
-  cost: number;
-  buy: () => boolean;
-}
-
-function options(s: GameState): Option[] {
-  const out: Option[] = [];
-  const nextTool = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
-  if (nextTool) out.push({ what: name('tool', nextTool.id), kind: 'tool', cost: nextTool.cost, buy: () => buyTool(s, nextTool.id).ok });
-  for (const sp of SPECIAL_TOOLS) {
-    if (s.toolsOwned.includes(sp.id) || !specialAvailable(sp, s.restored)) continue;
-    out.push({ what: name('tool', sp.id), kind: 'tool', cost: sp.cost, buy: () => buyTool(s, sp.id).ok });
-  }
-  for (const h of HELPERS) {
-    const lvl = s.helpers[h.id] ?? 0;
-    const cost = helperCost(h, lvl);
-    if (!isFinite(cost)) continue;
-    out.push({ what: lvl === 0 ? name('helper', h.id) : `${name('helper', h.id)} ур.${lvl + 1}`, kind: 'helper', cost, buy: () => buyHelper(s, h.id).ok });
-  }
-  return out.sort((a, b) => a.cost - b.cost);
-}
+const label = (u: Upgrade) => (u.kind === 'helper' && u.level > 1 ? `${name('helper', u.id)} ур.${u.level}` : name(u.kind, u.id));
 
 export interface Card {
   t: number;
@@ -70,32 +47,16 @@ export function simulate(seed: number, duration = DURATION) {
   /** Every 10 minutes: restored items, cards, coins earned, helper income. */
   const timeline: { t: number; items: number; cards: number; purchases: number; earned: number; rate: number }[] = [];
   while (t < duration) {
-    const cur = startNextItem(s);
-    sequence.push(cur.itemId);
-    if (cur.golden) golden++;
-    // cracks take time only once the putty brush is bought (before that they do not count)
-    const dur = cleanSeconds(itemById(cur.itemId), toolById(s.tool), s.toolsOwned) + ITEM_OVERHEAD_SECONDS + TURN_SECONDS;
-    // time over the item's layers (cleanSeconds sums them); helpers work while the player cleans
-    for (let left = dur; left > 0; left -= 1) tickHelpers(s, Math.min(1, left));
-    const { isNew } = completeItem(s);
-    // polishing (from item POLISH_FROM): the average player polishes every other item, almost fully
-    let polishT = 0;
-    if (canPolish(cur.n) && polished < (items + 1 - (POLISH_FROM - 1)) * POLISH_SIM_ITEMS) {
-      setPolish(s, POLISH_SIM_SHARE);
-      polishT = POLISH_SECONDS * POLISH_SIM_SHARE;
-      for (let left = polishT; left > 0; left -= 1) tickHelpers(s, Math.min(1, left));
-      polished++;
-    }
-    t += dur + polishT;
-    if (isNew) cards.push({ t, id: cur.itemId, n: s.restored });
-    sellCurrent(s);
+    // helpers work while the player cleans and polishes; the average player polishes every other item from #50
+    const r = playItem(s, SIM_PLAYER);
+    sequence.push(r.itemId);
+    if (r.golden) golden++;
+    if (r.polished) polished++;
+    t += r.seconds;
+    if (r.isNew) cards.push({ t, id: r.itemId, n: s.restored });
     items++;
     // greedy: buy the cheapest available upgrade while affordable
-    for (;;) {
-      const opt = options(s)[0];
-      if (!opt || opt.cost > s.economy.coins || !opt.buy()) break;
-      purchases.push({ t, what: opt.what, cost: opt.cost, kind: opt.kind });
-    }
+    for (const u of buyCheapest(s)) purchases.push({ t, what: label(u), cost: u.cost, kind: u.kind });
     while (timeline.length < Math.floor(t / 600)) {
       timeline.push({ t: (timeline.length + 1) * 600, items, cards: cards.length, purchases: purchases.length, earned: s.stats.coinsEarned, rate: totalHelperRate(s.helpers) });
     }

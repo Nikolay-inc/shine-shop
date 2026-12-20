@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
-  addPendingOffline, collectPendingOffline, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
+  addPendingOffline, collectPendingOffline, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
@@ -912,7 +912,7 @@ export class Game {
     const after = this.stage.snapshot();
     this.saveThumb(def.id, c, after);
     this.ui.refresh();
-    await this.ui.showFinish({ before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), isNew });
+    await this.ui.showFinish({ before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), shine: currentShine(this.state), isNew });
     this.sell(false);
     // the set's reward before the next item: its «Новое» card must not open under this window
     if (collection) await this.collectionDone(collection);
@@ -930,9 +930,19 @@ export class Game {
       .catch((e) => console.warn('album picture failed', e));
   }
 
+  /** Pays shine for `what` (the shop, stage 6): spend_shine in the log. False if there is not enough. */
+  spendShine(amount: number, what: string): boolean {
+    if (!spendShine(this.state, amount)) return false;
+    this.logEvent('spend_shine', { amount, what });
+    this.ui.refresh();
+    this.save();
+    return true;
+  }
+
   /** The last card of a collection: its reward (already credited by completeItem) in a window. */
   private async collectionDone(r: CollectionReward) {
-    this.logEvent('collection_done', { collection: r.id, coins: r.coins, skin: r.skin });
+    this.logEvent('collection_done', { collection: r.id, coins: r.coins, shine: r.shine, skin: r.skin });
+    this.logEvent('earn_shine', { amount: r.shine, source: 'collections', collection: r.id });
     this.sound.chime(true);
     for (let i = 0; i < 5; i++) setTimeout(() => this.sound.coin(i), 300 + i * 70);
     this.ui.refresh();
@@ -1055,11 +1065,14 @@ export class Game {
   private sell(silent: boolean) {
     const c = this.state.current;
     if (!c) return;
+    const shine = currentShine(this.state);
     const price = sellCurrent(this.state);
     this.logEvent('sell', { item: c.itemId, coins: price, rarity: c.rarity, golden: c.golden });
+    if (shine > 0) this.logEvent('earn_shine', { amount: shine, source: 'items', item: c.itemId });
     if (!silent) {
       const r = this.root.getBoundingClientRect();
       this.ui.coinPop(r.width / 2, r.height * 0.42, price, true);
+      if (shine > 0) setTimeout(() => this.ui.shinePop(r.width / 2, r.height * 0.5, shine), 260);
       for (let i = 0; i < 5; i++) setTimeout(() => this.sound.coin(i), 650 + i * 70);
     }
     this.ui.refresh();
@@ -1160,7 +1173,7 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],
@@ -1176,6 +1189,10 @@ export class Game {
       [t('stats.coins_helpers'), fmtNum(Math.floor(s.stats.coinsFromHelpers))],
       [t('stats.coins_offline'), fmtNum(Math.floor(s.stats.coinsOffline))],
       [t('stats.coins_collections'), fmtNum(s.stats.coinsFromCollections)],
+      [t('stats.shine_earned'), fmtNum(s.stats.shineEarned)],
+      [t('stats.shine_items'), fmtNum(s.stats.shineFromItems)],
+      [t('stats.shine_collections'), fmtNum(s.stats.shineFromCollections)],
+      [t('stats.shine_spent'), fmtNum(s.stats.shineSpent)],
       [t('stats.helper_income'), t('stats.per_sec', { rate: fmtDec(totalHelperRate(s.helpers)) })],
       [t('stats.tools'), s.toolsOwned.map((id) => tk(`tool.${id}`)).join(', ')],
       ['FPS', `${Math.round(this.fps)} (pixel ratio ${this.stage.renderer.getPixelRatio()})`],

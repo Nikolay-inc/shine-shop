@@ -1,6 +1,6 @@
 // Pure economy formulas. No Three.js, no DOM.
 import {
-  BASE_CLEAN_SECONDS, GOLDEN_MUL, HELPERS, ITEMS, LAYERS, COLLECTION_REWARD_SHARE, NO_REPEAT, OFFLINE_CAP_SECONDS, POLISH_FROM, PRELOAD_ITEMS, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
+  BASE_CLEAN_SECONDS, COLLECTION_SHINE, GOLDEN_MUL, SHINE_GOLDEN, SHINE_NEW_CARD, SHINE_POLISH_BONUS, HELPERS, ITEMS, LAYERS, COLLECTION_REWARD_SHARE, NO_REPEAT, OFFLINE_CAP_SECONDS, POLISH_FROM, PRELOAD_ITEMS, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
   type CollectionId, type HelperDef, type IntroId, type ItemDef, type LayerDef, type LayerId, type RarityId, type ToolDef,
 } from './config';
 
@@ -25,6 +25,16 @@ export const rarityById = (id: RarityId) => RARITIES.find((r) => r.id === id)!;
 export function itemPrice(item: ItemDef, rarity: RarityId, golden: boolean): number {
   return Math.round(item.price * rarityById(rarity).mul * (golden ? GOLDEN_MUL : 1));
 }
+
+/** Shine for a restored item (5.1): by rarity, ×2 for a new card, ×3 for a golden find, + up to 50 % for polish. */
+export function itemShine(rarity: RarityId, o: { isNew?: boolean; golden?: boolean; polish?: number } = {}): number {
+  const k = Math.min(1, Math.max(0, Number.isFinite(o.polish) ? o.polish! : 0));
+  const raw = rarityById(rarity).shine * (o.isNew ? SHINE_NEW_CARD : 1) * (o.golden ? SHINE_GOLDEN : 1) * (1 + SHINE_POLISH_BONUS * k);
+  return Math.max(1, Math.round(raw));
+}
+
+/** Shine for a complete collection. */
+export const collectionShine = (_id: CollectionId): number => COLLECTION_SHINE;
 
 /** Rarity from a uniform random number in [0,1). */
 export function rollRarity(r: number): RarityId {

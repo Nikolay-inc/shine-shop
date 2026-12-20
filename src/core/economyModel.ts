@@ -1,0 +1,272 @@
+// Economy model for 14 days (5.1), after Glowtrail's economyModel: three player profiles play a few short sessions a
+// day with offline income in between. No formulas of its own — it drives the real game actions (startNextItem,
+// completeItem, setPolish, sellCurrent, buyTool / buyHelper, tickHelpers, collectOffline), so whatever changes in
+// config.ts shows up here. npm run sim-economy prints it; the 2-hour pacing sim (npm run sim) shares playItem and
+// the greedy purchases.
+import { HELPERS, ITEM_OVERHEAD_SECONDS, OFFLINE_WINDOW_SECONDS, POLISH_FROM, POLISH_SECONDS, POLISH_SIM_ITEMS, POLISH_SIM_SHARE, SPECIAL_TOOLS, TOOLS, TURN_SECONDS } from './config';
+import { canPolish, cleanSeconds, helperCost, itemById, specialAvailable, toolById, totalHelperRate } from './economy';
+import {
+  buyHelper, buyTool, collectOffline, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers,
+  type CollectionReward, type GameState,
+} from './state';
+
+// ---------------------------------------------------------------------------
+// Players
+
+export type ProfileId = 'weak' | 'average' | 'strong';
+
+export interface PlayStyle {
+  /** Cleaning time relative to the average player (1.25 = a quarter slower). */
+  speed: number;
+  /** From item POLISH_FROM: the share of items polished and the shine they are polished to. */
+  polishItems: number;
+  polishShare: number;
+}
+
+export interface PlayerProfile extends PlayStyle {
+  id: ProfileId;
+  minutesPerDay: number;
+  /** Hour of the day each session starts at (the day's minutes split evenly between them). */
+  sessions: readonly number[];
+}
+
+/** The average player of the 2-hour pacing sim (npm run sim). */
+export const SIM_PLAYER: PlayStyle = { speed: 1, polishItems: POLISH_SIM_ITEMS, polishShare: POLISH_SIM_SHARE };
+
+export const PLAYER_PROFILES: readonly PlayerProfile[] = [
+  { id: 'weak', minutesPerDay: 10, sessions: [9, 20], speed: 1.25, polishItems: 0.3, polishShare: 0.7 },
+  { id: 'average', minutesPerDay: 25, sessions: [8, 13, 21], ...SIM_PLAYER },
+  { id: 'strong', minutesPerDay: 60, sessions: [8, 12, 17, 22], speed: 0.85, polishItems: 0.8, polishShare: 1 },
+];
+
+export const ECON_DAYS = 14;
+const DAY = 24 * 3600;
+
+/**
+ * Targets sim-economy fails on: in the first hour of play the wait for the next purchase or new card is at most
+ * `firstHourGap` (weak and average); the average player has `cardsDay14` album cards after 14 days; the weak player
+ * never goes longer than `wall` (real time) without a purchase or a new card. `seedShare` of the seeds must pass.
+ */
+export const ECON_TARGETS = {
+  firstHour: 3600,
+  firstHourGap: 300,
+  cardsDay14: [45, 55] as const,
+  wall: DAY,
+  seedShare: 0.9,
+};
+
+// ---------------------------------------------------------------------------
+// One item and the purchases (shared with the 2-hour sim)
+
+/** Helpers work while the player cleans: whole-second ticks, like the game's frames add up to. */
+export function workHelpers(s: GameState, seconds: number) {
+  for (let left = seconds; left > 0; left -= 1) tickHelpers(s, Math.min(1, left));
+}
+
+export interface ItemPlay {
+  itemId: string;
+  n: number;
+  /** Seconds of play: cleaning (with the item's own overhead and turning) and polishing. */
+  seconds: number;
+  isNew: boolean;
+  golden: boolean;
+  polished: boolean;
+  coins: number;
+  shine: number;
+  collection: CollectionReward | null;
+}
+
+/** Puts the next item on the stand, cleans it, polishes it (from item 50, as the style says) and sells it. */
+export function playItem(s: GameState, style: PlayStyle): ItemPlay {
+  const cur = startNextItem(s);
+  // cracks take time only once the putty brush is bought (before that they do not count)
+  const clean = (cleanSeconds(itemById(cur.itemId), toolById(s.tool), s.toolsOwned) + ITEM_OVERHEAD_SECONDS + TURN_SECONDS) * style.speed;
+  workHelpers(s, clean);
+  const { isNew, collection } = completeItem(s);
+  let polishT = 0;
+  if (canPolish(cur.n) && s.stats.polished < (cur.n - (POLISH_FROM - 1)) * style.polishItems) {
+    setPolish(s, style.polishShare);
+    polishT = POLISH_SECONDS * style.polishShare * style.speed;
+    workHelpers(s, polishT);
+  }
+  const polished = !!cur.polish;
+  const shine = currentShine(s);
+  const coins = sellCurrent(s);
+  return { itemId: cur.itemId, n: cur.n, seconds: clean + polishT, isNew, golden: cur.golden, polished, coins, shine, collection };
+}
+
+export interface Upgrade {
+  kind: 'tool' | 'helper';
+  id: string;
+  /** Level after buying (tools: 1). */
+  level: number;
+  cost: number;
+}
+
+/** Everything the player could buy now, cheapest first: the next tool, special tools in the shop, helper levels. */
+export function upgradeOptions(s: GameState): Upgrade[] {
+  const out: Upgrade[] = [];
+  const nextTool = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
+  if (nextTool) out.push({ kind: 'tool', id: nextTool.id, level: 1, cost: nextTool.cost });
+  for (const sp of SPECIAL_TOOLS) {
+    if (s.toolsOwned.includes(sp.id) || !specialAvailable(sp, s.restored)) continue;
+    out.push({ kind: 'tool', id: sp.id, level: 1, cost: sp.cost });
+  }
+  for (const h of HELPERS) {
+    const lvl = s.helpers[h.id] ?? 0;
+    const cost = helperCost(h, lvl);
+    if (isFinite(cost)) out.push({ kind: 'helper', id: h.id, level: lvl + 1, cost });
+  }
+  return out.sort((a, b) => a.cost - b.cost);
+}
+
+/** Greedy player: buys the cheapest upgrade while it is affordable. Returns what was bought, in order. */
+export function buyCheapest(s: GameState): Upgrade[] {
+  const out: Upgrade[] = [];
+  for (;;) {
+    const u = upgradeOptions(s)[0];
+    if (!u || u.cost > s.economy.coins) break;
+    const r = u.kind === 'tool' ? buyTool(s, u.id) : buyHelper(s, u.id);
+    if (!r.ok) break;
+    out.push(u);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 14 days
+
+export interface EconEvent {
+  /** Seconds of play so far and real time since day 1, 00:00. */
+  play: number;
+  at: number;
+  /** When the session it happened in started (real time, like `at`). */
+  session: number;
+  /** Day, 1-based. */
+  day: number;
+  kind: 'tool' | 'helper' | 'card' | 'collection';
+  id: string;
+  level?: number;
+  cost?: number;
+}
+
+export interface DaySummary {
+  day: number;
+  /** Totals at the end of the day. */
+  playMinutes: number;
+  items: number;
+  cards: number;
+  coins: number;
+  coinsEarned: number;
+  coinsOffline: number;
+  shine: number;
+  helperRate: number;
+  purchases: number;
+}
+
+export interface EconRun {
+  profile: ProfileId;
+  events: EconEvent[];
+  days: DaySummary[];
+  /** The longest wait (play seconds) for a purchase or a new card in the first hour of play. */
+  firstHourGap: number;
+  cards: number;
+  /**
+   * The longest real-time stretch without a purchase or a new card, between the starts of the sessions they came in
+   * (one session with nothing new between two good ones = a day; two in a row = longer). And when it started.
+   */
+  wall: { seconds: number; from: number };
+  state: GameState;
+}
+
+/** Plays `days` days of `p`'s sessions from a new game. */
+export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): EconRun {
+  const s = createState(seed);
+  const events: EconEvent[] = [];
+  const summaries: DaySummary[] = [];
+  const len = (p.minutesPerDay * 60) / p.sessions.length;
+  let play = 0;
+  let lastEnd: number | null = null;
+  let session = 0;
+  const push = (e: Omit<EconEvent, 'day' | 'session'>) => events.push({ ...e, session, day: Math.floor(e.at / DAY) + 1 });
+  const buy = (at: number) => {
+    for (const u of buyCheapest(s)) push({ play, at, kind: u.kind, id: u.id, level: u.level, cost: u.cost });
+  };
+  for (let d = 0; d < days; d++) {
+    for (const hour of p.sessions) {
+      const start = Math.max(d * DAY + hour * 3600, lastEnd ?? 0);
+      session = start;
+      if (lastEnd !== null && start - lastEnd >= OFFLINE_WINDOW_SECONDS) {
+        collectOffline(s, start - lastEnd);
+        buy(start);
+      }
+      let t = 0;
+      while (t < len) {
+        const r = playItem(s, p);
+        t += r.seconds;
+        play += r.seconds;
+        const at = start + t;
+        if (r.isNew) push({ play, at, kind: 'card', id: r.itemId });
+        if (r.collection) push({ play, at, kind: 'collection', id: r.collection.id });
+        buy(at);
+      }
+      lastEnd = start + t;
+    }
+    summaries.push({
+      day: d + 1,
+      playMinutes: play / 60,
+      items: s.restored,
+      cards: Object.keys(s.album).length,
+      coins: s.economy.coins,
+      coinsEarned: s.stats.coinsEarned,
+      coinsOffline: s.stats.coinsOffline,
+      shine: s.stats.shineEarned,
+      helperRate: totalHelperRate(s.helpers),
+      purchases: events.filter((e) => e.kind === 'tool' || e.kind === 'helper').length,
+    });
+  }
+  const progress = events.filter((e) => e.kind !== 'collection');
+  return {
+    profile: p.id,
+    events,
+    days: summaries,
+    firstHourGap: maxGap(progress.filter((e) => e.play <= ECON_TARGETS.firstHour).map((e) => e.play), 0, ECON_TARGETS.firstHour),
+    cards: Object.keys(s.album).length,
+    wall: longestWall(progress.map((e) => e.session), days * DAY),
+    state: s,
+  };
+}
+
+/** The longest gap between sorted times, counting from `from` and up to `to`. */
+export function maxGap(times: number[], from: number, to: number): number {
+  const all = [from, ...times, to];
+  let m = 0;
+  for (let i = 1; i < all.length; i++) m = Math.max(m, all[i] - all[i - 1]);
+  return m;
+}
+
+function longestWall(times: number[], end: number): { seconds: number; from: number } {
+  const all = [0, ...times, end];
+  let best = { seconds: 0, from: 0 };
+  for (let i = 1; i < all.length; i++) if (all[i] - all[i - 1] > best.seconds) best = { seconds: all[i] - all[i - 1], from: all[i - 1] };
+  return best;
+}
+
+export interface TargetCheck {
+  profile: ProfileId;
+  what: 'firstHourGap' | 'cardsDay14' | 'wall';
+  ok: boolean;
+  value: number;
+}
+
+/** The targets that apply to a run (see ECON_TARGETS). */
+export function checkTargets(r: EconRun): TargetCheck[] {
+  const out: TargetCheck[] = [];
+  if (r.profile !== 'strong') out.push({ profile: r.profile, what: 'firstHourGap', ok: r.firstHourGap <= ECON_TARGETS.firstHourGap, value: r.firstHourGap });
+  if (r.profile === 'average') {
+    const [lo, hi] = ECON_TARGETS.cardsDay14;
+    out.push({ profile: r.profile, what: 'cardsDay14', ok: r.cards >= lo && r.cards <= hi, value: r.cards });
+  }
+  if (r.profile === 'weak') out.push({ profile: r.profile, what: 'wall', ok: r.wall.seconds <= ECON_TARGETS.wall, value: r.wall.seconds });
+  return out;
+}

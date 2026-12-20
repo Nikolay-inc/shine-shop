@@ -748,6 +748,40 @@ async function checkModalClose(page, label) {
   }
 }
 
+/**
+ * 5.1: the sale that completed a set gave the item's shine (as the window said) and the collection's — two
+ * earn_shine; the header shows the total; spending logs spend_shine; the statistics show both counters and sums.
+ */
+async function checkShine(page, tag, startShine, fin, finShine) {
+  const s = await page.evaluate(() => {
+    const g = window.__shine;
+    const col = [...g.log.events].reverse().find((e) => e.type === 'collection_done');
+    return { shine: g.state.economy.shine, earn: g.log.count('earn_shine'), colShine: col?.data?.shine ?? 0, header: document.querySelector('#shine').textContent };
+  });
+  // the collection's shine comes with the last card (before the window), the item's with the sale
+  if (s.shine !== startShine + finShine + s.colShine || fin.shine !== startShine + s.colShine || !(s.colShine > 0)) {
+    failures.push(`[${tag}] shine: ${startShine} + ${s.colShine} (collection, window shows ${fin.shine}) + ${finShine} (item) ≠ ${s.shine}`);
+  }
+  if (s.earn !== fin.earn + 2) failures.push(`[${tag}] earn_shine: ${fin.earn} → ${s.earn}, expected +2 (item and collection)`);
+  if (Number(s.header.replace(/\D/g, '')) !== s.shine) failures.push(`[${tag}] header shows shine ${s.header}, state ${s.shine}`);
+  const spent = await page.evaluate(() => {
+    const g = window.__shine;
+    const before = g.state.economy.shine;
+    const ok = g.spendShine(3, 'e2e');
+    const no = g.spendShine(before * 10 + 10, 'e2e');
+    return { ok, no, before, after: g.state.economy.shine, n: g.log.count('spend_shine'), header: document.querySelector('#shine').textContent };
+  });
+  if (!spent.ok || spent.no || spent.after !== spent.before - 3 || spent.n !== 1 || Number(spent.header.replace(/\D/g, '')) !== spent.after) {
+    failures.push(`[${tag}] spending shine: ${JSON.stringify(spent)}`);
+  }
+  await page.click('[data-tab="profile"]');
+  await sleep(400);
+  const stats = await page.$eval('#screen', (e) => e.textContent);
+  for (const want of ['Блеска получено', 'Блеска потрачено', 'earn_shine', 'spend_shine: 1']) if (!stats.includes(want)) failures.push(`[${tag}] statistics: no «${want}»`);
+  await page.click('[data-tab="workshop"]');
+  await sleep(400);
+}
+
 /** Б8, Б10, Б11, Б12: shop/helpers cards wrap by words, goals are not cut, album "next" = goal, one new-card notice. */
 async function checkTexts(page, tag, safe = false) {
   const hudBad = await brokenText(page, '#helper-widget b, #helper-widget small, #item-info .item-line');
@@ -877,7 +911,7 @@ async function checkCollections(page, tag, safe) {
   await page.click('[data-tab="workshop"]');
   await sleep(500);
   // the reward: the last card of a set
-  const before = await page.evaluate(() => ({ coins: window.__shine.state.economy.coins, n: window.__shine.log.count('collection_done') }));
+  const before = await page.evaluate(() => ({ coins: window.__shine.state.economy.coins, shine: window.__shine.state.economy.shine, n: window.__shine.log.count('collection_done') }));
   await page.evaluate(() => window.__shine.debugAlmostCollection('sea'));
   await page.evaluate(() => window.__shine.debugCleanAll());
   await page.waitForFunction(() => [...document.querySelectorAll('#sell-btn, #sell-now')].some((e) => e.offsetParent !== null), { timeout: 30000 * T });
@@ -886,7 +920,16 @@ async function checkCollections(page, tag, safe) {
     await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
   }
   await sleep(300);
+  // 5.1: the window shows the shine of the sale; selling it flies shine to the header
+  const fin = await page.evaluate(() => ({
+    text: document.querySelector('#modal .finish-shine')?.textContent ?? '',
+    shine: window.__shine.state.economy.shine,
+    earn: window.__shine.log.count('earn_shine'),
+  }));
+  const finShine = Number(fin.text.replace(/\D/g, ''));
+  if (!/Блеск/.test(fin.text) || !(finShine > 0)) failures.push(`[${tag}] before/after window: no shine line (${fin.text})`);
   await page.click('#sell-btn');
+  if (!(await page.waitForSelector('.coin-pop.shine-pop', { timeout: 3000 * T }).then(() => true, () => false))) failures.push(`[${tag}] no shine flying to the header after the sale`);
   const got = await page.waitForSelector('#collection-ok', { visible: true, timeout: 10000 * T }).then(() => true, () => false);
   if (!got) failures.push(`[${tag}] no reward window for the complete collection`);
   else {
@@ -905,6 +948,7 @@ async function checkCollections(page, tag, safe) {
   }));
   if (after.n !== before.n + 1 || !after.skin || !after.done) failures.push(`[${tag}] collection reward: event ${before.n}→${after.n}, skin ${after.skin}, done ${after.done}`);
   if (!(after.coins > before.coins)) failures.push(`[${tag}] collection reward gave no coins (${before.coins} → ${after.coins})`);
+  await checkShine(page, tag, before.shine, fin, finShine);
   await page.click('[data-tab="collection"]');
   await sleep(300);
   await page.click('#screen-body .col-tab[data-id="sea"]');

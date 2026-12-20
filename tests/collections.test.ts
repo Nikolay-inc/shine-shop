@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  COLLECTIONS, COLLECTION_SIZE, ITEMS, SKINS, buySkin, collectionCoins, collectionItems, collectionProgress, completeItem, createState,
+  COLLECTIONS, COLLECTION_SHINE, COLLECTION_SIZE, ITEMS, SKINS, buySkin, collectionCoins, collectionItems, collectionProgress, completeItem, createState,
   itemById, type GameState,
 } from '../src/core';
 import { ThumbStore } from '../src/game/thumbs';
@@ -33,7 +33,7 @@ describe('collections (4.2)', () => {
     const last = items[items.length - 1];
     const r = restore(s, last.id);
     expect(r.isNew).toBe(true);
-    expect(r.collection).toEqual({ id: 'tea', coins: collectionCoins('tea'), skin: 'porcelain' });
+    expect(r.collection).toEqual({ id: 'tea', coins: collectionCoins('tea'), shine: COLLECTION_SHINE, skin: 'porcelain' });
     expect(s.economy.coins).toBe(coins + collectionCoins('tea'));
     expect(s.stats.coinsFromCollections).toBe(collectionCoins('tea'));
     expect(s.skinsOwned).toContain('porcelain');
