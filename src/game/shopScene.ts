@@ -1,21 +1,36 @@
 // The antique shop diorama (6.1): three halls side by side, each a small open-front room with 8 procedural pieces of
-// furniture in the same warm light as the workshop. Its own scene and camera, drawn by the workshop's renderer only
-// while the shop tab is open (the workshop scene is not rendered then). Tier looks: 0 «В пыли» — grey, dull,
-// cobwebbed; 1 — clean colours; 2 — extra parts (marked minTier 2) and a bit of gloss; 3 — gold trims and a glint.
+// furniture. Its own scene and camera, drawn by the workshop's renderer only while the shop tab is open (the
+// workshop scene is not rendered then). The look (6.2) follows docs/design/lavka-scene.js: green lacquered panels
+// with a brass belt, a dark-green checkered floor, an arched window with an evening sky, lacquer and brass furniture.
+// Tier looks: 0 «В пыли» — grey-green, dull, cobwebbed; 1 — clean; 2 — extra parts (minTier 2) and more gloss;
+// 3 — gold trims and a glint.
 import * as THREE from 'three';
-import { FURNITURE, HALLS, hallOpen, tierOf, type HallId } from '../core';
+import { DISPLAY_PLACES_MAX, FURNITURE, HALLS, displayPlaceInfo, hallOpen, tierOf, type DisplayItem, type HallId } from '../core';
 
 const ROOM_W = 5;
 const ROOM_D = 7;
-const ROOM_H = 3.6;
+const ROOM_H = 3;
+/**
+ * The camera looks at the back wall from the front, like docs/design/10-lavka-hall.png: about VIEW_W metres of the
+ * back wall fill the screen width (the side walls stay off screen), furniture stands along the back wall and in front.
+ */
+const VIEW_W = 3.5;
+const CAM_Y = 3.4;
+/** Furniture builders are in their own units; this brings them to the design scene's size (showcase ≈ 0.56 m). */
+const FURN_SCALE = 0.62;
+/** Height the chandelier builder was made for (it hangs from this). */
+const CH = 3.6;
 /** Halls are this far apart along x (fog hides the neighbours). */
 const HALL_STEP = 14;
 
+// the design scene's materials: lacquer greens, brass, ivory (wood → lacquer, dark → deep lacquer, light → lacquer 2)
 const C = {
-  wood: 0x7a4f2e, dark: 0x4a2e1a, light: 0xa77b4f, metal: 0x8a9096, brass: 0xc9a040, gold: 0xf0c75a, cream: 0xeadcc0,
-  red: 0x8a2f28, green: 0x4f6b44, blue: 0x3d5a7a, teal: 0x6fa3a0, card: 0xb08a5a, black: 0x1d130c, ivory: 0xf4eee0,
+  wood: 0x0f3a2c, dark: 0x0e3428, light: 0x14503d, metal: 0x8a9096, brass: 0xe0ac4a, gold: 0xffd04a, cream: 0xf3ead2,
+  red: 0x8a2f28, green: 0x1f6a51, blue: 0x2f5f86, teal: 0x2fa07a, card: 0x9a7a52, black: 0x0b1a14, ivory: 0xfff4dc,
 };
-const DUST = new THREE.Color(0x8c857c);
+const LACQUER = new Set<number>([C.wood, C.dark, C.light, C.green]);
+const BRASS = new Set<number>([C.brass, C.gold]);
+const DUST = new THREE.Color(0x59645e);
 
 interface PartOpts {
   minTier?: number;
@@ -32,10 +47,12 @@ interface PartOpts {
 class Builder {
   readonly g = new THREE.Group();
   private add(geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number, o: PartOpts) {
+    // lacquer: half-metallic and glossy; brass: full metal (as in the design scene) unless the part says otherwise
+    const lac = LACQUER.has(color), brass = BRASS.has(color);
     const m = new THREE.MeshStandardMaterial({
       color,
-      roughness: o.rough ?? (o.metal ? 0.35 : 0.7),
-      metalness: o.metal ?? 0,
+      roughness: o.rough ?? (brass ? 0.26 : o.metal ? 0.35 : lac ? 0.34 : 0.7),
+      metalness: o.metal ?? (brass ? 1 : lac ? 0.45 : 0),
       transparent: !!o.glass,
       opacity: o.glass ? 0.28 : 1,
       depthWrite: !o.glass,
@@ -195,15 +212,15 @@ const BUILD: Record<string, Build> = {
     b.glint(0.9, 0.1, 0.6);
   },
   chandelier(b) {
-    b.cyl(0.015, 0.015, 0.6, 0, ROOM_H - 0.3, 0, C.metal, { metal: 0.9 });
-    b.torus(0.45, 0.03, 0, ROOM_H - 0.65, 0, C.brass, { metal: 0.8, rx: Math.PI / 2 });
+    b.cyl(0.015, 0.015, 0.6, 0, CH - 0.3, 0, C.metal, { metal: 0.9 });
+    b.torus(0.45, 0.03, 0, CH - 0.65, 0, C.brass, { metal: 0.8, rx: Math.PI / 2 });
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2;
-      b.cyl(0.03, 0.03, 0.14, Math.cos(a) * 0.45, ROOM_H - 0.56, Math.sin(a) * 0.45, C.ivory, { glow: 1 });
-      b.sph(0.03, Math.cos(a) * 0.45, ROOM_H - 0.47, Math.sin(a) * 0.45, 0xffd08a, { minTier: 2, glow: 2 });
+      b.cyl(0.03, 0.03, 0.14, Math.cos(a) * 0.45, CH - 0.56, Math.sin(a) * 0.45, C.ivory, { glow: 1 });
+      b.sph(0.03, Math.cos(a) * 0.45, CH - 0.47, Math.sin(a) * 0.45, 0xffd08a, { minTier: 2, glow: 2 });
     }
-    b.torus(0.25, 0.025, 0, ROOM_H - 0.75, 0, C.gold, { minTier: 3, metal: 1, rx: Math.PI / 2 });
-    b.glint(0.5, ROOM_H - 0.8, 0.2);
+    b.torus(0.25, 0.025, 0, CH - 0.75, 0, C.gold, { minTier: 3, metal: 1, rx: Math.PI / 2 });
+    b.glint(0.5, CH - 0.8, 0.2);
   },
   boxes(b) {
     b.box(0.6, 0.45, 0.5, 0, 0.225, 0, C.card, { rough: 0.95 });
@@ -276,14 +293,21 @@ const BUILD: Record<string, Build> = {
   },
 };
 
-/** Where each piece stands in its hall: position (y = height above floor) and turn. */
+/**
+ * Where each piece stands in its hall: position (y = height above floor) and turn. Frontal layout (mockup 10): a back
+ * row against the wall (z ≈ −3.1), things on the wall above it, a front row nearer the camera; the visible width
+ * shrinks towards the camera, so the front row keeps closer to the middle.
+ */
 const PLACE: Record<string, [number, number, number, number]> = {
-  bench: [-1.2, 0, -3.05, 0], sink: [1.4, 0, -3.1, 0], pegboard: [-1.2, 0, -3.45, 0], lamp: [0.15, 0, -2.95, 0],
-  chemcab: [-2.15, 0, -0.9, Math.PI / 2], shelf: [2.2, 0, -0.9, -Math.PI / 2], vise: [1.85, 0, 1.4, -Math.PI / 2], armchair: [-1.3, 0, 1.4, 0.5],
-  counter: [-0.5, 0, -2.3, 0], register: [1.55, 0, -3.0, 0], case1: [-2.1, 0, 1.6, Math.PI / 2], case2: [-2.1, 0, -0.5, Math.PI / 2],
-  case3: [2.1, 0, -0.5, -Math.PI / 2], case4: [2.1, 0, 1.6, -Math.PI / 2], rug: [0, 0, 0.6, 0], chandelier: [0, 0, -0.4, 0],
-  boxes: [-1.8, 0, -3.0, 0.2], chests: [1.4, 0, -3.0, 0], round_window: [0, 0, -3.45, 0], grandclock: [-2.2, 0, -1.2, Math.PI / 2],
-  piano: [2.0, 0, -1.0, -Math.PI / 2], ladder: [-2.0, 0, 1.5, Math.PI / 2], globe: [0.7, 0, 1.0, 0], gramophone: [-0.5, 0, -1.1, 0.3],
+  // workshop: bench with the pegboard over it, the lamp by the window, the sink; cabinet and shelf at the sides
+  bench: [-0.9, 0, -3.05, 0], pegboard: [-0.9, 0, -3.45, 0], lamp: [0.05, 0, -3.05, 0], sink: [0.9, 0, -3.1, 0],
+  chemcab: [-1.4, 0, -2.6, 0.45], shelf: [1.4, 0, -2.6, -0.45], armchair: [-0.7, 0, -1.6, 0.45], vise: [0.75, 0, -1.65, -0.3],
+  // sales hall: showcases at the sides, the counter in front of the window, the register behind, rug and chandelier
+  case2: [-1.35, 0, -3.1, 0.18], case3: [1.35, 0, -3.1, -0.18], register: [0, 0, -3.2, 0], counter: [0, 0, -2.45, 0],
+  case1: [-1.0, 0, -1.75, 0.3], case4: [1.0, 0, -1.75, -0.3], rug: [0, 0, -1.1, 0], chandelier: [0, ROOM_H - CH * FURN_SCALE, -2.4, 0],
+  // attic: boxes and chests by the round window, the ladder, the clock and the piano at the sides, globe and gramophone
+  boxes: [-1.15, 0, -3.1, 0.15], round_window: [0, 0, -3.45, 0], chests: [1.0, 0, -3.05, -0.1], ladder: [-0.35, 0, -3.15, 0],
+  grandclock: [-1.4, 0, -2.6, 0.5], piano: [1.3, 0, -2.6, -0.5], globe: [0.65, 0, -1.65, 0], gramophone: [-0.65, 0, -1.65, 0.3],
 };
 
 /** Applies a tier's look to a built piece. */
@@ -330,43 +354,120 @@ function cobweb(box: THREE.Box3): THREE.LineSegments {
   return new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xd8d2c8, transparent: true, opacity: 0.55 }));
 }
 
-function planks(c1: string, c2: string, w = 512, h = 512, n = 8, vertical = false): THREE.CanvasTexture {
+/** A canvas texture (sRGB). */
+function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  const g = c.getContext('2d')!;
-  const step = (vertical ? w : h) / n;
-  for (let i = 0; i < n; i++) {
-    g.fillStyle = i % 2 ? c1 : c2;
-    if (vertical) g.fillRect(i * step, 0, step, h);
-    else g.fillRect(0, i * step, w, step);
-    g.fillStyle = 'rgba(20,10,4,0.45)';
-    if (vertical) g.fillRect(i * step + step - 2, 0, 2, h);
-    else g.fillRect(0, i * step + step - 2, w, 2);
-  }
-  g.strokeStyle = 'rgba(40,20,8,0.18)';
-  for (let i = 0; i < 40; i++) {
-    g.lineWidth = 1 + (i % 3) * 0.5;
-    g.beginPath();
-    const k = ((i * 97) % 100) / 100;
-    for (let t = 0; t <= (vertical ? h : w); t += 16) {
-      const wave = Math.sin(t / 50 + i) * 3;
-      if (vertical) g.lineTo(k * w + wave, t);
-      else g.lineTo(t, k * h + wave);
-    }
-    g.stroke();
-  }
+  draw(c.getContext('2d')!, w, h);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
 }
 
-const HALL_LOOK: Record<HallId, { wall: [string, string]; floor: [string, string]; trim: number }> = {
-  workshop: { wall: ['#6b4a30', '#634429'], floor: ['#5a3a22', '#53351f'], trim: 0x3a2416 },
-  sales: { wall: ['#7c5a4a', '#745344'], floor: ['#6e4a2c', '#664428'], trim: 0x4a2a1c },
-  attic: { wall: ['#5e4a3a', '#574436'], floor: ['#4d3826', '#473322'], trim: 0x2e2016 },
+/** Shared room materials (design scene: wall, wallDark, lacquer2, brass, brassDark). */
+const ROOM = {
+  wall: new THREE.MeshStandardMaterial({ color: 0x184f3e, metalness: 0.3, roughness: 0.55 }),
+  wallDark: new THREE.MeshStandardMaterial({ color: 0x0e3428, metalness: 0.3, roughness: 0.5 }),
+  panel: new THREE.MeshStandardMaterial({ color: 0x14503d, metalness: 0.45, roughness: 0.34 }),
+  brass: new THREE.MeshStandardMaterial({ color: 0xe0ac4a, metalness: 1, roughness: 0.26 }),
+  brassDark: new THREE.MeshStandardMaterial({ color: 0xb78434, metalness: 1, roughness: 0.4 }),
+  ceiling: new THREE.MeshStandardMaterial({ color: 0x0a2219, roughness: 0.8 }),
 };
+
+/** Dark-green checkered floor with thin brass seams. */
+function floorTexture(): THREE.CanvasTexture {
+  const t = canvasTex(256, 256, (g) => {
+    g.fillStyle = '#185443';
+    g.fillRect(0, 0, 256, 256);
+    g.fillStyle = '#0b2c22';
+    g.fillRect(0, 0, 128, 128);
+    g.fillRect(128, 128, 128, 128);
+    g.strokeStyle = 'rgba(240,205,133,.35)';
+    g.lineWidth = 2;
+    g.strokeRect(0, 0, 256, 256);
+    g.beginPath();
+    g.moveTo(128, 0);
+    g.lineTo(128, 256);
+    g.moveTo(0, 128);
+    g.lineTo(256, 128);
+    g.stroke();
+  });
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(ROOM_W / 1.4, ROOM_D / 1.4);
+  return t;
+}
+
+/** Evening sky for the arched window: teal to warm orange, a pale sun, a dark hill line. */
+function skyTexture(): THREE.CanvasTexture {
+  return canvasTex(128, 256, (c, W, H) => {
+    const gr = c.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0, '#163f5a');
+    gr.addColorStop(0.45, '#2f7a86');
+    gr.addColorStop(0.8, '#e8b06a');
+    gr.addColorStop(1, '#f6cf8c');
+    c.fillStyle = gr;
+    c.fillRect(0, 0, W, H);
+    c.fillStyle = 'rgba(255,248,220,.95)';
+    c.beginPath();
+    c.arc(W * 0.66, H * 0.2, 8, 0, 7);
+    c.fill();
+    c.fillStyle = '#1b4a4a';
+    c.beginPath();
+    c.moveTo(0, H * 0.86);
+    for (let x = 0; x <= W; x += 8) c.lineTo(x, H * (0.8 + 0.05 * Math.sin(x * 0.1) + 0.03 * Math.sin(x * 0.26)));
+    c.lineTo(W, H);
+    c.lineTo(0, H);
+    c.fill();
+  });
+}
+
+/** An arched window in a brass frame (design scene buildWindow, ×1.3 for this room). */
+function archWindow(sky: THREE.Texture): THREE.Group {
+  const g = new THREE.Group();
+  const w = 0.8, h = 1.3, r = w / 2, f = 0.08;
+  const outer = new THREE.Shape();
+  outer.moveTo(-w / 2 - f, 0);
+  outer.lineTo(w / 2 + f, 0);
+  outer.lineTo(w / 2 + f, h);
+  outer.absarc(0, h, r + f, 0, Math.PI, false);
+  outer.lineTo(-w / 2 - f, 0);
+  const inner = new THREE.Path();
+  inner.moveTo(-w / 2, 0.02);
+  inner.lineTo(w / 2, 0.02);
+  inner.lineTo(w / 2, h);
+  inner.absarc(0, h, r, 0, Math.PI, false);
+  inner.lineTo(-w / 2, 0.02);
+  outer.holes.push(inner);
+  const frame = new THREE.Mesh(new THREE.ExtrudeGeometry(outer, { depth: 0.06, bevelEnabled: false, curveSegments: 24 }), ROOM.brass);
+  g.add(frame);
+  const pane = new THREE.Shape();
+  pane.moveTo(-w / 2, 0.02);
+  pane.lineTo(w / 2, 0.02);
+  pane.lineTo(w / 2, h);
+  pane.absarc(0, h, r, 0, Math.PI, false);
+  const pg = new THREE.ShapeGeometry(pane, 24);
+  const pos = pg.attributes.position, uv = pg.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) + w / 2) / w, pos.getY(i) / (h + r));
+  const glass = new THREE.Mesh(pg, new THREE.MeshBasicMaterial({ map: sky }));
+  glass.position.z = 0.01;
+  g.add(glass);
+  const bar = (bw: number, bh: number, x: number, y: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 0.05), ROOM.brassDark);
+    m.position.set(x, y, 0.04);
+    g.add(m);
+  };
+  bar(0.03, h + r - 0.04, 0, (h + r) / 2);
+  bar(w, 0.03, 0, h * 0.55);
+  const sill = new THREE.Mesh(new THREE.BoxGeometry(w + 0.26, 0.06, 0.18), ROOM.brass);
+  sill.position.set(0, -0.02, 0.09);
+  g.add(sill);
+  return g;
+}
+
+/** Where the arched window is on the back wall of a hall (the attic has its round window as furniture). */
+const WINDOW_X: Partial<Record<HallId, number>> = { workshop: 0.25, sales: 0 };
 
 interface Piece {
   id: string;
@@ -407,21 +508,25 @@ export class ShopScene {
   private clearTop = 120;
   private clearBottom = 120;
 
+  private floorTex = floorTexture();
+  private skyTex = skyTexture();
+
   constructor() {
-    this.scene.background = new THREE.Color(0x24170f);
-    this.scene.fog = new THREE.Fog(0x24170f, 16, 30);
-    this.key = new THREE.SpotLight(0xffd6a0, 110, 30, 0.75, 0.7, 1.4);
+    this.scene.background = new THREE.Color(0x06140f);
+    this.scene.fog = new THREE.Fog(0x06140f, 16, 30);
+    this.key = new THREE.SpotLight(0xffd6a0, 38, 12, 0.85, 0.8, 1.4);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(1024, 1024);
     this.key.shadow.bias = -0.0005;
     this.key.shadow.normalBias = 0.03;
     this.key.shadow.radius = 5;
-    this.key.shadow.camera.near = 2;
+    this.key.shadow.camera.near = 0.5;
     this.key.shadow.camera.far = 20;
     this.scene.add(this.key, this.key.target);
-    const rim = new THREE.DirectionalLight(0xffb070, 0.8);
-    rim.position.set(-4, 5, 6);
-    this.scene.add(rim, new THREE.HemisphereLight(0xffe2bf, 0x2a1a10, 0.55));
+    // design scene hallLights: a cool mint fill from the sky, a mint rim from behind, the warm key from above
+    const rim = new THREE.DirectionalLight(0x9fe8d0, 0.5);
+    rim.position.set(-4, 6, -3);
+    this.scene.add(rim, new THREE.HemisphereLight(0xa8e8cf, 0x05140e, 0.3));
 
     HALLS.forEach((h, i) => {
       const g = this.buildRoom(h.id);
@@ -435,6 +540,7 @@ export class ShopScene {
       const [x, y, z, ry] = PLACE[f.id];
       b.g.position.set(x, y, z);
       b.g.rotation.y = ry;
+      b.g.scale.setScalar(FURN_SCALE);
       b.g.traverse((o) => (o.userData.furniture = f.id));
       // bounds in hall coordinates (the piece has no parent yet)
       b.g.updateMatrixWorld(true);
@@ -443,7 +549,8 @@ export class ShopScene {
       hall.add(b.g);
       const web = cobweb(box);
       hall.add(web);
-      const anchor = new THREE.Vector3((box.min.x + box.max.x) / 2 + hall.position.x, Math.min(box.max.y, ROOM_H - 0.2) + 0.15, (box.min.z + box.max.z) / 2);
+      // the chip sits on the piece's front, a bit under its middle (mockup 10)
+      const anchor = new THREE.Vector3((box.min.x + box.max.x) / 2 + hall.position.x, box.min.y + (box.max.y - box.min.y) * 0.45, box.max.z);
       this.pieces.set(f.id, { id: f.id, hall: f.hall, group: b.g, web, tier: -1, anchor });
       b.g.traverse((o) => {
         if (o.userData.glint) this.glints.push(o as THREE.Mesh);
@@ -453,41 +560,47 @@ export class ShopScene {
 
   private buildRoom(id: HallId): THREE.Group {
     const g = new THREE.Group();
-    const look = HALL_LOOK[id];
-    const floorTex = planks(look.floor[0], look.floor[1], 512, 512, 7, true);
-    floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
-    floorTex.repeat.set(1.4, 2);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_D), new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.8 }));
+    const add = (m: THREE.Mesh, x: number, y: number, z: number) => {
+      m.position.set(x, y, z);
+      m.receiveShadow = true;
+      g.add(m);
+      return m;
+    };
+    const box = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => add(new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat), x, y, z);
+    const floor = add(new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_D), new THREE.MeshStandardMaterial({ map: this.floorTex, roughness: 0.22, metalness: 0.2 })), 0, 0, 0);
     floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    g.add(floor);
-    const wallTex = planks(look.wall[0], look.wall[1], 512, 512, 9, true);
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.9 });
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_H), wallMat);
-    back.position.set(0, ROOM_H / 2, -ROOM_D / 2);
-    back.receiveShadow = true;
-    g.add(back);
+    const back = -ROOM_D / 2;
+    add(new THREE.Mesh(new THREE.PlaneGeometry(ROOM_W, ROOM_H), ROOM.wall), 0, ROOM_H / 2, back);
     for (const s of [-1, 1]) {
-      const side = new THREE.Mesh(new THREE.PlaneGeometry(ROOM_D, ROOM_H), wallMat);
-      side.position.set((s * ROOM_W) / 2, ROOM_H / 2, 0);
+      const side = add(new THREE.Mesh(new THREE.PlaneGeometry(ROOM_D, ROOM_H), ROOM.wallDark), (s * ROOM_W) / 2, ROOM_H / 2, 0);
       side.rotation.y = -s * (Math.PI / 2);
-      side.receiveShadow = true;
-      g.add(side);
     }
-    // skirting and the floor's front edge (the cut-away diorama look)
-    const trim = new THREE.MeshStandardMaterial({ color: look.trim, roughness: 0.7 });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W + 0.3, 0.35, ROOM_D + 0.3), trim);
-    base.position.y = -0.18;
-    base.receiveShadow = true;
-    g.add(base);
-    const top = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W + 0.3, 0.12, 0.3), trim);
-    top.position.set(0, ROOM_H, -ROOM_D / 2 - 0.05);
-    g.add(top);
+    // wainscot: dark band, lacquered panels, brass belt over it and a brass skirting; pilasters and a crown above
+    const belt = 1.17;
+    box(ROOM_W, belt, 0.03, ROOM.wallDark, 0, belt / 2, back + 0.015);
+    for (let x = -ROOM_W / 2 + 0.36; x < ROOM_W / 2 - 0.2; x += 0.62) box(0.5, 0.78, 0.02, ROOM.panel, x, 0.6, back + 0.035);
+    box(ROOM_W, 0.06, 0.07, ROOM.brass, 0, belt + 0.03, back + 0.035);
+    box(ROOM_W, 0.1, 0.05, ROOM.brassDark, 0, 0.05, back + 0.025);
+    for (let x = -ROOM_W / 2 + 0.05; x <= ROOM_W / 2; x += 0.78) box(0.08, ROOM_H - belt - 0.14, 0.03, ROOM.wallDark, x, belt + (ROOM_H - belt) / 2, back + 0.015);
+    box(ROOM_W, 0.09, 0.09, ROOM.brass, 0, ROOM_H - 0.12, back + 0.045);
+    for (const s of [-1, 1]) {
+      box(0.07, 0.06, ROOM_D, ROOM.brass, s * (ROOM_W / 2 - 0.035), belt + 0.03, 0);
+      box(0.05, 0.1, ROOM_D, ROOM.brassDark, s * (ROOM_W / 2 - 0.025), 0.05, 0);
+    }
+    // the diorama's cut: a dark plinth under the floor with a brass edge
+    const base = box(ROOM_W + 0.3, 0.35, ROOM_D + 0.3, ROOM.wallDark, 0, -0.18, 0);
+    base.castShadow = false;
+    box(ROOM_W + 0.32, 0.05, 0.05, ROOM.brassDark, 0, -0.02, ROOM_D / 2 + 0.15);
+    box(ROOM_W + 0.3, 0.12, 0.3, ROOM.wallDark, 0, ROOM_H, back - 0.05);
+    const wx = WINDOW_X[id];
+    if (wx !== undefined) {
+      const win = archWindow(this.skyTex);
+      win.position.set(wx, 1.42, back + 0.02);
+      g.add(win);
+    }
     if (id === 'attic') {
       // a roof beam across the attic
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(ROOM_W, 0.25, 0.25), trim);
-      beam.position.set(0, ROOM_H - 0.15, -2.9);
-      g.add(beam);
+      box(ROOM_W, 0.25, 0.25, ROOM.wallDark, 0, ROOM_H - 0.15, -2.9);
     }
     return g;
   }
@@ -514,45 +627,46 @@ export class ShopScene {
     this.fit();
   }
 
-  /** Camera distance so the whole room fits between the HUD bands. */
+  /**
+   * Frontal framing: the camera stands so that VIEW_W metres of the back wall fill the width; it looks down at the
+   * height that puts the room's middle (between the cornice and the floor in front) in the free band between the
+   * hall bar and the shop buttons.
+   */
   private fit() {
-    const corners: THREE.Vector3[] = [];
-    for (const x of [-ROOM_W / 2 - 0.15, ROOM_W / 2 + 0.15]) for (const y of [-0.35, ROOM_H]) for (const z of [-ROOM_D / 2, ROOM_D / 2 + 0.15]) corners.push(new THREE.Vector3(x, y, z));
+    const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const tanH = tanV * this.camera.aspect;
+    this.dist = VIEW_W / 2 / tanH;
     const top = 1 - (2 * this.clearTop) / this.height;
     const bottom = -1 + (2 * this.clearBottom) / this.height;
     const mid = (top + bottom) / 2;
-    for (let d = 6; d < 40; d += 0.25) {
-      this.place(0, d);
-      let minY = Infinity, maxY = -Infinity, maxX = 0;
-      for (const c of corners) {
-        tmpV.copy(c).project(this.camera);
-        minY = Math.min(minY, tmpV.y);
-        maxY = Math.max(maxY, tmpV.y);
-        maxX = Math.max(maxX, Math.abs(tmpV.x));
-      }
-      if (maxX <= 0.96 && maxY - minY <= top - bottom) {
-        this.dist = d;
-        // shift the look target so the room sits in the middle of the free band
-        this.shift = ((minY + maxY) / 2 - mid) * 0.5;
-        break;
+    // the band's middle shows the furniture (between the back row and the front row, at counter height)
+    let best = 1.2, bestErr = Infinity;
+    for (let ly = 0.2; ly <= 2.4; ly += 0.02) {
+      this.lookY = ly;
+      this.place(0);
+      tmpV.set(0, 0.7, -2.4).project(this.camera);
+      const err = Math.abs(tmpV.y - mid);
+      if (err < bestErr) {
+        bestErr = err;
+        best = ly;
       }
     }
-    this.place(this.camX, this.dist);
+    this.lookY = best;
+    this.place(this.camX);
   }
 
-  private shift = 0;
+  private lookY = 1.2;
 
-  private place(x: number, d: number) {
-    const tilt = 0.62; // radians down
-    const ty = 0.9 + this.shift * d * 0.45;
-    this.camera.position.set(x, ty + Math.sin(tilt) * d, Math.cos(tilt) * d - 0.2);
-    this.camera.lookAt(x, ty, -0.2);
+  private place(x: number) {
+    const back = -ROOM_D / 2;
+    this.camera.position.set(x, CAM_Y, back + this.dist);
+    this.camera.lookAt(x, this.lookY, back);
     this.camera.updateMatrixWorld();
   }
 
   /** Finger drag along x (pixels since the drag started); release snaps to the nearest hall in the drag direction. */
   dragBy(dxPx: number) {
-    this.drag = -(dxPx / this.width) * ROOM_W * 1.3;
+    this.drag = -(dxPx / this.width) * VIEW_W * 1.3;
   }
 
   release(dxPx: number): number {
@@ -575,9 +689,9 @@ export class ShopScene {
     this.time += dt;
     const target = this.hall * HALL_STEP + this.drag;
     this.camX += (target - this.camX) * (this.drag ? 1 : 1 - Math.pow(0.002, dt));
-    this.place(this.camX, this.dist);
-    this.key.position.set(this.camX + 1.8, 7.2, 4.5);
-    this.key.target.position.set(this.camX, 0, -1);
+    this.place(this.camX);
+    this.key.position.set(this.camX + 0.6, ROOM_H - 0.1, 0.5);
+    this.key.target.position.set(this.camX, 0.4, -2.6);
     this.key.target.updateMatrixWorld();
     for (let i = 0; i < this.glints.length; i++) {
       const g = this.glints[i];
@@ -626,6 +740,54 @@ export class ShopScene {
     return out;
   }
 
+  // ---------- showcases (6.2) ----------
+
+  private sprites: (THREE.Sprite | null)[] = [];
+  private spriteTex = new Map<string, THREE.Texture>();
+  private texLoader = new THREE.TextureLoader();
+
+  /** Where a showcase place is, in its piece's coordinates: four spots on the counter, three inside each showcase. */
+  private static spot(place: number): { id: string; x: number; y: number; z: number; size: number } {
+    const info = displayPlaceInfo(place);
+    if (info.counter) return { id: 'counter', x: -0.72 + info.slot * 0.48, y: 0.99, z: 0.06, size: 0.36 };
+    return { id: info.caseId, x: -0.26 + info.slot * 0.26, y: 0.53, z: 0, size: 0.3 };
+  }
+
+  /** Items on the showcases as sprites of their album pictures (no picture yet — the place stays empty). */
+  setDisplay(display: readonly (DisplayItem | null)[], thumb: (itemId: string) => string | null) {
+    for (let p = 0; p < DISPLAY_PLACES_MAX; p++) {
+      const d = display[p] ?? null;
+      const url = d ? thumb(d.itemId) : null;
+      let sp = this.sprites[p] ?? null;
+      if (!url) {
+        if (sp) sp.visible = false;
+        continue;
+      }
+      let tex = this.spriteTex.get(url);
+      if (!tex) {
+        tex = this.texLoader.load(url);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        this.spriteTex.set(url, tex);
+      }
+      if (!sp) {
+        const at = ShopScene.spot(p);
+        sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+        sp.scale.setScalar(at.size);
+        sp.position.set(at.x, at.y + at.size / 2, at.z);
+        sp.renderOrder = 2;
+        this.pieces.get(at.id)!.group.add(sp);
+        this.sprites[p] = sp;
+      }
+      (sp.material as THREE.SpriteMaterial).map = tex;
+      sp.visible = true;
+    }
+  }
+
+  /** Items on showcases (sprites shown), for e2e. */
+  get displayed(): number {
+    return this.sprites.filter((x) => x?.visible).length;
+  }
+
   /** A picture of one piece at a tier (the furniture window: before → after), as a data URL. */
   picture(renderer: THREE.WebGLRenderer, env: THREE.Texture | null, id: string, tier: number, size = 160): string {
     const b = new Builder();
@@ -640,9 +802,12 @@ export class ShopScene {
       const web = cobweb(box);
       scene.add(web);
     }
-    const key = new THREE.DirectionalLight(0xffd6a0, 2.6);
-    key.position.set(2, 4, 5);
-    scene.add(key, new THREE.HemisphereLight(0xffe2bf, 0x2a1a10, 0.9));
+    // design scene studioLights
+    const key = new THREE.DirectionalLight(0xffe2b8, 2.4);
+    key.position.set(-1.5, 3, 2.5);
+    const rim = new THREE.DirectionalLight(0x9ff5d4, 1.2);
+    rim.position.set(2, 1.5, -2);
+    scene.add(key, rim, new THREE.HemisphereLight(0xcff5e6, 0x0b2a20, 0.6));
     const c = box.getCenter(new THREE.Vector3());
     const r = box.getSize(new THREE.Vector3()).length() / 2;
     const cam = new THREE.PerspectiveCamera(30, 1, 0.05, 50);

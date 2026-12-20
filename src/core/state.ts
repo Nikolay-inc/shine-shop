@@ -1,9 +1,9 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
-import { FURNITURE_MAX_TIER, furnitureById, furnitureCost, hallOpen, shopBonuses, tierOf, type FurnitureCost, type ShopBonuses } from './shop';
-import { COLLECTIONS, GOLDEN_EVERY, HELPERS, ITEMS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
+import { DISPLAY_PLACES_MAX, FURNITURE_MAX_TIER, displayPlaceOpen, furnitureById, furnitureCost, hallOpen, shopBonuses, tierOf, type FurnitureCost, type ShopBonuses } from './shop';
+import { COLLECTIONS, DISPLAY_COINS_PER_HOUR, DISPLAY_SHINE_PER_HOUR, GOLDEN_EVERY, HELPERS, ITEMS, SHINE_GOLDEN, SHINE_POLISH_BONUS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
 import {
   collectionCoins, collectionItems, collectionShine, itemShine, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
-  canPolish, introItemAt, offlineCapSeconds, offlineItems, totalHelperRate, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
+  canPolish, introItemAt, offlineCapSeconds, offlineItems, totalHelperRate, rarityById, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
 
@@ -44,10 +44,13 @@ export interface Stats {
   polished: number;
   /** Coins from collection rewards (4.2). */
   coinsFromCollections: number;
+  coinsFromDisplay: number;
   /** Shine (5.1): earned in all and by source, spent. */
   shineEarned: number;
   shineFromItems: number;
   shineFromCollections: number;
+  /** Showcases (6.2): coins and shine they earned while items stood there (selling them counts as items). */
+  shineFromDisplay: number;
   shineSpent: number;
 }
 
@@ -89,6 +92,20 @@ export interface GameState {
   workshopFurniture: number;
   /** Shop furniture tiers by id (6.1): missing = 0 «В пыли», up to 3 «Работа мастера». */
   furniture: Record<string, number>;
+  /** Items on the showcases (6.2), by place index; null — a free place. */
+  display: (DisplayItem | null)[];
+  /** Showcase income not paid out yet (fractions of a coin and of shine). */
+  displayAcc: { coins: number; shine: number };
+}
+
+/** An item standing on a showcase (6.2). */
+export interface DisplayItem {
+  itemId: string;
+  rarity: RarityId;
+  golden: boolean;
+  polish?: number;
+  /** Sale price when it was put there (selling later pays this). */
+  price: number;
 }
 
 export interface PendingOffline {
@@ -99,6 +116,9 @@ export interface PendingOffline {
   items?: number;
   /** The cap that applied, seconds (for «максимум N ч» in the window). */
   cap?: number;
+  /** Showcases (6.2): shine they earned, and the part of `coins` they brought. */
+  shine?: number;
+  displayCoins?: number;
 }
 
 export interface OpenSession {
@@ -125,11 +145,13 @@ export function createState(seed: number): GameState {
     rng: seed >>> 0,
     current: null,
     recent: [],
-    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineSpent: 0 },
+    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0 },
     session: null,
     pendingOffline: null,
     workshopFurniture: 0,
     furniture: {},
+    display: [],
+    displayAcc: { coins: 0, shine: 0 },
   };
   s.bag.golden = newGoldenSlot(s, true);
   return s;
@@ -270,7 +292,7 @@ export function sellCurrent(s: GameState): number {
   return price;
 }
 
-export type ShineSource = 'items' | 'collections';
+export type ShineSource = 'items' | 'collections' | 'display';
 
 export function earnShine(s: GameState, amount: number, src: ShineSource) {
   if (!(amount > 0)) return;
@@ -278,6 +300,7 @@ export function earnShine(s: GameState, amount: number, src: ShineSource) {
   s.stats.shineEarned += amount;
   if (src === 'items') s.stats.shineFromItems += amount;
   if (src === 'collections') s.stats.shineFromCollections += amount;
+  if (src === 'display') s.stats.shineFromDisplay += amount;
 }
 
 /** Pays `amount` of shine (the shop, stage 6). False if there is not enough — nothing changes then. */
@@ -288,13 +311,14 @@ export function spendShine(s: GameState, amount: number): boolean {
   return true;
 }
 
-function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline' | 'collections') {
+function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline' | 'collections' | 'display') {
   s.economy.coins += amount;
   s.stats.coinsEarned += amount;
   if (src === 'items') s.stats.coinsFromItems += amount;
   if (src === 'helpers') s.stats.coinsFromHelpers += amount;
   if (src === 'offline') s.stats.coinsOffline += amount;
   if (src === 'collections') s.stats.coinsFromCollections += amount;
+  if (src === 'display') s.stats.coinsFromDisplay += amount;
 }
 
 export type BuyResult = { ok: true; cost: number } | { ok: false; reason: 'owned' | 'coins' | 'locked' | 'max' };
@@ -441,10 +465,17 @@ export function tickHelpers(s: GameState, dt: number): readonly { id: string; co
  */
 export function addPendingOffline(s: GameState, secondsAway: number): PendingOffline | null {
   const cap = offlineCap(s);
-  const coins = offlineEarnings(s.helpers, secondsAway, cap, helperMul(s));
-  if (coins <= 0) return s.pendingOffline;
+  const t = Math.max(0, Math.min(secondsAway, cap));
+  // showcases (6.2) earn while away too, under the same cap
+  const inc = displayIncome(s);
+  const dCoins = Math.floor((inc.coins * t) / 3600);
+  const dShine = Math.floor((inc.shine * t) / 3600);
+  const coins = offlineEarnings(s.helpers, secondsAway, cap, helperMul(s)) + dCoins;
+  if (coins <= 0 && dShine <= 0) return s.pendingOffline;
   const prev = s.pendingOffline;
   s.pendingOffline = {
+    shine: (prev?.shine ?? 0) + dShine,
+    displayCoins: (prev?.displayCoins ?? 0) + dCoins,
     coins: (prev?.coins ?? 0) + coins,
     seconds: (prev?.seconds ?? 0) + Math.max(0, Math.min(secondsAway, cap)),
     items: (prev?.items ?? 0) + offlineItems(s.helpers, secondsAway, cap),
@@ -468,8 +499,109 @@ export function collectPendingOffline(s: GameState, mul = 1): number {
   s.pendingOffline = null;
   const coins = Math.floor(p.coins * Math.max(1, mul));
   earn(s, coins, 'offline');
+  earnShine(s, Math.floor((p.shine ?? 0) * Math.max(1, mul)), 'display');
   return coins;
 }
+
+// ---------- showcases (6.2) ----------
+
+/** Showcases stand in the sales hall: they open with it. */
+export const displayOpen = (s: GameState) => hallOpen('sales', s.restored);
+
+/** Places on the showcases now: 4 + the showcase furniture, up to 16. */
+export const displayPlaces = (s: GameState) => bonuses(s).displaySlots;
+
+/** Items standing on the showcases. */
+export const displayCount = (s: GameState) => s.display.filter(Boolean).length;
+
+/** Shine per hour of one item on a showcase. */
+export function displayShineRate(d: Pick<DisplayItem, 'rarity' | 'golden' | 'polish'>): number {
+  const k = Math.min(1, Math.max(0, d.polish ?? 0));
+  return DISPLAY_SHINE_PER_HOUR * rarityById(d.rarity).shine * (d.golden ? SHINE_GOLDEN : 1) * (1 + SHINE_POLISH_BONUS * k);
+}
+
+/** Coins per hour of one item on a showcase. */
+export const displayCoinRate = (d: Pick<DisplayItem, 'price'>) => d.price * DISPLAY_COINS_PER_HOUR;
+
+/** All showcases together, per hour. */
+export function displayIncome(s: GameState): { coins: number; shine: number } {
+  let coins = 0, shine = 0;
+  for (const d of s.display) {
+    if (!d) continue;
+    coins += displayCoinRate(d);
+    shine += displayShineRate(d);
+  }
+  return { coins, shine };
+}
+
+/** The finished current item as it would stand on a showcase. */
+export function currentDisplayItem(s: GameState): DisplayItem | null {
+  const c = s.current;
+  if (!c || !c.done) return null;
+  return { itemId: c.itemId, rarity: c.rarity, golden: c.golden, polish: c.polish, price: currentPrice(s) };
+}
+
+export type DisplayResult = { ok: true; place: number; sold?: { item: DisplayItem; coins: number } } | { ok: false; reason: 'none' | 'closed' | 'place' };
+
+/**
+ * Puts the finished current item on a showcase place instead of selling it: it gives its shine now (as when sold),
+ * the coins later — when it is sold from the showcase. A taken place is a replacement: the item there is sold.
+ */
+export function putOnDisplay(s: GameState, place: number): DisplayResult {
+  const item = currentDisplayItem(s);
+  if (!item) return { ok: false, reason: 'none' };
+  if (!displayOpen(s)) return { ok: false, reason: 'closed' };
+  if (!displayPlaceOpen(s.furniture, place)) return { ok: false, reason: 'place' };
+  let sold: { item: DisplayItem; coins: number } | undefined;
+  const old = s.display[place];
+  if (old) sold = { item: old, coins: sellDisplay(s, place) };
+  earnShine(s, currentShine(s), 'items');
+  while (s.display.length <= place) s.display.push(null);
+  s.display[place] = item;
+  s.current = null;
+  return { ok: true, place, sold };
+}
+
+/** Sells the item on a showcase place at the price it had when put there. Returns the coins (0 — empty place). */
+export function sellDisplay(s: GameState, place: number): number {
+  const d = s.display[place];
+  if (!d) return 0;
+  s.display[place] = null;
+  earn(s, d.price, 'items');
+  return d.price;
+}
+
+/** The first free place, or the place of the cheapest item if all are taken (-1 — showcases closed). */
+export function suggestPlace(s: GameState): number {
+  if (!displayOpen(s)) return -1;
+  let cheap = -1;
+  for (let i = 0; i < DISPLAY_PLACES_MAX; i++) {
+    if (!displayPlaceOpen(s.furniture, i)) continue;
+    const d = s.display[i];
+    if (!d) return i;
+    if (cheap < 0 || d.price < s.display[cheap]!.price) cheap = i;
+  }
+  return cheap;
+}
+
+/** Showcase income for `dt` seconds: whole coins and shine are paid, fractions wait. Returns what was paid. */
+export function tickDisplay(s: GameState, dt: number): { coins: number; shine: number } {
+  if (!(dt > 0) || !s.display.length) return NO_DISPLAY_PAY;
+  const inc = displayIncome(s);
+  if (!inc.coins && !inc.shine) return NO_DISPLAY_PAY;
+  const a = s.displayAcc;
+  a.coins += (inc.coins * dt) / 3600;
+  a.shine += (inc.shine * dt) / 3600;
+  // a hair of slack: many small steps must add up to the same whole units as one long step
+  const coins = Math.floor(a.coins + 1e-6), shine = Math.floor(a.shine + 1e-6);
+  if (!coins && !shine) return NO_DISPLAY_PAY;
+  a.coins = Math.max(0, a.coins - coins);
+  a.shine = Math.max(0, a.shine - shine);
+  earn(s, coins, 'display');
+  earnShine(s, shine, 'display');
+  return { coins, shine };
+}
+const NO_DISPLAY_PAY = Object.freeze({ coins: 0, shine: 0 });
 
 /** Adds and collects at once (sim / tests). */
 export function collectOffline(s: GameState, secondsAway: number): number {

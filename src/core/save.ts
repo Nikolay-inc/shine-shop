@@ -1,8 +1,8 @@
 // SaveService: versioned save in key-value storage, stable playerId (UUID), exit time for offline income.
 // v1 → v2: coins moved to state.economy {coins, shine}; muted / tutorialDone moved to the player's profile
 // (name, language, sound and music volume, tips seen). Old saves are migrated on load without losing progress.
-import { furnitureById, shopBonuses, tierOf } from './shop';
-import { ITEMS } from './config';
+import { DISPLAY_PLACES_MAX, furnitureById, shopBonuses, tierOf } from './shop';
+import { ITEMS, RARITIES } from './config';
 import { createState, type GameState } from './state';
 import type { GameEvent } from './events';
 import { randomSeed } from './rng';
@@ -100,6 +100,15 @@ function normalize(state: GameState): GameState {
     toolLevels: { ...(state.toolLevels ?? {}) },
     // shop furniture (6.1): known pieces only, tiers 0–3; the offline hours follow the furniture
     furniture: Object.fromEntries(Object.entries(state.furniture ?? {}).filter(([id, t]) => furnitureById(id) && typeof t === 'number').map(([id, t]) => [id, tierOf({ [id]: t }, id)])),
+    // showcases (6.2): known items with a rarity and a price; anything else is a free place
+    display: Array.isArray(state.display)
+      ? state.display.slice(0, DISPLAY_PLACES_MAX).map((d) =>
+          d && known.has(d.itemId) && RARITIES.some((r) => r.id === d.rarity) && Number.isFinite(d.price) && d.price >= 0
+            ? { itemId: d.itemId, rarity: d.rarity, golden: !!d.golden, polish: Number.isFinite(d.polish) ? d.polish : undefined, price: Math.round(d.price) }
+            : null,
+        )
+      : [],
+    displayAcc: { coins: num(state.displayAcc?.coins), shine: num(state.displayAcc?.shine) },
     helperProgress: { ...fresh.helperProgress, ...state.helperProgress },
     stats: { ...fresh.stats, ...state.stats },
     // items removed from the catalog in later builds disappear from the album / queue

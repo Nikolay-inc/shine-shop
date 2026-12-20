@@ -7,7 +7,7 @@ import { HELPERS, ITEM_OVERHEAD_SECONDS, OFFLINE_WINDOW_SECONDS, POLISH_FROM, PO
 import { FURNITURE, FURNITURE_MAX_TIER, furnitureCost, hallOpen } from './shop';
 import { canPolish, cleanSeconds, helperCost, itemById, specialAvailable, toolLevelCost } from './economy';
 import {
-  activeTool, buyHelper, buyTool, collectOffline, furnitureTier, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers,
+  activeTool, buyHelper, buyTool, collectOffline, furnitureTier, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
   type CollectionReward, type GameState,
 } from './state';
 
@@ -61,8 +61,47 @@ export const ECON_TARGETS = {
 
 /** Helpers work while the player cleans: whole-second ticks, like the game's frames add up to. */
 export function workHelpers(s: GameState, seconds: number) {
-  for (let left = seconds; left > 0; left -= 1) tickHelpers(s, Math.min(1, left));
+  for (let left = seconds; left > 0; left -= 1) {
+    const dt = Math.min(1, left);
+    tickHelpers(s, dt);
+    tickDisplay(s, dt);
+  }
 }
+
+/**
+ * Whether the model puts the finished item on a showcase (6.2) and where (-1 — sell it): the first rare
+ * find, then epic and golden ones, and only once their
+ * coins barely matter for the next purchase; a free place takes one,
+ * a full set of showcases swaps its weakest item (by shine per hour, then price) for a clearly better one.
+ */
+export function displayChoice(s: GameState): number {
+  const item = currentDisplayItem(s);
+  // the first find shows how showcases work; after that only epic and golden ones (rare ones are sold for coins)
+  if (!item || !displayOpen(s)) return -1;
+  const first = s.display.every((d) => !d) && s.stats.shineFromDisplay === 0;
+  if (!first && item.rarity !== 'epic' && !item.golden) return -1;
+  if (first && item.rarity === 'common' && !item.golden) return -1;
+  // while its coins still matter for the next purchase, the item is sold
+  const next = upgradeOptions(s)[0];
+  if (next && item.price > next.cost * DISPLAY_PRICE_SHARE) return -1;
+  const place = suggestPlace(s);
+  const old = s.display[place];
+  if (!old) return place;
+  let weak = place;
+  for (let i = 0; i < s.display.length; i++) {
+    const d = s.display[i];
+    if (!d) continue;
+    const w = s.display[weak]!;
+    if (displayShineRate(d) < displayShineRate(w) || (displayShineRate(d) === displayShineRate(w) && d.price < w.price)) weak = i;
+  }
+  const w = s.display[weak]!;
+  const better = displayShineRate(item) > displayShineRate(w) || (displayShineRate(item) === displayShineRate(w) && item.price > w.price * DISPLAY_SWAP_PRICE);
+  return better ? weak : -1;
+}
+/** The model shelves an item only if its price is at most this share of the cheapest purchase it is saving for. */
+const DISPLAY_PRICE_SHARE = 0.1;
+/** A same-shine item replaces a showcase item only if it is this much pricier. */
+const DISPLAY_SWAP_PRICE = 1.5;
 
 export interface ItemPlay {
   itemId: string;
@@ -75,6 +114,8 @@ export interface ItemPlay {
   coins: number;
   shine: number;
   collection: CollectionReward | null;
+  /** Put on a showcase instead of sold (6.2). */
+  displayed?: boolean;
 }
 
 /** Puts the next item on the stand, cleans it, polishes it (from item 50, as the style says) and sells it. */
@@ -92,8 +133,13 @@ export function playItem(s: GameState, style: PlayStyle): ItemPlay {
   }
   const polished = !!cur.polish;
   const shine = currentShine(s);
-  const coins = sellCurrent(s);
-  return { itemId: cur.itemId, n: cur.n, seconds: clean + polishT, isNew, golden: cur.golden, polished, coins, shine, collection };
+  const place = displayChoice(s);
+  let coins: number;
+  if (place >= 0) {
+    const r = putOnDisplay(s, place);
+    coins = r.ok && r.sold ? r.sold.coins : 0;
+  } else coins = sellCurrent(s);
+  return { itemId: cur.itemId, n: cur.n, seconds: clean + polishT, isNew, golden: cur.golden, polished, coins, shine, collection, displayed: place >= 0 };
 }
 
 export interface Upgrade {
@@ -179,7 +225,7 @@ export interface EconEvent {
   session: number;
   /** Day, 1-based. */
   day: number;
-  kind: 'tool' | 'level' | 'helper' | 'furniture' | 'card' | 'collection';
+  kind: 'tool' | 'level' | 'helper' | 'furniture' | 'card' | 'collection' | 'display';
   id: string;
   level?: number;
   cost?: number;
@@ -198,6 +244,9 @@ export interface DaySummary {
   helperRate: number;
   /** Furniture tiers bought so far (6.1), of 72. */
   furniture: number;
+  /** Items on showcases at the end of the day and their shine per hour (6.2). */
+  displayed: number;
+  displayShine: number;
   purchases: number;
 }
 
@@ -245,6 +294,7 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
         play += r.seconds;
         const at = start + t;
         if (r.isNew) push({ play, at, kind: 'card', id: r.itemId });
+        if (r.displayed) push({ play, at, kind: 'display', id: r.itemId });
         if (r.collection) push({ play, at, kind: 'collection', id: r.collection.id });
         buy(at);
       }
@@ -261,6 +311,8 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
       shine: s.stats.shineEarned,
       helperRate: helperIncome(s),
       furniture: FURNITURE.reduce((a, f) => a + furnitureTier(s, f.id), 0),
+      displayed: displayCount(s),
+      displayShine: displayIncome(s).shine,
       purchases: events.filter((e) => e.kind !== 'card' && e.kind !== 'collection').length,
     });
   }

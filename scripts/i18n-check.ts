@@ -8,7 +8,7 @@
 // server; otherwise a Vite dev server on a free port is started and stopped), --shots <dir> (a screenshot of every
 // audited state), --inject <css> (extra CSS on every page: to see that the check catches a broken layout).
 
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { createServer } from 'vite';
@@ -207,9 +207,34 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     await page.keyboard.press('Escape');
     await sleep(250);
   }
+  // 6.2: the showcase sheet («На витрину») and the manager with the longest item names on every place
+  {
+    const dict = JSON.parse(readFileSync(new URL(`../src/i18n/${lang === 'qps' ? 'en' : lang}.json`, import.meta.url), 'utf8'));
+    const longest = ITEMS.map((i) => i.id).sort((a, b) => String(dict.item?.[b] ?? '').length - String(dict.item?.[a] ?? '').length);
+    await page.evaluate((ids: string[]) => {
+      const s = (window as any).__shine.state;
+      s.economy.coins = 1e9;
+      s.display = Array.from({ length: 11 }, (_, k) => ({ itemId: ids[k % ids.length], rarity: ['common', 'rare', 'epic'][k % 3], golden: k === 4, price: 123456 + k }));
+    }, longest);
+    for (const id of longest.slice(0, 3)) {
+      await page.evaluate((id: string) => void (window as any).__shine.ui.showShowcase({ itemId: id, rarity: 'epic', golden: false, price: 987654 }, '', 11), id);
+      await page.waitForSelector('.modal-card.showcase', { visible: true, timeout: 10_000 * T });
+      await sleep(300);
+      out.push(...(await audit(page, `${lang} showcase ${id}`)));
+      await page.keyboard.press('Escape');
+      await sleep(300);
+    }
+    await page.evaluate(() => void (window as any).__shine.openShowcases());
+    await page.waitForSelector('.modal-card.manage', { visible: true, timeout: 10_000 * T });
+    await sleep(300);
+    out.push(...(await audit(page, `${lang} showcase manager`)));
+    await page.keyboard.press('Escape');
+    await sleep(300);
+  }
   await page.evaluate(() => {
     const s = (window as any).__shine.state;
     s.furniture = {};
+    s.display = [];
     s.restored = 12;
   });
   // 4.2: every album tab (collection names, the reward line), the 3D view of a card, the collection reward window

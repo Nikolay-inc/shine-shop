@@ -304,12 +304,14 @@ async function checkSafeArea(page, label) {
   await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => null))));
   const bad = await page.evaluate(({ top, bottom }) => {
     const H = document.querySelector('#app').getBoundingClientRect().height;
-    const sel = '#hud .top > *, #goals, #helper-widget, #item-info, #tools, #nav, #tabs button, #toasts > *, #sheet .sheet-head, #sheet-body, #screen .screen-panel, #modal .modal-card';
+    // a bottom sheet (the showcase window) runs its background under the home indicator: its buttons must not
+    const sel = '#hud .top > *, #goals, #helper-widget, #item-info, #tools, #nav, #tabs button, #toasts > *, #sheet .sheet-head, #sheet-body, #screen .screen-panel, #modal .modal-card, #modal .modal-card.showcase .modal-actions .btn';
     const out = [];
     for (const el of document.querySelectorAll(sel)) {
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height || el.closest('.hidden') || getComputedStyle(el).visibility === 'hidden') continue;
-      if (r.top < top - 0.5 || r.bottom > H - bottom + 0.5) out.push(`${el.id || el.className || el.tagName} ${Math.round(r.top)}…${Math.round(r.bottom)}`);
+      const sheet = el.matches('.modal-card.showcase');
+      if (r.top < top - 0.5 || (!sheet && r.bottom > H - bottom + 0.5)) out.push(`${el.id || el.className || el.tagName} ${Math.round(r.top)}…${Math.round(r.bottom)}`);
     }
     return out;
   }, SAFE);
@@ -479,13 +481,14 @@ async function checkShop(page, tag, safe) {
   await smallText(page, `${tag} shop`);
   if (safe) await checkSafeArea(page, `${tag} shop`);
   {
-    const bad = await brokenText(page, '#store-name, #store-progress, #store-hint');
+    const bad = await brokenText(page, '#store-name, #store-hint, #store-showcases');
     if (bad.length) failures.push(`[${tag}] shop: ${bad.join('; ')}`);
   }
 
   // a tap on the rug-free floor piece: the window comes from the canvas pick, not only from the tag
   const piece = b.tags.find((x) => x.id === 'armchair') ?? b.tags[0];
-  await page.mouse.click(piece.x, piece.y + 28 * Math.min(1, vp.width / 375));
+  // above its tag (the tag sits on the piece's front, a bit under the middle)
+  await page.mouse.click(piece.x, piece.y - 25);
   await sleep(700 * T);
   let open = await page.$('.modal-card.furniture');
   if (!open) failures.push(`[${tag}] shop: a tap on «${piece.id}» did not open its window`);
@@ -527,14 +530,24 @@ async function checkShop(page, tag, safe) {
   await sleep(700 * T);
   {
     const w = await page.evaluate(() => ({
-      short: document.querySelector('.furn-short')?.textContent ?? '',
-      where: !!document.querySelector('.furn-where'),
-      disabled: !!document.querySelector('#furn-buy[disabled]'),
-      go: !!document.querySelector('#furn-go'),
+      short: document.querySelector('#furn-buy[disabled]')?.textContent ?? '',
+      line: !!document.querySelector('.furn-short'),
+      where: !!document.querySelector('#furn-where'),
     }));
-    if (!/Не хватает/.test(w.short) || !w.where || !w.disabled || !w.go) failures.push(`[${tag}] shop: short of shine: ${JSON.stringify(w)}`);
+    if (!/Не хватает/.test(w.short) || !w.line || !w.where) failures.push(`[${tag}] shop: short of shine: ${JSON.stringify(w)}`);
     await smallText(page, `${tag} furniture short`);
     if (safe) await checkSafeArea(page, `${tag} furniture short`);
+    {
+      const bad = await brokenText(page, '.modal-card.furniture .btn, .furn-short');
+      if (bad.length) failures.push(`[${tag}] furniture short: ${bad.join('; ')}`);
+    }
+    await shot(page, `${tag}-furniture-short.png`);
+    // «Где заработать» explains the sources and leads to the workshop
+    await page.click('#furn-where');
+    await page.waitForSelector('#furn-go', { visible: true, timeout: 3000 * T }).catch(() => {});
+    const ww = await page.evaluate(() => ({ where: !!document.querySelector('.furn-where'), go: !!document.querySelector('#furn-go') }));
+    if (!ww.where || !ww.go) failures.push(`[${tag}] shop: «Где заработать»: ${JSON.stringify(ww)}`);
+    await smallText(page, `${tag} where to earn`);
     await page.click('#furn-go');
     await sleep(500);
     const tab = await page.evaluate(() => window.__shine.debugInfo().tab);
@@ -567,6 +580,117 @@ async function checkShop(page, tag, safe) {
     s.economy.shine = k.shine;
     s.furniture = k.furniture;
     s.workshopFurniture = 0;
+  }, saved);
+  await page.click('[data-tab="workshop"]');
+  await sleep(500);
+}
+
+/**
+ * 6.2: showcases. Before the sales hall opens the before/after window has no «На витрину»; after it, the button opens
+ * the place sheet (free / taken / closed places, texts fit, nothing small or under the notch), «Поставить» logs
+ * display_put and earn_shine, the item stands in the hall as a sprite; the showcase manager sells it (display_sell,
+ * coins); a full counter replaces the cheapest item (display_sell with replaced).
+ */
+async function checkShowcase(page, tag, safe) {
+  const finish = async () => {
+    await page.evaluate(() => window.__shine.debugCleanAll());
+    await page.waitForFunction(() => [...document.querySelectorAll('#sell-btn, #sell-now')].some((e) => e.offsetParent !== null), { timeout: 30000 * T });
+    if (await page.$eval('#sell-now', (e) => e.offsetParent !== null).catch(() => false)) {
+      await page.click('#sell-now');
+      await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
+    }
+    await sleep(300);
+  };
+  const saved = await page.evaluate(() => {
+    const s = window.__shine.state;
+    const keep = { restored: s.restored, display: s.display, furniture: { ...s.furniture } };
+    s.restored = Math.min(s.restored, 20);
+    s.display = [];
+    return keep;
+  });
+  await finish();
+  if (await page.$('#display-btn')) failures.push(`[${tag}] showcase: «На витрину» before the sales hall opens`);
+  await page.click('#sell-btn');
+  await page.waitForFunction(() => !window.__shine.ui.modalOpen, { timeout: 10000 * T }).catch(() => {});
+  await sleep(500);
+
+  await page.evaluate(() => {
+    const s = window.__shine.state;
+    s.restored = Math.max(s.restored, 30);
+    s.furniture = { ...s.furniture, case1: 1 };
+  });
+  await finish();
+  if (!(await page.$('#display-btn'))) failures.push(`[${tag}] showcase: no «На витрину» in the before/after window`);
+  else {
+    await page.click('#display-btn');
+    await page.waitForSelector('.modal-card.showcase', { visible: true, timeout: 5000 * T });
+    await sleep(500);
+    const w = await page.evaluate(() => {
+      const c = document.querySelector('.modal-card.showcase');
+      const slots = [...c.querySelectorAll('.show-slot')].map((e) => [...e.classList].filter((x) => ['free', 'taken', 'closed', 'selected'].includes(x)).join('+'));
+      return { slots, put: !!c.querySelector('#show-put'), sell: !!c.querySelector('#show-sell'), income: c.querySelector('.show-income')?.textContent ?? '' };
+    });
+    // 4 counter places + 1 from the first case at tier 1 + the next closed place
+    if (w.slots.length !== 6 || w.slots.filter((x) => x.startsWith('free')).length !== 5 || !w.slots.at(-1).startsWith('closed') || !w.slots.some((x) => x.includes('selected'))) failures.push(`[${tag}] showcase: places ${JSON.stringify(w.slots)}`);
+    if (!w.put || !w.sell) failures.push(`[${tag}] showcase: buttons ${JSON.stringify(w)}`);
+    await smallText(page, `${tag} showcase`);
+    if (safe) await checkSafeArea(page, `${tag} showcase`);
+    const bad = await brokenText(page, '.modal-card.showcase .btn, .modal-card.showcase .modal-title, .show-slot .slot-free, .show-head b');
+    if (bad.length) failures.push(`[${tag}] showcase: ${bad.join('; ')}`);
+    await shot(page, `${tag}-showcase.png`);
+    // pick the second place, then put
+    await page.click('.show-slot[data-place="1"]');
+    await sleep(300);
+    await page.click('#show-put');
+    await sleep(800);
+    const r = await page.evaluate(() => {
+      const g = window.__shine;
+      const ev = g.log.events.slice(-6);
+      return { put: ev.find((e) => e.type === 'display_put')?.data, earn: ev.some((e) => e.type === 'earn_shine'), at: g.state.display.findIndex((d) => !!d), current: !!g.state.current };
+    });
+    if (!r.put || r.put.place !== 1 || r.at !== 1 || !r.earn) failures.push(`[${tag}] showcase: putting: ${JSON.stringify(r)}`);
+  }
+  await page.waitForFunction(() => !window.__shine.ui.modalOpen, { timeout: 10000 * T }).catch(() => {});
+
+  // the item stands in the sales hall; the manager sells it
+  await page.click('[data-tab="store"]');
+  await page.evaluate(() => {
+    const b = document.querySelector('#store-prev');
+    for (let i = 0; i < 3; i++) if (!b.disabled) b.click();
+    document.querySelector('#store-next').click();
+  });
+  await sleep(2000 * T);
+  const shown = await page.evaluate(() => window.__shine.debugInfo().shopDisplayed);
+  if (shown !== 1) failures.push(`[${tag}] showcase: ${shown} sprites in the hall, expected 1`);
+  await shot(page, `${tag}-shop-display.png`);
+  const label = await page.$eval('#store-showcases', (e) => e.textContent);
+  if (!/1\/5/.test(label)) failures.push(`[${tag}] showcase: the hall button says «${label}»`);
+  await page.click('#store-showcases');
+  await page.waitForSelector('.modal-card.manage', { visible: true, timeout: 5000 * T });
+  await sleep(300);
+  await smallText(page, `${tag} showcase manager`);
+  if (safe) await checkSafeArea(page, `${tag} showcase manager`);
+  {
+    const bad = await brokenText(page, '.modal-card.manage .btn, .show-slot .slot-name');
+    if (bad.length) failures.push(`[${tag}] showcase manager: ${bad.join('; ')}`);
+  }
+  await shot(page, `${tag}-showcase-manager.png`);
+  const coins0 = await page.evaluate(() => window.__shine.state.economy.coins);
+  await page.click('[data-modal="sell-1"]');
+  await sleep(800);
+  const sold = await page.evaluate(() => {
+    const g = window.__shine;
+    return { ev: g.log.events.slice(-4).find((e) => e.type === 'display_sell')?.data, left: g.state.display.filter(Boolean).length, coins: g.state.economy.coins };
+  });
+  if (!sold.ev || sold.left !== 0 || !(sold.coins > coins0)) failures.push(`[${tag}] showcase: selling from the manager: ${JSON.stringify(sold)}`);
+  if (await page.evaluate(() => window.__shine.ui.modalOpen)) await page.keyboard.press('Escape');
+  await sleep(300);
+
+  await page.evaluate((k) => {
+    const s = window.__shine.state;
+    s.restored = k.restored;
+    s.display = k.display;
+    s.furniture = k.furniture;
   }, saved);
   await page.click('[data-tab="workshop"]');
   await sleep(500);
@@ -1467,6 +1591,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     await checkTexts(page, tag, safe);
     await checkTabs(page, tag, safe);
     await checkShop(page, tag, safe);
+    await checkShowcase(page, tag, safe);
     await checkIntroCards(page, tag, safe);
     await checkModalClose(page, tag);
     await checkOtherWindows(page, tag, safe);
@@ -1497,7 +1622,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('items cleaned', true); await checkTimeAndSessions(page);
     step('time/sessions checked'); await checkSheetsAndQuality(page);
     step('sheets/quality checked', true); await checkHelpersAndLevels(page, tag);
-    step('helpers/levels checked'); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkShop(page, tag, false); await checkIntroCards(page, tag, false);
+    step('helpers/levels checked'); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkShop(page, tag, false); await checkShowcase(page, tag, false); await checkIntroCards(page, tag, false);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step(`widget overlap checked (${report.itemsCheckedForOverlap} items)`, true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked'); await checkThinWall(page);

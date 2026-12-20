@@ -323,6 +323,15 @@ export const SHINE_GOLDEN = 3;
 export const SHINE_POLISH_BONUS = 0.5;
 export const COLLECTION_SHINE = 25;
 
+/**
+ * Showcases (6.2): an item on a showcase earns while it stands — shine per hour (`DISPLAY_SHINE_PER_HOUR` × the
+ * rarity's shine, ×`SHINE_GOLDEN` for a golden find, + polish as for selling) and coins per hour (its price ×
+ * `DISPLAY_COINS_PER_HOUR`). It can be sold later at the price it had when put there. Showcases are in the sales hall,
+ * so they open with it; places — `BASE_DISPLAY_SLOTS` + the showcase furniture (shop.ts).
+ */
+export const DISPLAY_SHINE_PER_HOUR = 0.05;
+export const DISPLAY_COINS_PER_HOUR = 0.5;
+
 /** One in GOLDEN_EVERY items is a golden find (shuffled bag: exactly 1 per block). */
 export const GOLDEN_EVERY = 20;
 export const GOLDEN_MUL = 5;

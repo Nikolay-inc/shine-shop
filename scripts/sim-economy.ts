@@ -49,6 +49,7 @@ for (const h of HELPERS) {
 for (const it of ITEMS.filter((i) => i.intro)) rows.push([`Новое: ${tk(`intro.${it.intro}`).replace(/<[^>]+>/g, '').slice(0, 40)} (${tk(`item.${it.id}`)})`, (r) => first(r, (e) => e.kind === 'card' && e.id === it.id)]);
 // shop furniture (6.1): first piece, each hall restored (every piece at tier 1+), each hall at «Работа мастера»
 rows.push(['Мебель: первая ступень', (r) => first(r, (e) => e.kind === 'furniture')]);
+rows.push(['Витрины: первый предмет', (r) => first(r, (e) => e.kind === 'display')]);
 for (const h of HALLS) {
   const ids = hallFurniture(h.id).map((f) => f.id);
   const allAt = (tier: number) => (r: EconRun) => {
@@ -68,10 +69,10 @@ for (const [what, f] of rows) console.log(`| ${what} | ${runs.map((r) => when(f(
 
 for (const r of runs) {
   console.log(`\n### ${PNAME[r.profile]}: по дням\n`);
-  console.log('| День | Игра, мин | Предметов | Карточек | Покупок | Монет заработано | из них офлайн | Блеск | Мебель, ступеней | Помощники, мон/с |');
-  console.log('|---|---|---|---|---|---|---|---|---|');
+  console.log('| День | Игра, мин | Предметов | Карточек | Покупок | Монет заработано | из них офлайн | Блеск | Мебель, ступеней | Витрины: предметов, блеск/ч | Помощники, мон/с |');
+  console.log('|---|---|---|---|---|---|---|---|---|---|---|');
   for (const d of r.days) {
-    console.log(`| ${d.day} | ${Math.round(d.playMinutes)} | ${d.items} | ${d.cards} | ${d.purchases} | ${num(d.coinsEarned)} | ${num(d.coinsOffline)} | ${num(d.shine)} | ${d.furniture}/72 | ${d.helperRate.toFixed(1)} |`);
+    console.log(`| ${d.day} | ${Math.round(d.playMinutes)} | ${d.items} | ${d.cards} | ${d.purchases} | ${num(d.coinsEarned)} | ${num(d.coinsOffline)} | ${num(d.shine)} | ${d.furniture}/72 | ${d.displayed}, ${d.displayShine.toFixed(1)} | ${d.helperRate.toFixed(1)} |`);
   }
 }
 

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  startNextItem, tickHelpers, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  startNextItem, tickHelpers, tickDisplay, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
@@ -866,6 +866,7 @@ export class Game {
       renders: this.stage.renders,
       shopRenders: this.shop?.renders ?? 0,
       shopHall: this.shop?.hall ?? 0,
+      shopDisplayed: this.shop?.displayed ?? 0,
       shopTags: this.shop ? this.shop.anchors().map((a) => ({ ...a })) : [],
     };
   }
@@ -920,8 +921,20 @@ export class Game {
     const after = this.stage.snapshot();
     this.saveThumb(def.id, c, after);
     this.ui.refresh();
-    await this.ui.showFinish({ before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), shine: currentShine(this.state), isNew });
-    this.sell(false);
+    const finish = { before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), shine: currentShine(this.state), isNew, display: displayOpen(this.state) };
+    // sell, or (6.2) put it on a showcase; closing the showcase window goes back to before/after
+    for (;;) {
+      if ((await this.ui.showFinish(finish)) === 'sell') {
+        this.sell(false);
+        break;
+      }
+      const item = currentDisplayItem(this.state)!;
+      const r = await this.ui.showShowcase(item, after, suggestPlace(this.state));
+      if (r === null) continue;
+      if (r === 'sell') this.sell(false);
+      else this.putDisplay(r.put);
+      break;
+    }
     // the set's reward before the next item: its «Новое» card must not open under this window
     if (collection) await this.collectionDone(collection);
     this.newItem();
@@ -945,6 +958,7 @@ export class Game {
   private shopAnchors: ShopAnchor[] = [];
   private shopRefresh = 0;
   private shopPics = new Map<string, string>();
+  private shopThumbs = -1;
   private shopPtr: { id: number; x: number; y: number; dx: number; drag: boolean; canvas: boolean } | null = null;
 
   /** The diorama is built on the first visit to the shop (nothing of it loads with the workshop). */
@@ -965,6 +979,7 @@ export class Game {
       }, true);
     }
     this.shop.sync(this.state.furniture, this.state.restored);
+    this.syncShopDisplay();
     this.ui.storeHall = this.shop.hall;
     this.ui.renderStore(true);
     this.resizeShop();
@@ -979,7 +994,14 @@ export class Game {
     const top = bar && bar.height ? bar.bottom - r.top + 34 : 150;
     const bottom = tabs && tabs.height ? r.bottom - tabs.top + 40 : 120;
     this.shop.resize(r.width, r.height, top, bottom);
+    // tags stay between the hall bar and the shop buttons (a flat rug or a hanging chandelier would reach them)
+    const acts = this.root.querySelector('#store-actions')?.getBoundingClientRect();
+    this.tagBand.top = bar && bar.height ? bar.bottom - r.top + 26 : 140;
+    this.tagBand.bottom = acts && acts.height ? acts.top - r.top - 26 : r.height - 160;
   }
+
+  /** Where furniture tags may sit, px from the top of the game. */
+  private tagBand = { top: 0, bottom: Infinity };
 
   private shopFrame(dt: number) {
     const shop = this.shop!;
@@ -989,10 +1011,15 @@ export class Game {
       // tiers and «по карману» marks follow the currencies a few times a second, not every frame
       this.shopRefresh = 0.4;
       shop.sync(this.state.furniture, this.state.restored);
+      if (this.thumbs.version !== this.shopThumbs) {
+        // album pictures load from IndexedDB after the start: showcase sprites follow them
+        this.shopThumbs = this.thumbs.version;
+        this.syncShopDisplay();
+      }
       this.ui.renderStore();
     }
     if (!this.stage.contextLost) shop.render(this.stage.renderer, this.stage.scene.environment);
-    this.ui.placeStoreTags(shop.anchors(this.shopAnchors), shop.moving || !!this.shopPtr?.drag);
+    this.ui.placeStoreTags(shop.anchors(this.shopAnchors), shop.moving || !!this.shopPtr?.drag, this.tagBand);
   }
 
   private shopLocal(e: PointerEvent) {
@@ -1230,6 +1257,59 @@ export class Game {
     this.ui.refresh();
   }
 
+  /** The finished item goes on a showcase place instead of being sold (a taken place: its item is sold). */
+  private putDisplay(place: number) {
+    const c = this.state.current;
+    if (!c) return;
+    const shine = currentShine(this.state);
+    const price = currentPrice(this.state);
+    const res = putOnDisplay(this.state, place);
+    if (!res.ok) {
+      this.sell(false);
+      return;
+    }
+    const r = this.root.getBoundingClientRect();
+    if (res.sold) {
+      this.logEvent('display_sell', { item: res.sold.item.itemId, coins: res.sold.coins, place, replaced: true });
+      this.ui.coinPop(r.width / 2, r.height * 0.42, res.sold.coins, true);
+    }
+    this.logEvent('display_put', { item: c.itemId, place, rarity: c.rarity, golden: c.golden, price });
+    if (shine > 0) {
+      this.logEvent('earn_shine', { amount: shine, source: 'items', item: c.itemId });
+      setTimeout(() => this.ui.shinePop(r.width / 2, r.height * 0.5, shine), 200);
+    }
+    this.ui.toast(t('toast.display_put', { item: tk(`item.${c.itemId}`) }));
+    this.sound.chime(false);
+    this.syncShopDisplay();
+    this.ui.refresh();
+    this.save();
+  }
+
+  /** The showcase manager (from the shop): sell items; it reopens after each sale. */
+  private async openShowcases() {
+    if (this.ui.modalOpen) return;
+    for (;;) {
+      const place = await this.ui.showShowcases();
+      if (place === null) return;
+      const d = this.state.display[place];
+      const coins = sellDisplay(this.state, place);
+      if (!d || !coins) return;
+      this.logEvent('display_sell', { item: d.itemId, coins, place });
+      const r = this.root.getBoundingClientRect();
+      this.ui.coinPop(r.width / 2, r.height * 0.45, coins, true);
+      for (let i = 0; i < 4; i++) setTimeout(() => this.sound.coin(i), 300 + i * 70);
+      this.syncShopDisplay();
+      this.ui.refresh();
+      this.ui.renderStore(true);
+      this.save();
+    }
+  }
+
+  /** Items on showcases as sprites in the sales hall (their album pictures). */
+  private syncShopDisplay() {
+    this.shop?.setDisplay(this.state.display, (id) => this.thumbs.get(id));
+  }
+
   // ---------- economy actions ----------
 
   private uiActions(): UiActions {
@@ -1321,6 +1401,7 @@ export class Game {
         this.ui.renderStore(true);
       },
       openFurniture: (id: string) => void this.openFurniture(id),
+      openShowcases: () => void this.openShowcases(),
       tabChanged: (tab: TabId) => {
         this.tab = tab;
         if (tab === 'store') this.openShop();
@@ -1343,7 +1424,7 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],
@@ -1359,9 +1440,11 @@ export class Game {
       [t('stats.coins_helpers'), fmtNum(Math.floor(s.stats.coinsFromHelpers))],
       [t('stats.coins_offline'), fmtNum(Math.floor(s.stats.coinsOffline))],
       [t('stats.coins_collections'), fmtNum(s.stats.coinsFromCollections)],
+      [t('stats.coins_display'), fmtNum(s.stats.coinsFromDisplay)],
       [t('stats.shine_earned'), fmtNum(s.stats.shineEarned)],
       [t('stats.shine_items'), fmtNum(s.stats.shineFromItems)],
       [t('stats.shine_collections'), fmtNum(s.stats.shineFromCollections)],
+      [t('stats.shine_display'), fmtNum(s.stats.shineFromDisplay)],
       [t('stats.shine_spent'), fmtNum(s.stats.shineSpent)],
       [t('stats.helper_income'), t('stats.per_sec', { rate: fmtDec(helperIncome(s)) })],
       [t('stats.tools'), s.toolsOwned.map((id) => tk(`tool.${id}`)).join(', ')],
@@ -1398,9 +1481,12 @@ export class Game {
     const now = this.state.pendingOffline ?? p;
     // «×2 за ролик» (behind FLAGS.offlineDouble): the rewarded ad plays here from stage 10
     const mul = how === 'double' && FLAGS.offlineDouble ? OFFLINE_AD_MUL : 1;
+    const shine0 = this.state.economy.shine;
     const coins = collectPendingOffline(this.state, mul);
-    if (coins <= 0) return;
-    this.logEvent('offline_collect', { coins, seconds: Math.round(now.seconds), items: now.items ?? 0, mul });
+    const shine = this.state.economy.shine - shine0;
+    if (shine > 0) this.logEvent('earn_shine', { amount: shine, source: 'display' });
+    if (coins <= 0 && shine <= 0) return;
+    this.logEvent('offline_collect', { coins, seconds: Math.round(now.seconds), items: now.items ?? 0, mul, shine });
     const r = this.root.getBoundingClientRect();
     this.ui.coinPop(r.width / 2, r.height * 0.45, coins, true);
     for (let i = 0; i < 6; i++) setTimeout(() => this.sound.coin(i), 600 + i * 70);
@@ -1451,7 +1537,13 @@ export class Game {
 
   /** Applies a slice of real time: helper work, play time, active item time, or the offline window. */
   private credit(c: Readonly<Credit>) {
-    if (c.helperSeconds > 0) this.payHelpers(tickHelpers(this.state, c.helperSeconds));
+    if (c.helperSeconds > 0) {
+      this.payHelpers(tickHelpers(this.state, c.helperSeconds));
+      // showcases (6.2) earn on the same clock as the helpers
+      const d = tickDisplay(this.state, c.helperSeconds);
+      if (d.shine > 0) this.logEvent('earn_shine', { amount: d.shine, source: 'display' });
+      if (d.coins > 0 || d.shine > 0) this.ui.refreshLight();
+    }
     if (c.playSeconds > 0) {
       this.state.stats.playSeconds += c.playSeconds;
       const cur = this.state.current;

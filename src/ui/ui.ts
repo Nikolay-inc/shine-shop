@@ -4,10 +4,12 @@ import {
   COLLECTIONS, HELPERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
   TOOL_MAX_LEVEL,
   FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, furnitureCost, hallFurniture, hallOpen, hallProgress, tierOf, helperIncome,
+  DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
   layerRate, rarityById, offlineCap, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
 import { Modal, type ModalButton } from './modal';
+import { ShowcaseSlot, StoreButton, TierChip, TierStars, amount, spriteIco } from './shopParts';
 import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
 
 export interface UiActions {
@@ -36,6 +38,8 @@ export interface UiActions {
   /** The shop (6.1): swipe to another hall (index), tap on a piece of furniture. */
   shopHall(i: number): void;
   openFurniture(id: string): void;
+  /** «Витрины N/M» in the shop: the showcase manager (6.2). */
+  openShowcases(): void;
 }
 
 type SheetKind = 'shop' | 'helpers';
@@ -118,12 +122,13 @@ export class Ui {
         <section id="store" class="hidden" aria-labelledby="store-name">
           <div id="store-bar">
             <button class="icon-btn" id="store-prev" aria-label="${t('store.prev')}">${CHEVRON_L}</button>
-            <div class="store-head"><h2 id="store-name"></h2><div id="store-progress"></div></div>
-            <button class="icon-btn" id="store-next" aria-label="${t('store.next')}">${CHEVRON_R}</button>
+            <div class="store-head"><h2 id="store-name"></h2><div id="store-dots" aria-hidden="true"></div></div>
+            <button class="icon-btn" id="store-next" aria-label="${t('store.next')}">${CHEVRON_R}<span class="arrow-lock hidden">${ICONS.lock}</span></button>
           </div>
           <div id="store-tags"></div>
           <div id="store-lock" class="hidden"><div class="lock-card"><span class="ico">${ICONS.lock}</span><p id="store-lock-text"></p><small id="store-lock-left"></small></div></div>
           <p id="store-hint"></p>
+          <div id="store-actions"></div>
         </section>
         <section id="screen" class="hidden" aria-labelledby="screen-title">
           <div class="screen-panel"><h2 id="screen-title"></h2><div id="screen-body"></div></div>
@@ -181,6 +186,9 @@ export class Ui {
     $('#helper-widget', this.root).addEventListener('click', () => this.openSheet('helpers'));
     $('#store-prev', this.root).addEventListener('click', () => this.a.shopHall(this.storeHall - 1));
     $('#store-next', this.root).addEventListener('click', () => this.a.shopHall(this.storeHall + 1));
+    $('#store-actions', this.root).addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('#store-showcases')) this.a.openShowcases();
+    });
     $('#store-tags', this.root).addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-furn]');
       if (b) this.a.openFurniture(b.dataset.furn!);
@@ -501,9 +509,13 @@ export class Ui {
   }
 
   /** "До/после" card with price; resolves when the player taps "Продать" (no cross: the item has to be sold). */
-  async showFinish(opts: { before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; shine: number; isNew: boolean }): Promise<void> {
+  /** Before/after; from the sales hall on (6.2) also «На витрину». Resolves 'display' for it, else 'sell'. */
+  async showFinish(opts: { before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; shine: number; isNew: boolean; display?: boolean }): Promise<'sell' | 'display'> {
     const r = rarityById(opts.rarity);
-    await this.modal.open({
+    const buttons: ModalButton[] = [];
+    if (opts.display) buttons.push({ id: 'display-btn', html: t('finish.display') });
+    buttons.push({ id: 'sell-btn', kind: 'primary', big: true, html: `${t('finish.sell')} <span class="ico">${ICONS.coin}</span>${fmt(opts.price)}` });
+    const res = await this.modal.open({
       cls: `finish ${opts.golden ? 'golden' : ''}`,
       closable: false,
       title: opts.golden ? t('finish.golden_title') : t('finish.title'),
@@ -516,8 +528,123 @@ export class Ui {
         </div>
         ${opts.isNew ? `<div class="new-card">${ICONS.album} ${t('finish.new_card')}</div>` : ''}
         <div class="finish-shine">${t('finish.shine', { shine: shineHtml(opts.shine) })}</div>`,
-      buttons: [{ id: 'sell-btn', kind: 'primary', big: true, html: `${t('finish.sell')} <span class="ico">${ICONS.coin}</span>${fmt(opts.price)}` }],
+      buttons,
     });
+    return res === 'display-btn' ? 'display' : 'sell';
+  }
+
+  // ---------- showcases (6.2, mockup 12) ----------
+
+  /** A per-day amount: one decimal while small. */
+  /** An income per day with its sprite: «✦ +4,8»; `sign` '' for totals (never strip it from the HTML: the sprite can be a data URL with «+»). */
+  private perDay(kind: 'coin' | 'shine', n: number, sign = '+'): string {
+    const v = n < 10 ? fmtDec(n) : fmt(Math.round(n));
+    return `<span class="nobr amount">${spriteIco(kind)}${sign}${v}</span>`;
+  }
+
+  private placeWhere(place: number): string {
+    const info = displayPlaceInfo(place);
+    return info.counter ? t('display.where_counter') : t('display.where_case', { n: info.index + 1 });
+  }
+
+  /** Open places, then the first closed one (what opens it). */
+  private showPlaces(s: GameState): { place: number; open: boolean }[] {
+    const out: { place: number; open: boolean }[] = [];
+    let closed = -1;
+    for (let p = 0; p < DISPLAY_PLACES_MAX; p++) {
+      if (displayPlaceOpen(s.furniture, p)) out.push({ place: p, open: true });
+      else if (closed < 0) closed = p;
+    }
+    if (closed >= 0) out.push({ place: closed, open: false });
+    return out;
+  }
+
+  private closedSlot(s: GameState, place: number): string {
+    const info = displayPlaceInfo(place);
+    if (info.counter) return '';
+    const need = displayPlaceTier(place);
+    const cond = tierOf(s.furniture, info.caseId) === 0 ? t('display.closed_restore', { n: info.index + 1 }) : t('display.closed_tier', { n: info.index + 1, tier: tk(`tier.${need}`) });
+    return new ShowcaseSlot({ place, state: 'closed', where: '', cond }).html();
+  }
+
+  private takenSlot(d: DisplayItem, place: number, extra: { badge?: string; action?: string; selected?: boolean }): string {
+    return new ShowcaseSlot({ place, state: 'taken', where: this.placeWhere(place), thumb: this.a.thumb(d.itemId), name: nm('item', d.itemId), rate: t('display.slot_rate', { shine: this.perDay('shine', displayShineRate(d) * 24) }), ...extra }).html();
+  }
+
+  /**
+   * «На витрину»: the item with its rarity and income, the places (taken — «Заменить», free, the next closed one),
+   * how the showcases' income changes, «Продать · цена» and «Поставить». Resolves the chosen place, 'sell', or null
+   * when closed (back to the before/after window).
+   */
+  async showShowcase(item: DisplayItem, after: string, suggested: number): Promise<{ put: number } | 'sell' | null> {
+    const s = this.getState();
+    const r = rarityById(item.rarity);
+    let sel = suggested;
+    const total = displayIncome(s).shine * 24;
+    const grid = () =>
+      this.showPlaces(s)
+        .map(({ place, open }) => {
+          if (!open) return this.closedSlot(s, place);
+          const d = s.display[place];
+          if (d) return this.takenSlot(d, place, { badge: t('display.replace'), selected: place === sel });
+          return new ShowcaseSlot({ place, state: 'free', where: place === sel ? t('display.free') : this.placeWhere(place), selected: place === sel, ghost: after }).html() ;
+        })
+        .join('');
+    const income = () => {
+      const old = s.display[sel];
+      const to = total - (old ? displayShineRate(old) * 24 : 0) + displayShineRate(item) * 24;
+      return t('display.income', { from: this.perDay('shine', total, ''), to: this.perDay('shine', to, '') });
+    };
+    const ribbon = item.golden ? `<span class="ribbon golden">${t('finish.golden_title').replace(/✦/g, '').trim()}</span>` : `<span class="ribbon r-${r.id}">${nm('rarity', r.id)}</span>`;
+    const done = this.modal.open({
+      cls: 'shop-ui showcase',
+      title: t('display.title'),
+      body: `
+        <div class="show-head">${after ? `<img class="show-pic r-${item.golden ? 'golden' : r.id}" src="${after}" alt=""/>` : `<span class="show-pic none r-${item.golden ? 'golden' : r.id}">${ICONS.album}</span>`}
+          <div class="show-info">${ribbon}<b class="show-name">${nm('item', item.itemId)}</b>
+          <span class="show-rate">${t('display.rate', { shine: this.perDay('shine', displayShineRate(item) * 24), coins: this.perDay('coin', displayCoinRate(item) * 24) })}</span></div></div>
+        <h3 class="show-choose">${t('display.choose')}</h3>
+        <div class="show-grid">${grid()}</div>
+        <p class="show-income">${income()}</p>`,
+      buttons: [
+        { id: 'show-sell', kind: 'dark', html: `<span class="btn-txt">${t('display.sell', { price: amount('coin', item.price) })}</span>` },
+        { id: 'show-put', kind: 'primary', big: true, html: t('display.put') },
+      ],
+    });
+    const card = this.root.querySelector<HTMLElement>('#modal .modal-card')!;
+    const onClick = (e: Event) => {
+      const slot = (e.target as HTMLElement).closest<HTMLElement>('.show-slot[data-place]');
+      if (!slot || slot.classList.contains('closed')) return;
+      sel = Number(slot.dataset.place);
+      card.querySelector('.show-grid')!.innerHTML = grid();
+      card.querySelector('.show-income')!.innerHTML = income();
+    };
+    card.addEventListener('click', onClick);
+    const res = await done;
+    card.removeEventListener('click', onClick);
+    return res === 'show-put' ? { put: sel } : res === 'show-sell' ? 'sell' : null;
+  }
+
+  /** The showcase manager from the shop: every place, a sell button on each item. Resolves a place to sell, or null. */
+  async showShowcases(): Promise<number | null> {
+    const s = this.getState();
+    const inc = displayIncome(s);
+    const grid = this.showPlaces(s)
+      .map(({ place, open }) => {
+        if (!open) return this.closedSlot(s, place);
+        const d = s.display[place];
+        if (d) return this.takenSlot(d, place, { action: `<button class="btn slot-sell" data-modal="sell-${place}"><span class="btn-txt">${t('display.sell', { price: amount('coin', d.price) })}</span></button>` });
+        return new ShowcaseSlot({ place, state: 'free', where: this.placeWhere(place), cond: t('display.empty') }).html();
+      })
+      .join('');
+    const res = await this.modal.open({
+      cls: 'shop-ui showcase manage',
+      title: t('display.manage'),
+      subtitle: t('display.button', { n: displayCount(s), m: displayPlaces(s) }),
+      body: `<p class="show-income">${t('display.income_now', { shine: this.perDay('shine', inc.shine * 24), coins: this.perDay('coin', inc.coins * 24) })}</p><div class="show-grid">${grid}</div>`,
+      buttons: [],
+    });
+    return res?.startsWith('sell-') ? Number(res.slice(5)) : null;
   }
 
   /** A collection is complete: its name, the coins and the skin (already credited). */
@@ -553,7 +680,7 @@ export class Ui {
    * if it was reached); «Забрать» and, behind FLAGS.offlineDouble, «×2 за ролик». Closing it = «Забрать».
    * Resolves 'double' for the ×2 button, else 'collect'.
    */
-  async showOffline(p: { coins: number; seconds: number; items?: number; cap?: number }): Promise<'collect' | 'double'> {
+  async showOffline(p: { coins: number; seconds: number; items?: number; cap?: number; shine?: number }): Promise<'collect' | 'double'> {
     const cap = p.cap ?? OFFLINE_CAP_SECONDS;
     const capped = p.seconds >= cap;
     const items = p.items ?? 0;
@@ -566,6 +693,7 @@ export class Ui {
       title: t('offline.title'),
       body: `<div class="offline-sum"><span class="ico">${ICONS.coin}</span>${t('offline.coins', { coins: fmt(p.coins), n: Math.floor(p.coins) })}</div>
         ${items > 0 ? `<p class="offline-items">${t('offline.items', { n: items })}</p>` : ''}
+        ${p.shine ? `<p class="offline-items">${t('offline.shine', { shine: shineHtml(p.shine) })}</p>` : ''}
         <p class="modal-text">${capped ? t('offline.worked_cap', { time: nobr(fmtDuration(Math.min(p.seconds, cap))), cap: nobr(fmtDuration(cap)) }) : t('offline.worked', { time: nobr(fmtDuration(p.seconds)) })}</p>`,
       buttons,
     });
@@ -684,14 +812,20 @@ export class Ui {
       const c = furnitureCost(f.id, tier + 1);
       return s.economy.shine >= c.shine && s.economy.coins >= c.coins ? 1 : 0;
     });
-    const stamp = JSON.stringify([this.storeHall, open, s.furniture, can]);
+    const shows = displayOpen(s) ? [displayCount(s), displayPlaces(s)] : null;
+    const stamp = JSON.stringify([this.storeHall, open, s.furniture, can, shows]);
     if (!force && stamp === this.storeStamp) return;
     this.storeStamp = stamp;
     const p = hallProgress(s.furniture, hall.id);
     $('#store-name', this.root).textContent = tk(`hall.${hall.id}`);
-    $('#store-progress', this.root).textContent = open ? t('store.progress', { have: p.restored, total: p.total }) : '';
+    $('#store-dots', this.root).innerHTML = HALLS.map((_, i) => `<i class="${i === this.storeHall ? 'on' : ''}"></i>`).join('');
     ($('#store-prev', this.root) as HTMLButtonElement).disabled = this.storeHall === 0;
-    ($('#store-next', this.root) as HTMLButtonElement).disabled = this.storeHall === HALLS.length - 1;
+    const next = $('#store-next', this.root) as HTMLButtonElement;
+    next.disabled = this.storeHall === HALLS.length - 1;
+    // the next hall is still closed: a lock on its arrow (the hall itself can be looked at)
+    const nextHall = HALLS[this.storeHall + 1];
+    next.querySelector('.arrow-lock')!.classList.toggle('hidden', !nextHall || hallOpen(nextHall.id, s.restored));
+    $('#store-actions', this.root).innerHTML = shows ? new StoreButton({ id: 'store-showcases', icon: ICONS.showcase, label: t('display.button', { n: shows[0], m: shows[1] }) }).html() : '';
     $('#store-lock', this.root).classList.toggle('hidden', open);
     if (!open) {
       $('#store-lock-text', this.root).textContent = t('store.locked', { n: hall.unlockAt });
@@ -703,8 +837,7 @@ export class Ui {
     box.innerHTML = hallFurniture(hall.id)
       .map((f, i) => {
         const tier = tierOf(s.furniture, f.id);
-        const dots = [1, 2, 3].map((k) => `<i class="${k <= tier ? 'on' : ''}"></i>`).join('');
-        return `<button class="furn-tag${can[i] ? ' can' : ''}${tier >= FURNITURE_MAX_TIER ? ' max' : ''}" data-furn="${f.id}" aria-label="${tk(`furniture.${f.id}`)}: ${tk(`tier.${tier}`)}">${tier === 0 ? `<span class="ico">${ICONS.sparkle}</span>` : ''}<span class="dots">${dots}</span></button>`;
+        return new TierChip({ id: f.id, tier, max: FURNITURE_MAX_TIER, can: !!can[i], label: `${tk(`furniture.${f.id}`)}: ${tk(`tier.${tier}`)}` }).html();
       })
       .join('');
     this.tagEls.clear();
@@ -712,12 +845,13 @@ export class Ui {
   }
 
   /** Moves the tags over their pieces (canvas px), hides them while the camera moves between halls. */
-  placeStoreTags(anchors: { id: string; x: number; y: number }[], moving: boolean) {
+  placeStoreTags(anchors: { id: string; x: number; y: number }[], moving: boolean, band: { top: number; bottom: number }) {
     const box = $('#store-tags', this.root);
     box.classList.toggle('moving', moving);
     for (const a of anchors) {
       const el = this.tagEls.get(a.id);
-      if (el) el.style.transform = `translate(${Math.round(a.x)}px, ${Math.round(a.y)}px) translate(-50%, -100%)`;
+      const y = Math.min(Math.max(a.y, band.top), band.bottom);
+      if (el) el.style.transform = `translate(${Math.round(a.x)}px, ${Math.round(y)}px) translate(-50%, -50%)`;
     }
   }
 
@@ -731,40 +865,51 @@ export class Ui {
     const tier = tierOf(s.furniture, id);
     const max = tier >= FURNITURE_MAX_TIER;
     const val = (tr: number) => (tr > 0 ? t(`bonus_value.${f.bonus}` as 'bonus_value.toolPct', { n: bonusAt(id, tr) }) : '—');
-    const image = `<div class="furn-pics"><img src="${pics.now}" alt=""/>${pics.next ? `<span class="arrow">→</span><img src="${pics.next}" alt=""/>` : ''}</div>`;
-    const bonus = `<div class="furn-bonus"><span class="bn">${tk(`bonus_name.${f.bonus}`)}</span><span class="bv">${max ? `<b>${val(tier)}</b>` : `${val(tier)} → <b>${val(tier + 1)}</b>`}</span></div>`;
+    const pictures = `<div class="furn-pics"><img src="${pics.now}" alt=""/>${pics.next ? `<span class="arrow" aria-hidden="true">→</span><img src="${pics.next}" alt=""/>` : ''}</div>`;
+    const stars = new TierStars(max ? tier : tier + 1).html();
+    const tiers = max
+      ? `<div class="furn-tiers"><span class="chip next">${tk(`tier.${tier}`)}</span>${stars}</div>`
+      : `<div class="furn-tiers"><span class="chip">${tk(`tier.${tier}`)}</span><span class="to" aria-hidden="true">→</span><span class="chip next">${tk(`tier.${tier + 1}`)}</span>${stars}</div>`;
+    const bonus = `<div class="furn-bonus"><span class="bn">${tk(`bonus_name.${f.bonus}`)}</span><span class="bv">${max ? `<b>${val(tier)}</b>` : `${val(tier)} <span class="to">→</span> <b>${val(tier + 1)}</b>`}</span></div>`;
+    const kicker = `<p class="furn-kicker">${t('furn.kicker', { hall: tk(`hall.${f.hall}`) })}</p>`;
     const buttons: ModalButton[] = [];
-    let body = bonus;
+    let body = kicker + pictures + tiers + bonus;
+    let short: { shine: number; coins: number } | null = null;
     if (max) {
       body += `<p class="modal-text">${t('furn.max')}</p>`;
     } else {
       const c = furnitureCost(id, tier + 1);
       const shineShort = Math.max(0, c.shine - s.economy.shine);
       const coinShort = Math.max(0, c.coins - s.economy.coins);
-      const price =
-        `<span class="nobr"><span class="ico">${ICONS.shine}</span>${fmt(c.shine)}</span>` +
-        (c.coins ? ` <span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(c.coins)}</span>` : '');
+      const price = amount('shine', c.shine) + (c.coins ? ` ${amount('coin', c.coins)}` : '');
       if (shineShort || coinShort) {
-        const short = [shineShort ? `<span class="nobr"><span class="ico">${ICONS.shine}</span>${fmt(shineShort)}</span>` : '', coinShort ? `<span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(coinShort)}</span>` : '']
-          .filter(Boolean)
-          .join(' ');
-        body += `<div class="furn-short" role="status">${t('furn.short', { amount: short })}</div>
-          <div class="furn-where"><h3>${t('furn.where')}</h3>${shineShort ? `<p>${t('furn.where_shine')}</p>` : ''}${coinShort ? `<p>${t('furn.where_coins')}</p>` : ''}</div>`;
-        buttons.push({ id: 'furn-buy', kind: 'plain', html: `${t(`furn_action.${tier + 1}` as 'furn_action.1')} ${price}`, disabled: true });
-        buttons.push({ id: 'furn-go', kind: 'primary', big: true, html: t('furn.where_go') });
+        // mockup 11: a disabled «Не хватает N» and «Где заработать» next to it
+        short = { shine: shineShort, coins: coinShort };
+        const lack = [shineShort ? amount('shine', shineShort) : '', coinShort ? amount('coin', coinShort) : ''].filter(Boolean).join(' ');
+        body += `<div class="furn-short" role="status">${t(`furn_action.${tier + 1}` as 'furn_action.1')} · ${price}</div>`;
+        buttons.push({ id: 'furn-buy', kind: 'dark', html: `<span class="btn-txt">${t('furn.short', { amount: lack })}</span>`, disabled: true });
+        buttons.push({ id: 'furn-where', kind: 'dark', html: t('furn.where') });
       } else {
-        buttons.push({ id: 'furn-buy', kind: 'primary', big: true, html: `${t(`furn_action.${tier + 1}` as 'furn_action.1')} ${price}` });
+        buttons.push({ id: 'furn-buy', kind: 'primary', big: true, html: `<span class="btn-txt">${t(`furn_action.${tier + 1}` as 'furn_action.1')} · ${price}</span>` });
       }
     }
     const r = await this.modal.open({
-      cls: 'furniture',
-      image,
+      cls: 'shop-ui furniture',
       title: tk(`furniture.${id}`),
-      subtitle: max ? tk(`tier.${tier}`) : `${tk(`tier.${tier}`)} → ${tk(`tier.${tier + 1}`)}`,
       body,
       buttons: buttons.length ? buttons : [{ id: 'furn-ok', kind: 'primary', big: true, html: t('intro.ok') }],
     });
-    return r === 'furn-buy' ? 'buy' : r === 'furn-go' ? 'go' : null;
+    if (r === 'furn-where' && short) {
+      // where to earn: what brings shine / coins, and the way to the workshop
+      const w = await this.modal.open({
+        cls: 'shop-ui furniture where',
+        title: t('furn.where'),
+        body: `<div class="furn-where">${short.shine ? `<p>${t('furn.where_shine')}</p>` : ''}${short.coins ? `<p>${t('furn.where_coins')}</p>` : ''}</div>`,
+        buttons: [{ id: 'furn-go', kind: 'primary', big: true, html: t('furn.where_go') }],
+      });
+      return w === 'furn-go' ? 'go' : null;
+    }
+    return r === 'furn-buy' ? 'buy' : null;
   }
 
   /** Profile: name / language / volume come in later steps; statistics moved here from the header. */

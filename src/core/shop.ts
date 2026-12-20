@@ -121,6 +121,37 @@ export function bonusAt(id: string, tier: number): number {
 
 export type ShopBonuses = Record<BonusKind, number>;
 
+/**
+ * Showcase places (6.2) have fixed indices, so an item never moves when a showcase is upgraded: 0..3 — the counter
+ * (always open), then three per showcase piece in its order (`DISPLAY_CASES`): place 4 + 3·k + j is open once showcase
+ * k gives more than j places. `DISPLAY_PLACES_MAX` = 16.
+ */
+export const DISPLAY_CASES: readonly string[] = FURNITURE.filter((f) => f.bonus === 'displaySlots').map((f) => f.id);
+export const DISPLAY_PER_CASE = 3;
+export const DISPLAY_PLACES_MAX = BASE_DISPLAY_SLOTS + DISPLAY_CASES.length * DISPLAY_PER_CASE;
+
+/** Where a place is: the counter, or showcase `index` (0-based in DISPLAY_CASES) and its slot there. */
+export function displayPlaceInfo(place: number): { counter: true; slot: number } | { counter: false; caseId: string; index: number; slot: number } {
+  if (place < BASE_DISPLAY_SLOTS) return { counter: true, slot: place };
+  const k = Math.floor((place - BASE_DISPLAY_SLOTS) / DISPLAY_PER_CASE);
+  return { counter: false, caseId: DISPLAY_CASES[k], index: k, slot: (place - BASE_DISPLAY_SLOTS) % DISPLAY_PER_CASE };
+}
+
+/** A place is open: the counter always, a showcase slot once its tier gives that many places. */
+export function displayPlaceOpen(furniture: Record<string, number>, place: number): boolean {
+  if (!(place >= 0 && place < DISPLAY_PLACES_MAX) || !Number.isInteger(place)) return false;
+  const info = displayPlaceInfo(place);
+  return info.counter || bonusAt(info.caseId, tierOf(furniture, info.caseId)) > info.slot;
+}
+
+/** The tier a showcase needs for one of its places (1..3). */
+export function displayPlaceTier(place: number): number {
+  const info = displayPlaceInfo(place);
+  if (info.counter) return 0;
+  const vals = furnitureById(info.caseId)!.values;
+  return vals.findIndex((v) => v > info.slot) + 1;
+}
+
 /** All bonuses of the furniture record (displaySlots includes the base places). */
 export function shopBonuses(furniture: Record<string, number>): ShopBonuses {
   const out = { toolPct: 0, helperPct: 0, offlineHours: 0, rarePct: 0, pricePct: 0, displaySlots: BASE_DISPLAY_SLOTS } as ShopBonuses;
