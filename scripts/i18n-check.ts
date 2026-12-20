@@ -218,14 +218,17 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   await sleep(200);
   await openTab(page, 'workshop');
   // offline window
+  // (5.3: items found and the capped time; the ×2 button switched on so its text is checked too)
   await page.evaluate(() => {
     const g = (window as any).__shine;
-    g.state.pendingOffline = { coins: 123456, seconds: 9000 };
+    (window as any).__shineFlags.offlineDouble = true;
+    g.state.pendingOffline = { coins: 123456, seconds: 28800, items: 12345, cap: 28800 };
     void g.offerOffline();
   });
   await page.waitForSelector('#collect-btn', { visible: true });
   out.push(...(await audit(page, `${lang} offline`)));
   await page.click('#collect-btn');
+  await page.evaluate(() => ((window as any).__shineFlags.offlineDouble = false));
   await sleep(800);
   // before / after window (golden look has the longest title)
   await page.evaluate(() => (window as any).__shine.debugCleanAll());

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
-  addPendingOffline, collectPendingOffline, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
+  addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   startNextItem, tickHelpers, activeTool, upgradeTool, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
@@ -193,6 +193,7 @@ export class Game {
     this.clock.start(performance.now());
     requestAnimationFrame(this.frame);
     (window as unknown as { __shine: Game }).__shine = this; // debug / e2e hook (before any waiting window)
+    (window as unknown as { __shineFlags: typeof FLAGS }).__shineFlags = FLAGS; // feature flags for e2e (5.3)
     if (new URLSearchParams(location.search).get('debug') === 'uv') void this.showUvReport();
     this.save(); // the pending reward is saved before the window shows: a reload cannot lose or double it
     await this.offerOffline();
@@ -1235,12 +1236,14 @@ export class Game {
     const p = this.state.pendingOffline;
     if (!p || this.ui.modalOpen || this.offering) return;
     this.offering = true;
-    await this.ui.showOffline(p.coins, p.seconds);
+    const how = await this.ui.showOffline(p);
     this.offering = false;
-    const seconds = this.state.pendingOffline?.seconds ?? p.seconds;
-    const coins = collectPendingOffline(this.state);
+    const now = this.state.pendingOffline ?? p;
+    // «×2 за ролик» (behind FLAGS.offlineDouble): the rewarded ad plays here from stage 10
+    const mul = how === 'double' && FLAGS.offlineDouble ? OFFLINE_AD_MUL : 1;
+    const coins = collectPendingOffline(this.state, mul);
     if (coins <= 0) return;
-    this.logEvent('offline_collect', { coins, seconds: Math.round(seconds) });
+    this.logEvent('offline_collect', { coins, seconds: Math.round(now.seconds), items: now.items ?? 0, mul });
     const r = this.root.getBoundingClientRect();
     this.ui.coinPop(r.width / 2, r.height * 0.45, coins, true);
     for (let i = 0; i < 6; i++) setTimeout(() => this.sound.coin(i), 600 + i * 70);

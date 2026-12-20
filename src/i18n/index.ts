@@ -93,7 +93,7 @@ export function fmtDuration(sec: number): string {
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
   const unit = (u: 'hour' | 'minute' | 'second', v: number) => nf(`u-${u}`, { style: 'unit', unit: u, unitDisplay: 'short' }).format(v);
-  if (h) return `${unit('hour', h)} ${unit('minute', m)}`;
+  if (h) return m ? `${unit('hour', h)} ${unit('minute', m)}` : unit('hour', h);
   if (m) return `${unit('minute', m)} ${unit('second', s)}`;
   return unit('second', s);
 }

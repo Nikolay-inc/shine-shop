@@ -327,8 +327,22 @@ export const COLLECTION_SHINE = 25;
 export const GOLDEN_EVERY = 20;
 export const GOLDEN_MUL = 5;
 
-/** Offline income is capped at this many seconds. */
+/** Offline income is capped at this many seconds (with no workshop furniture). */
 export const OFFLINE_CAP_SECONDS = 2 * 60 * 60;
+/**
+ * The cap grows with workshop furniture (5.3; the furniture itself comes in stage 6): each tier of it adds
+ * OFFLINE_CAP_PER_FURNITURE, up to OFFLINE_CAP_MAX_SECONDS — 6 tiers give the full 8 hours.
+ */
+export const OFFLINE_CAP_PER_FURNITURE = 60 * 60;
+export const OFFLINE_CAP_MAX_SECONDS = 8 * 60 * 60;
+/** «×2 за ролик» in the return window multiplies the offline reward by this. */
+export const OFFLINE_AD_MUL = 2;
+
+/**
+ * Feature flags — changed at run time (later by Remote Config), so they live in one mutable object.
+ * offlineDouble: the «×2 за ролик» button in the return window (the ad itself comes in stage 10).
+ */
+export const FLAGS = { offlineDouble: false };
 
 /** A pause without frames shorter than this is credited quietly as helper work; longer goes through the offline window. */
 export const OFFLINE_WINDOW_SECONDS = 60;

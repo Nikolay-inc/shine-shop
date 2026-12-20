@@ -1370,7 +1370,8 @@ button.acard {
   margin: 0 0 8px;
 }
 .col-reward .nobr,
-.modal-card.collection-done .nobr {
+.modal-card.collection-done .nobr,
+.modal-card.offline .nobr {
   white-space: nowrap;
 }
 .col-reward .ico svg,
@@ -1579,17 +1580,25 @@ ul.events code {
   width: 20px;
   height: 20px;
 }
+/* the coin sits inline with the sum: a long sum («+48,2 тыс. монет») wraps centered under it, not beside it */
 .offline-sum {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
+  text-align: center;
   font-size: 30px;
   font-weight: 900;
+  line-height: 1.15;
 }
 .offline-sum .ico {
+  display: inline-block;
   width: 34px;
   height: 34px;
+  margin-right: 6px;
+  vertical-align: -6px;
+}
+.offline-items {
+  margin: 4px 0 0;
+  text-align: center;
+  font-size: var(--fs-body);
+  font-weight: 800;
 }
 
 #loading {

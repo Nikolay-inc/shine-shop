@@ -3,10 +3,10 @@
 import {
   COLLECTIONS, HELPERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
   TOOL_MAX_LEVEL,
-  layerRate, rarityById, totalHelperRate, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
+  layerRate, rarityById, totalHelperRate, offlineCap, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
-import { Modal } from './modal';
+import { Modal, type ModalButton } from './modal';
 import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
 
 export interface UiActions {
@@ -525,15 +525,28 @@ export class Ui {
   }
 
   /** Offline reward; resolves on "Забрать" or when closed — either way the reward is collected, never lost. */
-  async showOffline(coins: number, seconds: number): Promise<void> {
-    await this.modal.open({
+  /**
+   * The return window (5.3): what the helpers earned, how many items they restored, how long they worked (and the cap
+   * if it was reached); «Забрать» and, behind FLAGS.offlineDouble, «×2 за ролик». Closing it = «Забрать».
+   * Resolves 'double' for the ×2 button, else 'collect'.
+   */
+  async showOffline(p: { coins: number; seconds: number; items?: number; cap?: number }): Promise<'collect' | 'double'> {
+    const cap = p.cap ?? OFFLINE_CAP_SECONDS;
+    const capped = p.seconds >= cap;
+    const items = p.items ?? 0;
+    const buttons: ModalButton[] = [];
+    if (FLAGS.offlineDouble) buttons.push({ id: 'double-btn', html: t('offline.double', { mul: OFFLINE_AD_MUL }) });
+    buttons.push({ id: 'collect-btn', kind: 'primary', big: true, html: t('offline.collect') });
+    const r = await this.modal.open({
       cls: 'offline',
       image: ICONS.helper,
       title: t('offline.title'),
-      body: `<div class="offline-sum"><span class="ico">${ICONS.coin}</span>${t('offline.coins', { coins: fmt(coins), n: Math.floor(coins) })}</div>
-        <p class="modal-text">${t(seconds > 7200 ? 'offline.worked_cap' : 'offline.worked', { time: fmtDuration(Math.min(seconds, 7200)) })}</p>`,
-      buttons: [{ id: 'collect-btn', kind: 'primary', big: true, html: t('offline.collect') }],
+      body: `<div class="offline-sum"><span class="ico">${ICONS.coin}</span>${t('offline.coins', { coins: fmt(p.coins), n: Math.floor(p.coins) })}</div>
+        ${items > 0 ? `<p class="offline-items">${t('offline.items', { n: items })}</p>` : ''}
+        <p class="modal-text">${capped ? t('offline.worked_cap', { time: nobr(fmtDuration(Math.min(p.seconds, cap))), cap: nobr(fmtDuration(cap)) }) : t('offline.worked', { time: nobr(fmtDuration(p.seconds)) })}</p>`,
+      buttons,
     });
+    return r === 'double-btn' ? 'double' : 'collect';
   }
 
   /**
@@ -747,7 +760,7 @@ export class Ui {
           ${isFinite(cost) ? `<small>${t('helpers.next', { rate: fmtRate(nextRate) })}</small>` : ''}</div>
         <div class="card-act">${act}</div>
       </div>`;
-    }).join('') + `<p class="muted center">${t('helpers.note')}</p>`;
+    }).join('') + `<p class="muted center">${t('helpers.note', { time: fmtDuration(offlineCap(s)) })}</p>`;
   }
 
   /** The album tab shown: the player's pick, else the collection of the next card, else the first not complete. */
@@ -1054,4 +1067,9 @@ function drawBlaster(g: CanvasRenderingContext2D, W: number, time: number, p: nu
   g.fillRect(x0 + 8, top + 8, x1 - x0 - 16, (bottom - top - 16) / 2);
   g.fillStyle = on ? (Math.sin(time * 5) > 0 ? '#ffcf6b' : '#a06a2c') : '#5b5b5b';
   g.fillRect(x1 - 12, top + 3, 5, 3);
+}
+
+/** A value that never breaks inside («8 ч», «13 мин 10 с»): the number stays with its unit. */
+function nobr(text: string): string {
+  return `<span class="nobr">${text}</span>`;
 }

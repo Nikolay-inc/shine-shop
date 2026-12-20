@@ -331,7 +331,7 @@ async function checkOtherWindows(page, label, safe) {
   await sleep(200);
   const before = await page.evaluate(() => {
     const g = window.__shine;
-    g.state.pendingOffline = { coins: 12345, seconds: 9000 };
+    g.state.pendingOffline = { coins: 12345, seconds: 9000, items: 321, cap: 7200 };
     void g.offerOffline();
     return g.state.stats.coinsOffline;
   });
@@ -340,10 +340,39 @@ async function checkOtherWindows(page, label, safe) {
   await shot(page, `${label}-12-offline.png`);
   await smallText(page, `${label} offline`);
   if (safe) await checkSafeArea(page, `${label} offline`);
+  // 5.3: the window says how many items the helpers restored and that the cap was reached; ×2 is hidden by the flag
+  const win = await page.evaluate(() => ({ text: document.querySelector('#modal').textContent, double: !!document.querySelector('#double-btn') }));
+  if (!win.text.includes('Восстановили 321 предмет')) failures.push(`[${label}] offline window: no items line («${win.text.slice(0, 120)}»)`);
+  if (!win.text.includes('максимум 2 ч')) failures.push(`[${label}] offline window: no cap («${win.text.slice(0, 160)}»)`);
+  if (win.double) failures.push(`[${label}] offline window: «×2 за ролик» shown with the flag off`);
   await page.click('#modal .modal-x');
   await sleep(400);
   const after = await page.evaluate(() => ({ offline: window.__shine.state.stats.coinsOffline, pending: window.__shine.state.pendingOffline }));
   if (after.offline - before !== 12345 || after.pending) failures.push(`[${label}] closing the offline window by the cross did not collect the reward (${after.offline - before})`);
+
+  // with the flag on: the ×2 button doubles the reward (the ad itself comes in stage 10), text fits, logged with mul 2
+  const before2 = await page.evaluate(() => {
+    const g = window.__shine;
+    window.__shineFlags.offlineDouble = true;
+    g.state.pendingOffline = { coins: 1000, seconds: 600, items: 5, cap: 7200 };
+    void g.offerOffline();
+    return g.state.stats.coinsOffline;
+  });
+  await page.waitForSelector('#double-btn', { visible: true });
+  await sleep(300);
+  await smallText(page, `${label} offline ×2`);
+  const bad = await brokenText(page, '#modal .modal-card button');
+  if (bad.length) failures.push(`[${label}] offline ×2 buttons: ${bad.join('; ')}`);
+  if (safe) await checkSafeArea(page, `${label} offline ×2`);
+  await page.click('#double-btn');
+  await sleep(400);
+  const after2 = await page.evaluate(() => {
+    const g = window.__shine;
+    window.__shineFlags.offlineDouble = false;
+    const e = [...g.log.events].reverse().find((x) => x.type === 'offline_collect');
+    return { offline: g.state.stats.coinsOffline, mul: e?.data?.mul, items: e?.data?.items };
+  });
+  if (after2.offline - before2 !== 2000 || after2.mul !== 2 || after2.items !== 5) failures.push(`[${label}] ×2 for a video: +${after2.offline - before2}, mul ${after2.mul}, items ${after2.items}`);
 }
 
 /**
@@ -1363,6 +1392,10 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     });
     const o1 = await snap();
     if (!o1.pending) failures.push('offline window without a pending reward');
+    // 3 hours away, no furniture: capped at 2 h, the helpers restored items (5.3)
+    const w3 = await page.evaluate(() => ({ text: document.querySelector('#modal').textContent, p: window.__shine.state.pendingOffline }));
+    if (w3.p?.seconds !== 7200 || !(w3.p?.items > 0) || !w3.text.includes('максимум 2 ч') || !w3.text.includes('Восстановили'))
+      failures.push(`return window after 3 h: ${JSON.stringify(w3.p)} «${w3.text.slice(0, 160)}»`);
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('#collect-btn', { visible: true, timeout: 30000 * T });
     const o2 = await snap();

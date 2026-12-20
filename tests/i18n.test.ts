@@ -43,6 +43,7 @@ describe('plurals and numbers', () => {
     expect(fmtShort(1234)).toBe('1234');
     expect(fmtShort(12345)).toBe('12.3K');
     expect(fmtDuration(7260)).toBe('2 hr 1 min');
+    expect(fmtDuration(8 * 3600)).toBe('8 hr');
     setLocale('ru');
     expect(fmtShort(12345)).toMatch(/^12,3\sтыс\.$/);
     expect(fmtDuration(65)).toBe('1 мин 5 с');

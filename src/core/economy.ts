@@ -1,6 +1,6 @@
 // Pure economy formulas. No Three.js, no DOM.
 import {
-  BASE_CLEAN_SECONDS, COLLECTION_SHINE, TOOL_LEVEL_GROWTH, TOOL_LEVEL_RADIUS, TOOL_LEVEL_STRENGTH, TOOL_MAX_LEVEL, GOLDEN_MUL, SHINE_GOLDEN, SHINE_NEW_CARD, SHINE_POLISH_BONUS, HELPERS, ITEMS, LAYERS, COLLECTION_REWARD_SHARE, NO_REPEAT, OFFLINE_CAP_SECONDS, POLISH_FROM, PRELOAD_ITEMS, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
+  BASE_CLEAN_SECONDS, COLLECTION_SHINE, TOOL_LEVEL_GROWTH, TOOL_LEVEL_RADIUS, TOOL_LEVEL_STRENGTH, TOOL_MAX_LEVEL, GOLDEN_MUL, SHINE_GOLDEN, SHINE_NEW_CARD, SHINE_POLISH_BONUS, HELPERS, ITEMS, LAYERS, COLLECTION_REWARD_SHARE, NO_REPEAT, OFFLINE_CAP_MAX_SECONDS, OFFLINE_CAP_PER_FURNITURE, OFFLINE_CAP_SECONDS, POLISH_FROM, PRELOAD_ITEMS, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
   type CollectionId, type HelperDef, type IntroId, type ItemDef, type LayerDef, type LayerId, type RarityId, type ToolDef,
 } from './config';
 
@@ -179,10 +179,30 @@ export function totalHelperRate(levels: Record<string, number>): number {
   return HELPERS.reduce((s, h) => s + helperRate(h, levels[h.id] ?? 0), 0);
 }
 
-/** Coins earned while away; time is capped at 2 hours. */
-export function offlineEarnings(levels: Record<string, number>, secondsAway: number): number {
-  const t = Math.max(0, Math.min(secondsAway, OFFLINE_CAP_SECONDS));
+/** Offline cap in seconds: 2 h, +1 h per tier of workshop furniture, at most 8 h (5.3). */
+export function offlineCapSeconds(workshopFurniture: number): number {
+  const n = Math.max(0, Math.floor(workshopFurniture || 0));
+  return Math.min(OFFLINE_CAP_MAX_SECONDS, OFFLINE_CAP_SECONDS + n * OFFLINE_CAP_PER_FURNITURE);
+}
+
+/**
+ * Coins earned while away: helper rate × time, time capped (2 h unless the workshop raises it). Only the time
+ * counts — not frames or fps (step 1.2): the same as tickHelpers pays over that time.
+ */
+export function offlineEarnings(levels: Record<string, number>, secondsAway: number, cap = OFFLINE_CAP_SECONDS): number {
+  const t = Math.max(0, Math.min(secondsAway, cap));
   return Math.floor(totalHelperRate(levels) * t);
+}
+
+/** Items the helpers restored while away: one per finished work cycle of each helper, over the capped time. */
+export function offlineItems(levels: Record<string, number>, secondsAway: number, cap = OFFLINE_CAP_SECONDS): number {
+  const t = Math.max(0, Math.min(secondsAway, cap));
+  let n = 0;
+  for (const h of HELPERS) {
+    const lvl = levels[h.id] ?? 0;
+    if (lvl > 0) n += Math.floor(t / helperCycle(h, lvl));
+  }
+  return n;
 }
 
 export function unlockedItems(restored: number): ItemDef[] {
