@@ -4,12 +4,13 @@ import {
   COLLECTIONS, HELPERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
   TOOL_MAX_LEVEL,
   FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, furnitureCost, hallFurniture, hallOpen, hallProgress, tierOf, helperIncome,
+  ORDER_POLISH, REP_MAX_TIER, REP_TIER_SHINE, REP_UNLOCKS, ordersOpen, repProgress, reputationTier, type Order,
   DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
   layerRate, rarityById, offlineCap, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
 import { Modal, type ModalButton } from './modal';
-import { ShowcaseSlot, StoreButton, TierChip, TierStars, amount, spriteIco } from './shopParts';
+import { CustomerBubble, OrderCard, OrderWait, REP_ICON, ReputationBar, ShowcaseSlot, StoreButton, TierChip, TierStars, amount, rewardChip, spriteIco } from './shopParts';
 import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
 
 export interface UiActions {
@@ -40,6 +41,9 @@ export interface UiActions {
   openFurniture(id: string): void;
   /** «Витрины N/M» in the shop: the showcase manager (6.2). */
   openShowcases(): void;
+  /** «Заказы» or the customer bubble: the orders sheet (6.3); a customer's portrait (null until rendered). */
+  openOrders(): void;
+  portrait(customer: string): string | null;
 }
 
 type SheetKind = 'shop' | 'helpers';
@@ -188,8 +192,10 @@ export class Ui {
     $('#store-next', this.root).addEventListener('click', () => this.a.shopHall(this.storeHall + 1));
     $('#store-actions', this.root).addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('#store-showcases')) this.a.openShowcases();
+      if ((e.target as HTMLElement).closest('#store-orders')) this.a.openOrders();
     });
     $('#store-tags', this.root).addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('#store-customer')) return this.a.openOrders();
       const b = (e.target as HTMLElement).closest<HTMLElement>('[data-furn]');
       if (b) this.a.openFurniture(b.dataset.furn!);
     });
@@ -510,9 +516,10 @@ export class Ui {
 
   /** "До/после" card with price; resolves when the player taps "Продать" (no cross: the item has to be sold). */
   /** Before/after; from the sales hall on (6.2) also «На витрину». Resolves 'display' for it, else 'sell'. */
-  async showFinish(opts: { before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; shine: number; isNew: boolean; display?: boolean }): Promise<'sell' | 'display'> {
+  async showFinish(opts: { before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; shine: number; isNew: boolean; display?: boolean; order?: boolean }): Promise<'sell' | 'display' | 'order'> {
     const r = rarityById(opts.rarity);
     const buttons: ModalButton[] = [];
+    if (opts.order) buttons.push({ id: 'order-btn', html: t('finish.order') });
     if (opts.display) buttons.push({ id: 'display-btn', html: t('finish.display') });
     buttons.push({ id: 'sell-btn', kind: 'primary', big: true, html: `${t('finish.sell')} <span class="ico">${ICONS.coin}</span>${fmt(opts.price)}` });
     const res = await this.modal.open({
@@ -530,7 +537,88 @@ export class Ui {
         <div class="finish-shine">${t('finish.shine', { shine: shineHtml(opts.shine) })}</div>`,
       buttons,
     });
-    return res === 'display-btn' ? 'display' : 'sell';
+    return res === 'display-btn' ? 'display' : res === 'order-btn' ? 'order' : 'sell';
+  }
+
+  // ---------- orders (6.3, mockup 13) ----------
+
+  /** What an order asks for, in words. */
+  orderTitle(o: Order): string {
+    switch (o.kind) {
+      case 'item':
+        return t('order.item', { item: nm('item', o.item!) });
+      case 'set':
+        return t('order.set', { n: o.need, collection: tk(`collection.${o.collection}`) });
+      case 'look':
+        return t(o.rarity === 'epic' ? 'order.look_epic' : 'order.look_rare', { look: tk(`look.${o.look}`) });
+      case 'polish':
+        return t('order.polish', { collection: tk(`collection.${o.collection}`), pct: Math.round((o.polish ?? ORDER_POLISH) * 100) });
+    }
+  }
+
+  private ordersHtml(): string {
+    const s = this.getState();
+    const tier = reputationTier(s);
+    const next = tier + 1;
+    const what = tier >= REP_MAX_TIER ? null : REP_UNLOCKS[next] ? t(`rep.${REP_UNLOCKS[next]}`) : t('rep.shine', { n: REP_TIER_SHINE[next] });
+    const note = what ? t('orders.rep_next', { n: next + 1, what }) : t('orders.rep_max', { n: tier + 1 });
+    const bar = new ReputationBar({ tier: tier + 1, progress: repProgress(s.reputation), label: t('rep.label'), note }).html();
+    const cards = s.orders.slots
+      .map((o, slot) => {
+        if (!o) return new OrderWait({ slot, text: t('orders.wait'), time: t('orders.wait_in', { time: clock(s.orders.wait[slot] ?? 0) }) }).html();
+        const pieces = Array.from({ length: o.need }, (_, i) => {
+          const p = o.got[i];
+          return { thumb: p ? this.a.thumb(p.itemId) : null, done: !!p };
+        });
+        const one = o.need === 1 && o.got[0];
+        const rewards = rewardChip(spriteIco('coin'), o.coins) + rewardChip(spriteIco('shine'), o.shine) + rewardChip(REP_ICON, o.rep);
+        return new OrderCard({
+          slot,
+          portrait: this.a.portrait(o.customer),
+          who: tk(`customer.${o.customer}`),
+          title: this.orderTitle(o),
+          rewards,
+          pieces,
+          caption: one ? t('orders.piece', { item: nm('item', one.itemId), rarity: nm('rarity', one.rarity) }) : undefined,
+          ready: o.got.length >= o.need,
+          give: t('orders.give'),
+          progress: t('orders.progress', { got: o.got.length, need: o.need }),
+          ring: `c-${o.customer}`,
+        }).html();
+      })
+      .join('');
+    return `${bar}<p class="orders-hint">${t('orders.hint')}</p><div class="orders-list">${cards}</div>`;
+  }
+
+  private ordersOpenEl: HTMLElement | null = null;
+
+  /** Re-renders the open orders sheet (portraits became ready). */
+  refreshOrders() {
+    const body = this.ordersOpenEl;
+    if (body?.isConnected) body.innerHTML = this.ordersHtml();
+  }
+
+  /**
+   * The orders sheet (mockup 13): reputation and what the next tier gives, an order card per slot (portrait, who,
+   * what, rewards, pieces, «Отдать» or «got / need»), the timer of an empty slot. Resolves the slot to hand over.
+   */
+  async showOrders(): Promise<number | null> {
+    const done = this.modal.open({ cls: 'shop-ui showcase orders', title: t('orders.title'), body: `<div class="orders-body">${this.ordersHtml()}</div>`, buttons: [] });
+    this.ordersOpenEl = this.root.querySelector<HTMLElement>('#modal .orders-body');
+    // the empty slots count down while the sheet is open
+    const timer = setInterval(() => {
+      const s = this.getState();
+      this.ordersOpenEl?.querySelectorAll<HTMLElement>('[data-wait]').forEach((el) => {
+        const slot = Number(el.dataset.wait);
+        if (s.orders.slots[slot]) return this.refreshOrders();
+        el.textContent = t('orders.wait_in', { time: clock(s.orders.wait[slot] ?? 0) });
+      });
+    }, 1000);
+    const res = await done;
+    clearInterval(timer);
+    this.ordersOpenEl = null;
+    const m = res?.match(/^give-(\d+)$/);
+    return m ? Number(m[1]) : null;
   }
 
   // ---------- showcases (6.2, mockup 12) ----------
@@ -813,7 +901,14 @@ export class Ui {
       return s.economy.shine >= c.shine && s.economy.coins >= c.coins ? 1 : 0;
     });
     const shows = displayOpen(s) ? [displayCount(s), displayPlaces(s)] : null;
-    const stamp = JSON.stringify([this.storeHall, open, s.furniture, can, shows]);
+    // orders (6.3): new (unseen) and filled ones put a badge on «Заказы» and the customer bubble over the counter
+    const ord = ordersOpen(s);
+    const slots = s.orders.slots;
+    const ready = slots.filter((o) => o && o.got.length >= o.need).length;
+    const fresh = slots.filter((o) => o && !o.seen).length;
+    const tier = reputationTier(s);
+    const rep = ord ? [tier, Math.round(repProgress(s.reputation) * 100)] : null;
+    const stamp = JSON.stringify([this.storeHall, open, s.furniture, can, shows, rep, ready, fresh]);
     if (!force && stamp === this.storeStamp) return;
     this.storeStamp = stamp;
     const p = hallProgress(s.furniture, hall.id);
@@ -825,7 +920,11 @@ export class Ui {
     // the next hall is still closed: a lock on its arrow (the hall itself can be looked at)
     const nextHall = HALLS[this.storeHall + 1];
     next.querySelector('.arrow-lock')!.classList.toggle('hidden', !nextHall || hallOpen(nextHall.id, s.restored));
-    $('#store-actions', this.root).innerHTML = shows ? new StoreButton({ id: 'store-showcases', icon: ICONS.showcase, label: t('display.button', { n: shows[0], m: shows[1] }) }).html() : '';
+    const btns: string[] = [];
+    if (ord) btns.push(new StoreButton({ id: 'store-orders', icon: ICONS.orders, label: t('orders.button'), badge: ready + fresh, kind: ready ? 'mint' : 'dark' }).html());
+    if (shows) btns.push(new StoreButton({ id: 'store-showcases', icon: ICONS.showcase, label: t('display.button', { n: shows[0], m: shows[1] }) }).html());
+    $('#store-actions', this.root).innerHTML =
+      (rep ? new ReputationBar({ tier: tier + 1, progress: repProgress(s.reputation), label: t('rep.label') }).html() : '') + (btns.length ? `<div class="store-row">${btns.join('')}</div>` : '');
     $('#store-lock', this.root).classList.toggle('hidden', open);
     if (!open) {
       $('#store-lock-text', this.root).textContent = t('store.locked', { n: hall.unlockAt });
@@ -840,9 +939,14 @@ export class Ui {
         return new TierChip({ id: f.id, tier, max: FURNITURE_MAX_TIER, can: !!can[i], label: `${tk(`furniture.${f.id}`)}: ${tk(`tier.${tier}`)}` }).html();
       })
       .join('');
+    // the customer waits at the counter of the sales hall
+    if (ord && hall.id === 'sales' && (ready || fresh)) box.insertAdjacentHTML('beforeend', new CustomerBubble({ label: t('store.customer'), ready: !!ready }).html());
     this.tagEls.clear();
     box.querySelectorAll<HTMLButtonElement>('.furn-tag').forEach((b) => this.tagEls.set(b.dataset.furn!, b));
+    this.bubbleEl = box.querySelector<HTMLElement>('#store-customer');
   }
+
+  private bubbleEl: HTMLElement | null = null;
 
   /** Moves the tags over their pieces (canvas px), hides them while the camera moves between halls. */
   placeStoreTags(anchors: { id: string; x: number; y: number }[], moving: boolean, band: { top: number; bottom: number }) {
@@ -852,6 +956,8 @@ export class Ui {
       const el = this.tagEls.get(a.id);
       const y = Math.min(Math.max(a.y, band.top), band.bottom);
       if (el) el.style.transform = `translate(${Math.round(a.x)}px, ${Math.round(y)}px) translate(-50%, -50%)`;
+      // the bubble floats over the counter, beside its tag
+      if (a.id === 'counter' && this.bubbleEl) this.bubbleEl.style.transform = `translate(${Math.round(a.x + 34)}px, ${Math.round(Math.max(band.top, y - 58))}px) translate(-50%, -50%)`;
     }
   }
 
@@ -1339,4 +1445,12 @@ function drawBlaster(g: CanvasRenderingContext2D, W: number, time: number, p: nu
 /** A value that never breaks inside («8 ч», «13 мин 10 с»): the number stays with its unit. */
 function nobr(text: string): string {
   return `<span class="nobr">${text}</span>`;
+}
+
+/** Minutes and seconds «12:40» (hours as «1:05:00»). */
+function clock(sec: number): string {
+  const v = Math.max(0, Math.ceil(sec));
+  const h = Math.floor(v / 3600), m = Math.floor((v % 3600) / 60), x = v % 60;
+  const two = (n: number) => String(n).padStart(2, '0');
+  return h ? `${h}:${two(m)}:${two(x)}` : `${m}:${two(x)}`;
 }

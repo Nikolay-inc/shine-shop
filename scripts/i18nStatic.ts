@@ -5,6 +5,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { COLLECTIONS, HELPERS, ITEMS, LAYERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, introKey, needsIntro } from '../src/core';
+import { CUSTOMERS, ORDER_LOOKS } from '../src/core/orders';
 import { LANGS, matchBrace, parseForms, table } from '../src/i18n';
 
 /** Placeholder names of a template, plural ones included (sorted, unique). */
@@ -60,6 +61,9 @@ export function dataKeys(): string[] {
     // the «Новое» card of every layer that needs its own tutorial
     ...LAYERS.filter(needsIntro).map((x) => introKey(x.id)),
     introKey('polish'),
+    // orders (6.3): every customer and every material an order can name
+    ...CUSTOMERS.map((x) => `customer.${x.id}`),
+    ...ORDER_LOOKS.map((x) => `look.${x}`),
   ];
 }
 

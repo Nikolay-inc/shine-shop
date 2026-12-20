@@ -12,7 +12,8 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import net from 'node:net';
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { createServer } from 'vite';
-import { ITEMS, TOOLS } from '../src/core/config';
+import { COLLECTIONS, ITEMS, TOOLS } from '../src/core/config';
+import { CUSTOMERS, ORDER_LOOKS } from '../src/core/orders';
 import { staticErrors } from './i18nStatic';
 // @ts-expect-error plain JS module shared with e2e
 import { chromeArgs, findChrome } from './shots.mjs';
@@ -210,7 +211,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   // 6.2: the showcase sheet («На витрину») and the manager with the longest item names on every place
   {
     const dict = JSON.parse(readFileSync(new URL(`../src/i18n/${lang === 'qps' ? 'en' : lang}.json`, import.meta.url), 'utf8'));
-    const longest = ITEMS.map((i) => i.id).sort((a, b) => String(dict.item?.[b] ?? '').length - String(dict.item?.[a] ?? '').length);
+    const longest = ITEMS.map((i) => i.id).sort((a, b) => String(dict[`item.${b}`] ?? '').length - String(dict[`item.${a}`] ?? '').length);
     await page.evaluate((ids: string[]) => {
       const s = (window as any).__shine.state;
       s.economy.coins = 1e9;
@@ -231,10 +232,53 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     await page.keyboard.press('Escape');
     await sleep(300);
   }
+  // 6.3: the orders sheet — every customer and kind of order, the longest item and collection names, big rewards,
+  // a piece caption, «got / need», the timer of an empty slot; the hall with the bubble, the badge and reputation
+  {
+    const dict = JSON.parse(readFileSync(new URL(`../src/i18n/${lang === 'qps' ? 'en' : lang}.json`, import.meta.url), 'utf8'));
+    const len = (k: string) => String(dict[k] ?? '').length;
+    const items = ITEMS.map((i) => i.id).sort((a, b) => len(`item.${b}`) - len(`item.${a}`));
+    const cols = COLLECTIONS.map((c) => c.id).sort((a, b) => len(`collection.${b}`) - len(`collection.${a}`));
+    const looks = [...ORDER_LOOKS].sort((a, b) => len(`look.${b}`) - len(`look.${a}`));
+    const boards = [
+      [
+        { kind: 'item', item: items[0], need: 1, got: [{ itemId: items[0], rarity: 'epic', golden: true }] },
+        { kind: 'set', collection: cols[0], need: 3, got: [{ itemId: items[1], rarity: 'common', golden: false }] },
+        null,
+      ],
+      [
+        { kind: 'look', look: looks[0], rarity: 'epic', need: 1, got: [] },
+        { kind: 'polish', collection: cols[0], polish: 0.5, need: 1, got: [] },
+        { kind: 'set', collection: cols[1], need: 2, got: [] },
+      ],
+    ];
+    await page.evaluate(() => {
+      const s = (window as any).__shine.state;
+      s.restored = Math.max(s.restored, 60);
+      s.reputation = 40;
+    });
+    for (const [b, board] of boards.entries()) {
+      for (const [k, customers] of [CUSTOMERS.slice(0, 3), CUSTOMERS.slice(3)].entries()) {
+        await page.evaluate((board: any[], customers: string[], b: number) => {
+          const s = (window as any).__shine.state;
+          s.orders.slots = board.map((o, i) => (o ? { id: 990 + i, customer: customers[i], coins: 1234567, shine: 1234, rep: 99, ...o } : null));
+          s.orders.wait = [3599, 3599, 3599];
+          s.reputation = b ? 40 : 500;
+        }, board, customers.map((c) => c.id), b);
+        await page.evaluate(() => void (window as any).__shine.openOrders());
+        await page.waitForSelector('.modal-card.orders', { visible: true, timeout: 10_000 * T });
+        await sleep(300);
+        out.push(...(await audit(page, `${lang} orders ${b}.${k}`)));
+        await page.keyboard.press('Escape');
+        await sleep(300);
+      }
+    }
+  }
   await page.evaluate(() => {
     const s = (window as any).__shine.state;
     s.furniture = {};
     s.display = [];
+    s.orders.slots = [];
     s.restored = 12;
   });
   // 4.2: every album tab (collection names, the reward line), the 3D view of a card, the collection reward window

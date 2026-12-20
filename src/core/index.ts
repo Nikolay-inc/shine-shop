@@ -9,3 +9,4 @@ export * from './quality';
 export * from './intro';
 export * from './economyModel';
 export * from './shop';
+export * from './orders';

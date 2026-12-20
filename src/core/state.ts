@@ -1,11 +1,12 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
 import { DISPLAY_PLACES_MAX, FURNITURE_MAX_TIER, displayPlaceOpen, furnitureById, furnitureCost, hallOpen, shopBonuses, tierOf, type FurnitureCost, type ShopBonuses } from './shop';
-import { COLLECTIONS, DISPLAY_COINS_PER_HOUR, DISPLAY_SHINE_PER_HOUR, GOLDEN_EVERY, HELPERS, ITEMS, SHINE_GOLDEN, SHINE_POLISH_BONUS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
+import { COLLECTIONS, DISPLAY_COINS_PER_HOUR, DISPLAY_SHINE_PER_HOUR, GOLDEN_EVERY, HELPERS, ITEMS, POLISH_FROM, SHINE_GOLDEN, SHINE_POLISH_BONUS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
 import {
   collectionCoins, collectionItems, collectionShine, itemShine, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
   canPolish, introItemAt, offlineCapSeconds, offlineItems, totalHelperRate, rarityById, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
+import { makeOrder, ORDER_SLOTS, ORDER_WAIT_SECONDS, pieceFits, REP_FURNITURE, REP_MAX_TIER, REP_TIER_SHINE, repTier, type Order, type OrderPiece } from './orders';
 
 export interface CurrentItem {
   itemId: string;
@@ -52,6 +53,11 @@ export interface Stats {
   /** Showcases (6.2): coins and shine they earned while items stood there (selling them counts as items). */
   shineFromDisplay: number;
   shineSpent: number;
+  /** Orders (6.3): handed over, coins and shine they paid; shine for reputation tiers. */
+  ordersDone: number;
+  coinsFromOrders: number;
+  shineFromOrders: number;
+  shineFromReputation: number;
 }
 
 /** Currencies (save v2): coins — for tools, helpers, skins; shine — for the shop (from stage 5). */
@@ -96,6 +102,18 @@ export interface GameState {
   display: (DisplayItem | null)[];
   /** Showcase income not paid out yet (fractions of a coin and of shine). */
   displayAcc: { coins: number; shine: number };
+  /** Customer orders (6.3): the board, seconds until a new customer per empty slot, the generator's own stream. */
+  orders: OrderBoard;
+  /** Reputation points (6.3) and the highest tier already paid for. */
+  reputation: number;
+  repTierPaid: number;
+}
+
+export interface OrderBoard {
+  slots: (Order | null)[];
+  wait: number[];
+  seq: number;
+  rng: number;
 }
 
 /** An item standing on a showcase (6.2). */
@@ -145,13 +163,16 @@ export function createState(seed: number): GameState {
     rng: seed >>> 0,
     current: null,
     recent: [],
-    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0 },
+    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0, ordersDone: 0, coinsFromOrders: 0, shineFromOrders: 0, shineFromReputation: 0 },
     session: null,
     pendingOffline: null,
     workshopFurniture: 0,
     furniture: {},
     display: [],
     displayAcc: { coins: 0, shine: 0 },
+    orders: { slots: [], wait: [], seq: 0, rng: (seed ^ 0x5bd1e995) >>> 0 },
+    reputation: 0,
+    repTierPaid: 0,
   };
   s.bag.golden = newGoldenSlot(s, true);
   return s;
@@ -292,7 +313,7 @@ export function sellCurrent(s: GameState): number {
   return price;
 }
 
-export type ShineSource = 'items' | 'collections' | 'display';
+export type ShineSource = 'items' | 'collections' | 'display' | 'orders' | 'reputation';
 
 export function earnShine(s: GameState, amount: number, src: ShineSource) {
   if (!(amount > 0)) return;
@@ -301,6 +322,8 @@ export function earnShine(s: GameState, amount: number, src: ShineSource) {
   if (src === 'items') s.stats.shineFromItems += amount;
   if (src === 'collections') s.stats.shineFromCollections += amount;
   if (src === 'display') s.stats.shineFromDisplay += amount;
+  if (src === 'orders') s.stats.shineFromOrders += amount;
+  if (src === 'reputation') s.stats.shineFromReputation += amount;
 }
 
 /** Pays `amount` of shine (the shop, stage 6). False if there is not enough — nothing changes then. */
@@ -311,7 +334,7 @@ export function spendShine(s: GameState, amount: number): boolean {
   return true;
 }
 
-function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline' | 'collections' | 'display') {
+function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline' | 'collections' | 'display' | 'orders') {
   s.economy.coins += amount;
   s.stats.coinsEarned += amount;
   if (src === 'items') s.stats.coinsFromItems += amount;
@@ -319,6 +342,7 @@ function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline'
   if (src === 'offline') s.stats.coinsOffline += amount;
   if (src === 'collections') s.stats.coinsFromCollections += amount;
   if (src === 'display') s.stats.coinsFromDisplay += amount;
+  if (src === 'orders') s.stats.coinsFromOrders += amount;
 }
 
 export type BuyResult = { ok: true; cost: number } | { ok: false; reason: 'owned' | 'coins' | 'locked' | 'max' };
@@ -388,6 +412,7 @@ export function upgradeFurniture(s: GameState, id: string): FurnitureResult {
   s.economy.coins -= cost.coins;
   s.furniture[id] = tier + 1;
   s.workshopFurniture = bonuses(s).offlineHours;
+  addReputation(s, REP_FURNITURE * (tier + 1));
   return { ok: true, tier: tier + 1, cost };
 }
 
@@ -559,6 +584,7 @@ export function putOnDisplay(s: GameState, place: number): DisplayResult {
   while (s.display.length <= place) s.display.push(null);
   s.display[place] = item;
   s.current = null;
+  addReputation(s, rarityById(item.rarity).shine);
   return { ok: true, place, sold };
 }
 
@@ -634,4 +660,113 @@ export function goals(s: GameState): Goal[] {
 
 export function albumCount(s: GameState): { have: number; total: number } {
   return { have: Object.keys(s.album).length, total: ITEMS.length };
+}
+
+// ---------- customer orders and reputation (6.3) ----------
+
+/** Reputation tier now (0…REP_MAX_TIER). */
+export function reputationTier(s: GameState): number {
+  return repTier(s.reputation);
+}
+
+/**
+ * Adds reputation; every tier reached for the first time pays its shine (REP_TIER_SHINE). Returns the tiers reached
+ * with what they paid (for the toast and earn_shine).
+ */
+export function addReputation(s: GameState, points: number): { tier: number; shine: number }[] {
+  if (!(points > 0)) return [];
+  s.reputation += points;
+  const out: { tier: number; shine: number }[] = [];
+  const t = Math.min(repTier(s.reputation), REP_MAX_TIER);
+  while (s.repTierPaid < t) {
+    s.repTierPaid++;
+    const shine = REP_TIER_SHINE[s.repTierPaid] ?? 0;
+    earnShine(s, shine, 'reputation');
+    out.push({ tier: s.repTierPaid, shine });
+  }
+  return out;
+}
+
+/** Orders come with the sales hall (a customer at the counter). */
+export function ordersOpen(s: GameState): boolean {
+  return hallOpen('sales', s.restored);
+}
+
+function newOrder(s: GameState): Order {
+  const b = s.orders;
+  return makeOrder(
+    { restored: s.restored, tier: reputationTier(s), polishOpen: s.restored >= POLISH_FROM - 1, id: ++b.seq, others: b.slots },
+    () => nextRandom(b),
+  );
+}
+
+/**
+ * Time for the order board: once the sales hall is open the board has ORDER_SLOTS orders; a handed-over order
+ * leaves an empty slot that gets a new customer after ORDER_WAIT_SECONDS (counted while away too). Returns the
+ * slots that got a new order.
+ */
+export function tickOrders(s: GameState, dt: number): number[] {
+  if (!ordersOpen(s)) return [];
+  const b = s.orders;
+  const fresh: number[] = [];
+  for (let i = 0; i < ORDER_SLOTS; i++) {
+    if (b.slots.length <= i) b.slots.push(null);
+    if (b.wait.length <= i) b.wait.push(0);
+    if (b.slots[i]) continue;
+    b.wait[i] = Math.max(0, b.wait[i] - Math.max(0, dt));
+    if (b.wait[i] > 0) continue;
+    b.slots[i] = newOrder(s);
+    fresh.push(i);
+  }
+  return fresh;
+}
+
+/** The finished current item as an order piece. */
+export function currentPiece(s: GameState): OrderPiece | null {
+  const c = s.current;
+  if (!c || !c.done) return null;
+  return { itemId: c.itemId, rarity: c.rarity, golden: c.golden, polish: c.polish };
+}
+
+/** Orders on the board the finished current item fits and that still need it (slot indices). */
+export function matchingOrders(s: GameState): number[] {
+  const p = currentPiece(s);
+  if (!p || !ordersOpen(s)) return [];
+  const out: number[] = [];
+  s.orders.slots.forEach((o, i) => {
+    if (o && o.got.length < o.need && pieceFits(o, p)) out.push(i);
+  });
+  return out;
+}
+
+export type GiveResult = { ok: true; slot: number; order: Order; full: boolean } | { ok: false; reason: 'none' | 'fit' };
+
+/**
+ * Gives the finished current item to an order instead of selling it: its shine now (as when sold), the coins come
+ * with the order's reward when it is handed over.
+ */
+export function giveToOrder(s: GameState, slot: number): GiveResult {
+  const p = currentPiece(s);
+  const o = s.orders.slots[slot];
+  if (!p) return { ok: false, reason: 'none' };
+  if (!o || o.got.length >= o.need || !pieceFits(o, p)) return { ok: false, reason: 'fit' };
+  earnShine(s, currentShine(s), 'items');
+  o.got.push(p);
+  s.current = null;
+  return { ok: true, slot, order: o, full: o.got.length >= o.need };
+}
+
+export type OrderDone = { ok: true; order: Order; tiers: { tier: number; shine: number }[] } | { ok: false };
+
+/** Hands a filled order over: coins, shine, reputation; the slot waits for a new customer. */
+export function completeOrder(s: GameState, slot: number): OrderDone {
+  const o = s.orders.slots[slot];
+  if (!o || o.got.length < o.need) return { ok: false };
+  s.orders.slots[slot] = null;
+  s.orders.wait[slot] = ORDER_WAIT_SECONDS;
+  earn(s, o.coins, 'orders');
+  earnShine(s, o.shine, 'orders');
+  s.stats.ordersDone++;
+  const tiers = addReputation(s, o.rep);
+  return { ok: true, order: o, tiers };
 }

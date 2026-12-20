@@ -99,3 +99,79 @@ export class ShowcaseSlot {
     return `<${tag} class="show-slot ${o.state}${o.selected ? ' selected' : ''}" data-place="${o.place}"${o.state === 'closed' ? ' aria-disabled="true"' : ''}>${check}${inner}</${tag}>`;
   }
 }
+
+/** The customer bubble «!» over the counter (mockup 10): a customer waits with a new or a ready order. */
+export class CustomerBubble {
+  constructor(private o: { label: string; ready: boolean }) {}
+  html(): string {
+    return `<button class="customer-bubble${this.o.ready ? ' ready' : ''}" id="store-customer" aria-label="${this.o.label}"><span class="bubble-face">!</span></button>`;
+  }
+}
+
+/** Reputation: a medallion with the tier and a purple bar; `note` — what the next tier gives (mockups 10, 13). */
+export class ReputationBar {
+  constructor(private o: { tier: number; progress: number; label: string; note?: string }) {}
+  html(): string {
+    const { tier, progress, label, note } = this.o;
+    const pct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
+    return `<div class="rep-bar" role="meter" aria-label="${label}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
+      <span class="rep-medal"><i>${STAR}</i><b>${tier}</b></span>
+      <span class="rep-track"><span class="rep-fill" style="transform: scaleX(${pct / 100})"></span></span>${note ? `<span class="rep-note">${note}</span>` : ''}</div>`;
+  }
+}
+
+/** A reward chip of an order: coins, shine or reputation with its icon. */
+export function rewardChip(icon: string, n: number): string {
+  return `<span class="reward-chip">${icon}<b>${fmt(n)}</b></span>`;
+}
+
+/** The reputation star for reward chips. */
+export const REP_ICON = `<span class="rep-ico" aria-hidden="true">${STAR}</span>`;
+
+/**
+ * An order card (mockup 13): the customer's portrait, who it is, what they need, the rewards, the pieces (given —
+ * with a mint check, missing — a dashed «?»), «Отдать» when filled or a disabled «got / need».
+ */
+export class OrderCard {
+  constructor(
+    private o: {
+      slot: number;
+      portrait: string | null;
+      who: string;
+      title: string;
+      rewards: string;
+      pieces: { thumb: string | null; done: boolean }[];
+      caption?: string;
+      ready: boolean;
+      give: string;
+      progress: string;
+      ring?: string;
+    },
+  ) {}
+  html(): string {
+    const o = this.o;
+    const pic = o.portrait ? `<img src="${o.portrait}" alt=""/>` : `<span class="none">${ICONS.album}</span>`;
+    const pieces = o.pieces
+      .map((p) =>
+        p.done
+          ? `<span class="piece done">${p.thumb ? `<img src="${p.thumb}" alt=""/>` : ICONS.album}<i class="piece-check">✓</i></span>`
+          : `<span class="piece missing" aria-hidden="true">?</span>`,
+      )
+      .join('');
+    const act = o.ready
+      ? `<button class="btn mint order-give" data-modal="give-${o.slot}"><span class="btn-txt">${o.give}</span></button>`
+      : `<span class="order-progress">${o.progress}</span>`;
+    return `<div class="order-card${o.ready ? ' ready' : ''}" data-slot="${o.slot}">
+      <div class="order-top"><span class="order-portrait ${o.ring ?? ''}">${pic}</span>
+        <div class="order-info"><p class="order-who">${o.who}</p><p class="order-title">${o.title}</p><div class="order-rewards">${o.rewards}</div></div></div>
+      <div class="order-bottom"><div class="order-pieces">${pieces}</div>${o.caption ? `<p class="order-caption">${o.caption}</p>` : ''}${act}</div></div>`;
+  }
+}
+
+/** An empty order slot: the hourglass and when the next customer comes. */
+export class OrderWait {
+  constructor(private o: { slot: number; text: string; time: string }) {}
+  html(): string {
+    return `<div class="order-card wait" data-slot="${this.o.slot}"><span class="order-hourglass" aria-hidden="true">${ICONS.hourglass}</span><p class="order-wait">${this.o.text}<b class="order-time" data-wait="${this.o.slot}">${this.o.time}</b></p></div>`;
+  }
+}

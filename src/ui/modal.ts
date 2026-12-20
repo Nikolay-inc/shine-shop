@@ -11,7 +11,7 @@ export interface ModalButton {
   id: string;
   /** Button text (may hold an icon). */
   html: string;
-  kind?: 'primary' | 'danger' | 'plain' | 'dark';
+  kind?: 'primary' | 'danger' | 'plain' | 'dark' | 'mint';
   big?: boolean;
   /** Shown but not pressable (a price the player cannot pay yet). */
   disabled?: boolean;

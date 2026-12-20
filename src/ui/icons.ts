@@ -16,6 +16,9 @@ export const ICONS = {
   close: svg('<path d="M14 14l20 20M34 14L14 34" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>'),
   check: svg('<path d="M10 25l9 9 19-20" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>'),
   showcase: svg('<rect x="10" y="6" width="28" height="36" rx="3" stroke="currentColor" stroke-width="4" fill="none"/><path d="M10 24h28" stroke="currentColor" stroke-width="4"/>'),
+  hourglass: svg('<path d="M14 6h20M14 42h20M16 6c0 10 16 12 16 18S16 32 16 42M32 6c0 10-16 12-16 18s16 8 16 18" stroke="currentColor" stroke-width="4" fill="none" stroke-linecap="round"/>'),
+  orders: svg('<rect x="10" y="6" width="28" height="36" rx="3" stroke="currentColor" stroke-width="4" fill="none"/><path d="M17 17h14M17 25h14M17 33h8" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>'),
+  decor: svg('<path d="M24 42V24M24 24c-8 0-12-6-12-12 8 0 12 6 12 12zM24 28c6 0 10-5 10-10-6 0-10 5-10 10z" stroke="currentColor" stroke-width="4" fill="none" stroke-linejoin="round"/>'),
   sparkle: svg('<path d="M24 4l4 16 16 4-16 4-4 16-4-16-16-4 16-4z" fill="currentColor"/>'),
   /** Shine (the second currency): a golden four-point star. */
   shine: svg('<path d="M24 3l5 16 16 5-16 5-5 16-5-16-16-5 16-5z" fill="#ffd84d" stroke="#b9861a" stroke-width="2.5" stroke-linejoin="round"/><path d="M24 13l2 9" stroke="#fff6c8" stroke-width="2.5" stroke-linecap="round"/>'),

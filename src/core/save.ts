@@ -4,6 +4,7 @@
 import { DISPLAY_PLACES_MAX, furnitureById, shopBonuses, tierOf } from './shop';
 import { ITEMS, RARITIES } from './config';
 import { createState, type GameState } from './state';
+import { ORDER_SLOTS, type Order } from './orders';
 import type { GameEvent } from './events';
 import { randomSeed } from './rng';
 
@@ -88,6 +89,12 @@ export function uuid(): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
+function validOrder(o: Order | null | undefined, known: Set<string>): o is Order {
+  if (!o || typeof o !== 'object' || !Array.isArray(o.got) || !(o.need >= 1)) return false;
+  if (o.item && !known.has(o.item)) return false;
+  return o.got.every((p) => p && known.has(p.itemId) && RARITIES.some((r) => r.id === p.rarity));
+}
+
 /** Fills fields added in later builds so old saves keep working. */
 function normalize(state: GameState): GameState {
   const fresh = createState(state.rng ?? randomSeed());
@@ -109,6 +116,15 @@ function normalize(state: GameState): GameState {
         )
       : [],
     displayAcc: { coins: num(state.displayAcc?.coins), shine: num(state.displayAcc?.shine) },
+    // orders (6.3): an order with an unknown item (catalog changed) is dropped, its slot gets a new customer
+    orders: {
+      slots: Array.isArray(state.orders?.slots) ? state.orders.slots.slice(0, ORDER_SLOTS).map((o) => (validOrder(o, known) ? o : null)) : [],
+      wait: Array.isArray(state.orders?.wait) ? state.orders.wait.slice(0, ORDER_SLOTS).map((w) => num(w)) : [],
+      seq: num(state.orders?.seq),
+      rng: Number.isFinite(state.orders?.rng) ? state.orders.rng >>> 0 : fresh.orders.rng,
+    },
+    reputation: num(state.reputation),
+    repTierPaid: num(state.repTierPaid),
     helperProgress: { ...fresh.helperProgress, ...state.helperProgress },
     stats: { ...fresh.stats, ...state.stats },
     // items removed from the catalog in later builds disappear from the album / queue

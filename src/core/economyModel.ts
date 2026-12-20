@@ -7,7 +7,7 @@ import { HELPERS, ITEM_OVERHEAD_SECONDS, OFFLINE_WINDOW_SECONDS, POLISH_FROM, PO
 import { FURNITURE, FURNITURE_MAX_TIER, furnitureCost, hallOpen } from './shop';
 import { canPolish, cleanSeconds, helperCost, itemById, specialAvailable, toolLevelCost } from './economy';
 import {
-  activeTool, buyHelper, buyTool, collectOffline, furnitureTier, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
+  activeTool, buyHelper, buyTool, collectOffline, furnitureTier, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
   type CollectionReward, type GameState,
 } from './state';
 
@@ -65,6 +65,7 @@ export function workHelpers(s: GameState, seconds: number) {
     const dt = Math.min(1, left);
     tickHelpers(s, dt);
     tickDisplay(s, dt);
+    tickOrders(s, dt);
   }
 }
 
@@ -116,6 +117,9 @@ export interface ItemPlay {
   collection: CollectionReward | null;
   /** Put on a showcase instead of sold (6.2). */
   displayed?: boolean;
+  /** Given to an order (6.3); `orderDone` — the order filled and handed over. */
+  ordered?: boolean;
+  orderDone?: boolean;
 }
 
 /** Puts the next item on the stand, cleans it, polishes it (from item 50, as the style says) and sells it. */
@@ -133,6 +137,20 @@ export function playItem(s: GameState, style: PlayStyle): ItemPlay {
   }
   const polished = !!cur.polish;
   const shine = currentShine(s);
+  // an order it fits takes it first (6.3); a filled order is handed over at once
+  const slot = matchingOrders(s)[0];
+  if (slot !== undefined) {
+    const g = giveToOrder(s, slot);
+    let done = false, coins = 0;
+    if (g.ok && g.full) {
+      const r = completeOrder(s, slot);
+      if (r.ok) {
+        done = true;
+        coins = r.order.coins;
+      }
+    }
+    return { itemId: cur.itemId, n: cur.n, seconds: clean + polishT, isNew, golden: cur.golden, polished, coins, shine, collection, ordered: true, orderDone: done };
+  }
   const place = displayChoice(s);
   let coins: number;
   if (place >= 0) {
@@ -217,6 +235,8 @@ export function buyFurniture(s: GameState): FurnitureBuy[] {
 // ---------------------------------------------------------------------------
 // 14 days
 
+const BOUGHT = new Set<EconEvent['kind']>(['tool', 'level', 'helper', 'furniture']);
+
 export interface EconEvent {
   /** Seconds of play so far and real time since day 1, 00:00. */
   play: number;
@@ -225,7 +245,7 @@ export interface EconEvent {
   session: number;
   /** Day, 1-based. */
   day: number;
-  kind: 'tool' | 'level' | 'helper' | 'furniture' | 'card' | 'collection' | 'display';
+  kind: 'tool' | 'level' | 'helper' | 'furniture' | 'card' | 'collection' | 'display' | 'order' | 'rep';
   id: string;
   level?: number;
   cost?: number;
@@ -247,6 +267,9 @@ export interface DaySummary {
   /** Items on showcases at the end of the day and their shine per hour (6.2). */
   displayed: number;
   displayShine: number;
+  /** Orders handed over so far and the reputation tier (6.3). */
+  orders: number;
+  repTier: number;
   purchases: number;
 }
 
@@ -274,6 +297,7 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
   let play = 0;
   let lastEnd: number | null = null;
   let session = 0;
+  let repSeen = 0;
   const push = (e: Omit<EconEvent, 'day' | 'session'>) => events.push({ ...e, session, day: Math.floor(e.at / DAY) + 1 });
   const buy = (at: number) => {
     for (const u of buyCheapest(s)) push({ play, at, kind: u.kind, id: u.id, level: u.level, cost: u.cost });
@@ -285,6 +309,7 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
       session = start;
       if (lastEnd !== null && start - lastEnd >= OFFLINE_WINDOW_SECONDS) {
         collectOffline(s, start - lastEnd);
+        tickOrders(s, start - lastEnd);
         buy(start);
       }
       let t = 0;
@@ -295,8 +320,10 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
         const at = start + t;
         if (r.isNew) push({ play, at, kind: 'card', id: r.itemId });
         if (r.displayed) push({ play, at, kind: 'display', id: r.itemId });
+        if (r.orderDone) push({ play, at, kind: 'order', id: r.itemId });
         if (r.collection) push({ play, at, kind: 'collection', id: r.collection.id });
         buy(at);
+        for (let t = reputationTier(s); repSeen < t; ) push({ play, at, kind: 'rep', id: String(++repSeen) });
       }
       lastEnd = start + t;
     }
@@ -313,15 +340,19 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
       furniture: FURNITURE.reduce((a, f) => a + furnitureTier(s, f.id), 0),
       displayed: displayCount(s),
       displayShine: displayIncome(s).shine,
-      purchases: events.filter((e) => e.kind !== 'card' && e.kind !== 'collection').length,
+      orders: s.stats.ordersDone,
+      repTier: reputationTier(s),
+      purchases: events.filter((e) => BOUGHT.has(e.kind)).length,
     });
   }
+  // the first hour counts purchases and new cards only; the wall — anything new (an order, a reputation tier too)
   const progress = events.filter((e) => e.kind !== 'collection');
+  const bought = events.filter((e) => BOUGHT.has(e.kind) || e.kind === 'card');
   return {
     profile: p.id,
     events,
     days: summaries,
-    firstHourGap: maxGap(progress.filter((e) => e.play <= ECON_TARGETS.firstHour).map((e) => e.play), 0, ECON_TARGETS.firstHour),
+    firstHourGap: maxGap(bought.filter((e) => e.play <= ECON_TARGETS.firstHour).map((e) => e.play), 0, ECON_TARGETS.firstHour),
     cards: Object.keys(s.album).length,
     wall: longestWall(progress.map((e) => e.session), days * DAY),
     state: s,

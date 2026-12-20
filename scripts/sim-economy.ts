@@ -6,6 +6,7 @@ import {
   COLLECTIONS, ECON_DAYS, ECON_TARGETS, HALLS, hallFurniture, ITEMS, PLAYER_PROFILES, SPECIAL_TOOLS, TOOLS, TOOL_MAX_LEVEL, HELPERS, checkTargets, simulateEconomy,
   type EconEvent, type EconRun, type TargetCheck,
 } from '../src/core';
+import { REP_MAX_TIER } from '../src/core/orders';
 import { tk } from '../src/i18n';
 
 const check = process.argv.includes('--check');
@@ -50,6 +51,8 @@ for (const it of ITEMS.filter((i) => i.intro)) rows.push([`Новое: ${tk(`int
 // shop furniture (6.1): first piece, each hall restored (every piece at tier 1+), each hall at «Работа мастера»
 rows.push(['Мебель: первая ступень', (r) => first(r, (e) => e.kind === 'furniture')]);
 rows.push(['Витрины: первый предмет', (r) => first(r, (e) => e.kind === 'display')]);
+rows.push(['Заказы: первый выполнен', (r) => first(r, (e) => e.kind === 'order')]);
+for (let t = 1; t <= REP_MAX_TIER; t++) rows.push([`Репутация: ступень ${t + 1}`, (r) => first(r, (e) => e.kind === 'rep' && e.id === String(t))]);
 for (const h of HALLS) {
   const ids = hallFurniture(h.id).map((f) => f.id);
   const allAt = (tier: number) => (r: EconRun) => {
@@ -69,10 +72,10 @@ for (const [what, f] of rows) console.log(`| ${what} | ${runs.map((r) => when(f(
 
 for (const r of runs) {
   console.log(`\n### ${PNAME[r.profile]}: по дням\n`);
-  console.log('| День | Игра, мин | Предметов | Карточек | Покупок | Монет заработано | из них офлайн | Блеск | Мебель, ступеней | Витрины: предметов, блеск/ч | Помощники, мон/с |');
-  console.log('|---|---|---|---|---|---|---|---|---|---|---|');
+  console.log('| День | Игра, мин | Предметов | Карточек | Покупок | Монет заработано | из них офлайн | Блеск | Мебель, ступеней | Витрины: предметов, блеск/ч | Заказов, репутация | Помощники, мон/с |');
+  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|');
   for (const d of r.days) {
-    console.log(`| ${d.day} | ${Math.round(d.playMinutes)} | ${d.items} | ${d.cards} | ${d.purchases} | ${num(d.coinsEarned)} | ${num(d.coinsOffline)} | ${num(d.shine)} | ${d.furniture}/72 | ${d.displayed}, ${d.displayShine.toFixed(1)} | ${d.helperRate.toFixed(1)} |`);
+    console.log(`| ${d.day} | ${Math.round(d.playMinutes)} | ${d.items} | ${d.cards} | ${d.purchases} | ${num(d.coinsEarned)} | ${num(d.coinsOffline)} | ${num(d.shine)} | ${d.furniture}/72 | ${d.displayed}, ${d.displayShine.toFixed(1)} | ${d.orders}, ст. ${d.repTier + 1} | ${d.helperRate.toFixed(1)} |`);
   }
 }
 

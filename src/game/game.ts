@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  startNextItem, tickHelpers, tickDisplay, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
@@ -21,7 +21,7 @@ import { IntroPreview } from './introCard';
 import { ItemFactory } from './items';
 import { ThumbStore, thumbFrom } from './thumbs';
 import { ItemViewer } from './viewer';
-import { ShopScene, type ShopAnchor } from './shopScene';
+import { ShopScene, studioShot, type ShopAnchor } from './shopScene';
 import { Stage, startViewDir } from './stage';
 
 type Phase = 'loading' | 'clean' | 'finishing' | 'choose' | 'polish' | 'sold';
@@ -186,7 +186,12 @@ export class Game {
     await this.factory.init();
 
     // offline income since the last session (added to the pending reward; credited on «Забрать»)
-    if (!isNew) addPendingOffline(this.state, this.saves.secondsAway(data));
+    if (!isNew) {
+      const away = this.saves.secondsAway(data);
+      addPendingOffline(this.state, away);
+      tickOrders(this.state, away);
+    }
+    tickOrders(this.state, 0);
 
     // an item restored but not sold before closing → sell it now
     if (this.state.current?.done) this.sell(true);
@@ -921,11 +926,17 @@ export class Game {
     const after = this.stage.snapshot();
     this.saveThumb(def.id, c, after);
     this.ui.refresh();
-    const finish = { before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), shine: currentShine(this.state), isNew, display: displayOpen(this.state) };
-    // sell, or (6.2) put it on a showcase; closing the showcase window goes back to before/after
+    const orderSlot = matchingOrders(this.state)[0];
+    const finish = { before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), shine: currentShine(this.state), isNew, display: displayOpen(this.state), order: orderSlot !== undefined };
+    // sell, (6.2) put it on a showcase or (6.3) give it to an order; closing the showcase window goes back to before/after
     for (;;) {
-      if ((await this.ui.showFinish(finish)) === 'sell') {
+      const choice = await this.ui.showFinish(finish);
+      if (choice === 'sell') {
         this.sell(false);
+        break;
+      }
+      if (choice === 'order' && orderSlot !== undefined) {
+        this.giveOrder(orderSlot);
         break;
       }
       const item = currentDisplayItem(this.state)!;
@@ -1092,8 +1103,10 @@ export class Game {
       return;
     }
     if (r !== 'buy') return;
+    const rep0 = this.state.repTierPaid;
     const res = upgradeFurniture(this.state, id);
     if (!res.ok) return;
+    this.noteReputation(rep0);
     this.logEvent('spend_shine', { amount: res.cost.shine, what: `furniture:${id}` });
     this.logEvent('furniture_up', { id, tier: res.tier, shine: res.cost.shine, coins: res.cost.coins });
     this.shop.sync(this.state.furniture, this.state.restored);
@@ -1263,11 +1276,13 @@ export class Game {
     if (!c) return;
     const shine = currentShine(this.state);
     const price = currentPrice(this.state);
+    const rep0 = this.state.repTierPaid;
     const res = putOnDisplay(this.state, place);
     if (!res.ok) {
       this.sell(false);
       return;
     }
+    this.noteReputation(rep0);
     const r = this.root.getBoundingClientRect();
     if (res.sold) {
       this.logEvent('display_sell', { item: res.sold.item.itemId, coins: res.sold.coins, place, replaced: true });
@@ -1283,6 +1298,96 @@ export class Game {
     this.syncShopDisplay();
     this.ui.refresh();
     this.save();
+  }
+
+  // ---------- customer orders and reputation (6.3) ----------
+
+  /** Reputation tiers reached since `paidBefore` (furniture, showcases, orders): earn_shine and a toast each. */
+  private noteReputation(paidBefore: number) {
+    for (let tier = paidBefore + 1; tier <= this.state.repTierPaid; tier++) {
+      const shine = REP_TIER_SHINE[tier] ?? 0;
+      if (shine > 0) this.logEvent('earn_shine', { amount: shine, source: 'reputation', tier });
+      this.ui.toast(t('toast.rep_up', { n: tier + 1, shine }));
+      this.sound.chime(true);
+    }
+  }
+
+  /** Gives the finished item to an order (from the before/after window). */
+  private giveOrder(slot: number) {
+    const c = this.state.current;
+    if (!c) return;
+    const shine = currentShine(this.state);
+    const res = giveToOrder(this.state, slot);
+    if (!res.ok) {
+      this.sell(false);
+      return;
+    }
+    const o = res.order;
+    this.logEvent('order_take', { order: o.id, customer: o.customer, item: c.itemId, got: o.got.length, need: o.need });
+    const r = this.root.getBoundingClientRect();
+    if (shine > 0) {
+      this.logEvent('earn_shine', { amount: shine, source: 'items', item: c.itemId });
+      setTimeout(() => this.ui.shinePop(r.width / 2, r.height * 0.5, shine), 200);
+    }
+    this.ui.toast(t('toast.order_take', { item: tk(`item.${c.itemId}`), got: o.got.length, need: o.need }));
+    this.sound.chime(false);
+    this.ui.refresh();
+    this.save();
+  }
+
+  /** The orders sheet (from the hall): hand filled orders over; it reopens after each one. */
+  private async openOrders() {
+    if (this.ui.modalOpen) return;
+    for (const o of this.state.orders.slots) if (o) o.seen = true;
+    this.ui.renderStore(true);
+    this.preloadPortraits();
+    for (;;) {
+      const slot = await this.ui.showOrders();
+      if (slot === null) break;
+      const rep0 = this.state.repTierPaid;
+      const res = completeOrder(this.state, slot);
+      if (!res.ok) break;
+      const o = res.order;
+      this.logEvent('order_done', { order: o.id, customer: o.customer, kind: o.kind, coins: o.coins, shine: o.shine, rep: o.rep });
+      this.logEvent('earn_shine', { amount: o.shine, source: 'orders', order: o.id });
+      const r = this.root.getBoundingClientRect();
+      this.ui.coinPop(r.width / 2, r.height * 0.45, o.coins, true);
+      setTimeout(() => this.ui.shinePop(r.width / 2, r.height * 0.5, o.shine), 250);
+      for (let i = 0; i < 4; i++) setTimeout(() => this.sound.coin(i), 300 + i * 70);
+      this.ui.toast(t('toast.order_done', { who: tk(`customer.${o.customer}`) }));
+      this.noteReputation(rep0);
+      this.ui.refresh();
+      this.save();
+    }
+    this.ui.renderStore(true);
+  }
+
+  private portraits = new Map<string, string>();
+  private portraitsLoading = new Set<string>();
+
+  /** A customer's portrait: the studio sprite of their item (the game model, like the design scene); null until ready. */
+  private portrait(id: string): string | null {
+    return this.portraits.get(id) ?? null;
+  }
+
+  /** Renders the portraits of the customers on the board (once each); the orders sheet refreshes when they are ready. */
+  private preloadPortraits() {
+    for (const o of this.state.orders.slots) {
+      if (!o) continue;
+      const c = CUSTOMERS.find((x) => x.id === o.customer);
+      if (!c || this.portraits.has(c.id) || this.portraitsLoading.has(c.id)) continue;
+      const def = itemById(c.portrait);
+      if (!def) continue;
+      this.portraitsLoading.add(c.id);
+      void this.factory
+        .cleanModel(def)
+        .then(({ group }) => {
+          this.portraits.set(c.id, studioShot(this.stage.renderer, this.stage.scene.environment, group, 160));
+          this.ui.refreshOrders();
+        })
+        .catch((e) => console.warn('portrait failed', e))
+        .finally(() => this.portraitsLoading.delete(c.id));
+    }
   }
 
   /** The showcase manager (from the shop): sell items; it reopens after each sale. */
@@ -1402,6 +1507,8 @@ export class Game {
       },
       openFurniture: (id: string) => void this.openFurniture(id),
       openShowcases: () => void this.openShowcases(),
+      openOrders: () => void this.openOrders(),
+      portrait: (id: string) => this.portrait(id),
       tabChanged: (tab: TabId) => {
         this.tab = tab;
         if (tab === 'store') this.openShop();
@@ -1424,7 +1531,7 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'order_take', 'order_done', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],
@@ -1435,16 +1542,21 @@ export class Game {
       [t('stats.avg_clean'), s.stats.timedItems ? fmtDuration(s.stats.activeItemSeconds / s.stats.timedItems) : '—'],
       [t('stats.golden'), fmtNum(golden)],
       [t('stats.polished'), fmtNum(s.stats.polished)],
+      [t('stats.orders_done'), fmtNum(s.stats.ordersDone)],
+      [t('stats.reputation'), `${fmtNum(s.reputation)} · ${reputationTier(s) + 1}`],
       [t('stats.coins_earned'), fmtNum(Math.floor(s.stats.coinsEarned))],
       [t('stats.coins_items'), fmtNum(Math.floor(s.stats.coinsFromItems))],
       [t('stats.coins_helpers'), fmtNum(Math.floor(s.stats.coinsFromHelpers))],
       [t('stats.coins_offline'), fmtNum(Math.floor(s.stats.coinsOffline))],
       [t('stats.coins_collections'), fmtNum(s.stats.coinsFromCollections)],
       [t('stats.coins_display'), fmtNum(s.stats.coinsFromDisplay)],
+      [t('stats.coins_orders'), fmtNum(s.stats.coinsFromOrders)],
       [t('stats.shine_earned'), fmtNum(s.stats.shineEarned)],
       [t('stats.shine_items'), fmtNum(s.stats.shineFromItems)],
       [t('stats.shine_collections'), fmtNum(s.stats.shineFromCollections)],
       [t('stats.shine_display'), fmtNum(s.stats.shineFromDisplay)],
+      [t('stats.shine_orders'), fmtNum(s.stats.shineFromOrders)],
+      [t('stats.shine_reputation'), fmtNum(s.stats.shineFromReputation)],
       [t('stats.shine_spent'), fmtNum(s.stats.shineSpent)],
       [t('stats.helper_income'), t('stats.per_sec', { rate: fmtDec(helperIncome(s)) })],
       [t('stats.tools'), s.toolsOwned.map((id) => tk(`tool.${id}`)).join(', ')],
@@ -1543,6 +1655,8 @@ export class Game {
       const d = tickDisplay(this.state, c.helperSeconds);
       if (d.shine > 0) this.logEvent('earn_shine', { amount: d.shine, source: 'display' });
       if (d.coins > 0 || d.shine > 0) this.ui.refreshLight();
+      // orders (6.3): a new customer after the wait
+      if (tickOrders(this.state, c.helperSeconds).length) this.ui.renderStore();
     }
     if (c.playSeconds > 0) {
       this.state.stats.playSeconds += c.playSeconds;
@@ -1551,6 +1665,7 @@ export class Game {
         cur.activeSeconds = (cur.activeSeconds ?? 0) + c.playSeconds;
       }
     }
+    if (c.offlineSeconds > 0) tickOrders(this.state, c.offlineSeconds);
     if (c.offlineSeconds > 0 && addPendingOffline(this.state, c.offlineSeconds)) {
       this.save();
       void this.offerOffline();

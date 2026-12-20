@@ -793,52 +793,65 @@ export class ShopScene {
     const b = new Builder();
     BUILD[id](b);
     applyTier(b.g, tier);
-    const scene = new THREE.Scene();
-    scene.environment = env;
-    scene.environmentIntensity = 0.5;
-    scene.add(b.g);
-    const box = new THREE.Box3().setFromObject(b.g);
-    if (tier === 0) {
-      const web = cobweb(box);
-      scene.add(web);
-    }
-    // design scene studioLights
-    const key = new THREE.DirectionalLight(0xffe2b8, 2.4);
-    key.position.set(-1.5, 3, 2.5);
-    const rim = new THREE.DirectionalLight(0x9ff5d4, 1.2);
-    rim.position.set(2, 1.5, -2);
-    scene.add(key, rim, new THREE.HemisphereLight(0xcff5e6, 0x0b2a20, 0.6));
-    const c = box.getCenter(new THREE.Vector3());
-    const r = box.getSize(new THREE.Vector3()).length() / 2;
-    const cam = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
-    const d = r / Math.sin((15 * Math.PI) / 180);
-    cam.position.set(c.x + d * 0.35, c.y + d * 0.35, c.z + d * 0.87);
-    cam.lookAt(c);
-    const rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
-    rt.texture.colorSpace = THREE.SRGBColorSpace;
-    const prevTarget = renderer.getRenderTarget();
-    const prevClear = renderer.getClearColor(new THREE.Color());
-    const prevAlpha = renderer.getClearAlpha();
-    renderer.setRenderTarget(rt);
-    renderer.setClearColor(0x000000, 0);
-    renderer.clear();
-    renderer.render(scene, cam);
-    const px = new Uint8Array(size * size * 4);
-    renderer.readRenderTargetPixels(rt, 0, 0, size, size, px);
-    renderer.setRenderTarget(prevTarget);
-    renderer.setClearColor(prevClear, prevAlpha);
-    rt.dispose();
-    scene.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.geometry) m.geometry.dispose();
-      if (m.material) (m.material as THREE.Material).dispose();
-    });
-    const cv = document.createElement('canvas');
-    cv.width = cv.height = size;
-    const ctx = cv.getContext('2d')!;
-    const img = ctx.createImageData(size, size);
-    for (let y = 0; y < size; y++) img.data.set(px.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
-    ctx.putImageData(img, 0, 0);
-    return cv.toDataURL('image/png');
+    const extra: THREE.Object3D[] = [];
+    if (tier === 0) extra.push(cobweb(new THREE.Box3().setFromObject(b.g)));
+    const url = studioShot(renderer, env, b.g, size, extra);
+    for (const o of [b.g, ...extra])
+      o.traverse((x) => {
+        const m = x as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        if (m.material) (m.material as THREE.Material).dispose();
+      });
+    return url;
   }
+}
+
+/**
+ * A sprite of an object in the design scene's studio light (docs/design/lavka-scene.js `shotObject`): 3/4 from
+ * above, transparent background; PNG data URL. Disposes nothing (the object may share a model template).
+ */
+export function studioShot(renderer: THREE.WebGLRenderer, env: THREE.Texture | null, obj: THREE.Object3D, size = 160, extra: THREE.Object3D[] = []): string {
+  const scene = new THREE.Scene();
+  scene.environment = env;
+  scene.environmentIntensity = 0.5;
+  const parent = obj.parent;
+  scene.add(obj, ...extra);
+  const box = new THREE.Box3().setFromObject(obj);
+  const key = new THREE.DirectionalLight(0xffe2b8, 2.4);
+  key.position.set(-1.5, 3, 2.5);
+  const rim = new THREE.DirectionalLight(0x9ff5d4, 1.2);
+  rim.position.set(2, 1.5, -2);
+  scene.add(key, rim, new THREE.HemisphereLight(0xcff5e6, 0x0b2a20, 0.6));
+  const c = box.getCenter(new THREE.Vector3());
+  const r = box.getSize(new THREE.Vector3()).length() / 2;
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 1000);
+  const d = r / Math.sin((15 * Math.PI) / 180);
+  cam.position.set(c.x + d * 0.35, c.y + d * 0.35, c.z + d * 0.87);
+  cam.near = d / 50;
+  cam.far = d * 4;
+  cam.updateProjectionMatrix();
+  cam.lookAt(c);
+  const rt = new THREE.WebGLRenderTarget(size, size, { samples: 4 });
+  rt.texture.colorSpace = THREE.SRGBColorSpace;
+  const prevTarget = renderer.getRenderTarget();
+  const prevClear = renderer.getClearColor(new THREE.Color());
+  const prevAlpha = renderer.getClearAlpha();
+  renderer.setRenderTarget(rt);
+  renderer.setClearColor(0x000000, 0);
+  renderer.clear();
+  renderer.render(scene, cam);
+  const px = new Uint8Array(size * size * 4);
+  renderer.readRenderTargetPixels(rt, 0, 0, size, size, px);
+  renderer.setRenderTarget(prevTarget);
+  renderer.setClearColor(prevClear, prevAlpha);
+  rt.dispose();
+  scene.remove(obj, ...extra);
+  if (parent) parent.add(obj);
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  const ctx = cv.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y++) img.data.set(px.subarray((size - 1 - y) * size * 4, (size - y) * size * 4), y * size * 4);
+  ctx.putImageData(img, 0, 0);
+  return cv.toDataURL('image/png');
 }

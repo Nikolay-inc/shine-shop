@@ -697,6 +697,109 @@ async function checkShowcase(page, tag, safe) {
 }
 
 /**
+ * 6.3: customer orders. A board with an order for the item on the stand (plus a set order for two) and an empty slot:
+ * «В заказ» in the before/after window gives it (`order_take`), the bubble «!» over the counter and the badge on
+ * «Заказы», the sheet (reputation, cards, timer, texts fit, safe area), «Отдать» hands it over (`order_done`,
+ * coins, shine, reputation), the slot waits for a new customer.
+ */
+async function checkOrders(page, tag, safe) {
+  const saved = await page.evaluate(() => {
+    const s = window.__shine.state;
+    const keep = JSON.parse(JSON.stringify({ restored: s.restored, orders: s.orders, reputation: s.reputation, repTierPaid: s.repTierPaid }));
+    s.restored = Math.max(s.restored, 30);
+    const item = s.current.itemId;
+    const other = window.__shine.debugItemIds().find((id) => id !== item);
+    s.orders.slots = [
+      { id: 900, customer: 'collector', kind: 'item', item, need: 1, got: [], coins: 120, shine: 6, rep: 4 },
+      { id: 901, customer: 'tea', kind: 'set', collection: 'tea', need: 2, got: [{ itemId: other, rarity: 'common', golden: false }], coins: 340, shine: 12, rep: 7 },
+      null,
+    ];
+    s.orders.wait = [0, 0, 760];
+    return keep;
+  });
+  await page.evaluate(() => window.__shine.debugCleanAll());
+  await page.waitForFunction(() => [...document.querySelectorAll('#sell-btn, #sell-now')].some((e) => e.offsetParent !== null), { timeout: 30000 * T });
+  if (await page.$eval('#sell-now', (e) => e.offsetParent !== null).catch(() => false)) {
+    await page.click('#sell-now');
+    await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
+  }
+  await sleep(300);
+  if (!(await page.$('#order-btn'))) failures.push(`[${tag}] orders: no «В заказ» in the before/after window`);
+  else {
+    const bad = await brokenText(page, '#modal .modal-actions .btn');
+    if (bad.length) failures.push(`[${tag}] orders: finish buttons: ${bad.join('; ')}`);
+    await page.click('#order-btn');
+    await page.waitForFunction(() => !window.__shine.ui.modalOpen, { timeout: 10000 * T }).catch(() => {});
+    await sleep(500);
+    const r = await page.evaluate(() => {
+      const g = window.__shine;
+      const o = g.state.orders.slots[0];
+      return { take: g.log.events.slice(-6).find((e) => e.type === 'order_take')?.data, got: o?.got.length };
+    });
+    if (!r.take || r.take.order !== 900 || r.got !== 1) failures.push(`[${tag}] orders: giving: ${JSON.stringify(r)}`);
+  }
+
+  // the hall: bubble over the counter, badge on «Заказы»
+  await page.click('[data-tab="store"]');
+  await page.evaluate(() => {
+    const b = document.querySelector('#store-prev');
+    for (let i = 0; i < 3; i++) if (!b.disabled) b.click();
+    document.querySelector('#store-next').click();
+  });
+  await sleep(2000 * T);
+  const hall = await page.evaluate(() => ({
+    bubble: !!document.querySelector('#store-customer.ready'),
+    badge: document.querySelector('#store-orders .store-badge')?.textContent ?? '',
+    rep: !!document.querySelector('#store-actions .rep-bar'),
+  }));
+  if (!hall.bubble || !hall.badge || !hall.rep) failures.push(`[${tag}] orders: hall ${JSON.stringify(hall)}`);
+  {
+    const bad = await brokenText(page, '#store-orders, #store-showcases');
+    if (bad.length) failures.push(`[${tag}] orders: hall buttons: ${bad.join('; ')}`);
+  }
+  if (safe) await checkSafeArea(page, `${tag} orders hall`);
+  await shot(page, `${tag}-shop-orders.png`);
+  await page.click('#store-customer');
+  await page.waitForSelector('.modal-card.orders', { visible: true, timeout: 5000 * T });
+  await sleep(600);
+  const sheet = await page.evaluate(() => {
+    const c = document.querySelector('.modal-card.orders');
+    return {
+      cards: c.querySelectorAll('.order-card').length,
+      ready: c.querySelectorAll('.order-card.ready').length,
+      wait: c.querySelector('.order-time')?.textContent ?? '',
+      missing: c.querySelectorAll('.piece.missing').length,
+      done: c.querySelectorAll('.piece.done').length,
+      give: !!c.querySelector('[data-modal="give-0"]'),
+      rep: c.querySelector('.rep-note')?.textContent ?? '',
+    };
+  });
+  if (sheet.cards !== 3 || sheet.ready !== 1 || !sheet.give || sheet.missing !== 1 || sheet.done !== 2 || !/\d+:\d\d/.test(sheet.wait) || !sheet.rep) failures.push(`[${tag}] orders: sheet ${JSON.stringify(sheet)}`);
+  await smallText(page, `${tag} orders`);
+  if (safe) await checkSafeArea(page, `${tag} orders`);
+  {
+    const bad = await brokenText(page, '.modal-card.orders .btn, .order-title, .order-who, .order-wait, .rep-note, .order-progress, .order-caption');
+    if (bad.length) failures.push(`[${tag}] orders: ${bad.join('; ')}`);
+  }
+  await shot(page, `${tag}-orders.png`);
+  const before = await page.evaluate(() => ({ coins: window.__shine.state.economy.coins, shine: window.__shine.state.economy.shine, rep: window.__shine.state.reputation }));
+  await page.click('[data-modal="give-0"]');
+  await sleep(800);
+  const after = await page.evaluate(() => {
+    const g = window.__shine;
+    const s = g.state;
+    return { ev: g.log.events.slice(-8).find((e) => e.type === 'order_done')?.data, coins: s.economy.coins, shine: s.economy.shine, rep: s.reputation, slot: s.orders.slots[0], wait: s.orders.wait[0], open: !!document.querySelector('.modal-card.orders') };
+  });
+  if (!after.ev || after.ev.order !== 900 || after.coins < before.coins + 120 || after.shine < before.shine + 6 || after.rep < before.rep + 4 || after.slot || !(after.wait > 0) || !after.open)
+    failures.push(`[${tag}] orders: handing over: ${JSON.stringify({ ...after, before })}`);
+  if (await page.evaluate(() => window.__shine.ui.modalOpen)) await page.keyboard.press('Escape');
+  await sleep(300);
+  await page.evaluate((k) => Object.assign(window.__shine.state, k), saved);
+  await page.click('[data-tab="workshop"]');
+  await sleep(500);
+}
+
+/**
  * 3.1: every «Новое» card (plus a dust card as a smoke test of the shared card): the live preview draws and moves,
  * the hand is there, texts are not small or cut, nothing under the notch; «Понятно» closes it.
  */
@@ -1592,6 +1695,8 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     await checkTabs(page, tag, safe);
     await checkShop(page, tag, safe);
     await checkShowcase(page, tag, safe);
+    step('showcases checked');
+    await checkOrders(page, tag, safe);
     await checkIntroCards(page, tag, safe);
     await checkModalClose(page, tag);
     await checkOtherWindows(page, tag, safe);
@@ -1622,7 +1727,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('items cleaned', true); await checkTimeAndSessions(page);
     step('time/sessions checked'); await checkSheetsAndQuality(page);
     step('sheets/quality checked', true); await checkHelpersAndLevels(page, tag);
-    step('helpers/levels checked'); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkShop(page, tag, false); await checkShowcase(page, tag, false); await checkIntroCards(page, tag, false);
+    step('helpers/levels checked'); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkShop(page, tag, false); await checkShowcase(page, tag, false); await checkOrders(page, tag, false); await checkIntroCards(page, tag, false);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step(`widget overlap checked (${report.itemsCheckedForOverlap} items)`, true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked'); await checkThinWall(page);
