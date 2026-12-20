@@ -13,6 +13,8 @@ export interface ModalButton {
   html: string;
   kind?: 'primary' | 'danger' | 'plain';
   big?: boolean;
+  /** Shown but not pressable (a price the player cannot pay yet). */
+  disabled?: boolean;
 }
 
 export interface ModalOpts {
@@ -74,7 +76,7 @@ export class Modal {
     this.closable = o.closable !== false;
     this.card.className = `modal-card ${o.cls ?? ''}`;
     const btn = (b: ModalButton) =>
-      `<button class="btn ${b.kind === 'plain' || !b.kind ? '' : b.kind} ${b.big ? 'big' : ''}" id="${b.id}" data-modal="${b.id}">${b.html}</button>`;
+      `<button class="btn ${b.kind === 'plain' || !b.kind ? '' : b.kind} ${b.big ? 'big' : ''}${b.disabled ? ' disabled' : ''}" id="${b.id}" ${b.disabled ? 'disabled aria-disabled="true"' : `data-modal="${b.id}"`}>${b.html}</button>`;
     this.card.innerHTML = `
       ${this.closable ? `<button class="icon-btn modal-x" data-modal="x" aria-label="${t('common.close')}">${ICONS.close}</button>` : ''}
       ${o.image ? `<div class="modal-img">${o.image}</div>` : ''}

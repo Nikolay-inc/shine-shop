@@ -390,8 +390,13 @@ export class Stage {
     this.camera.lookAt(target);
   }
 
+  /** Frames of the workshop scene drawn (the shop has its own counter). */
+  renders = 0;
+
   render() {
-    if (!this.contextLost) this.renderer.render(this.scene, this.camera);
+    if (this.contextLost) return;
+    this.renderer.render(this.scene, this.camera);
+    this.renders++;
   }
 
   /** Raycast the item from canvas-relative pixel coords. */

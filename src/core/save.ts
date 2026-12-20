@@ -1,6 +1,7 @@
 // SaveService: versioned save in key-value storage, stable playerId (UUID), exit time for offline income.
 // v1 → v2: coins moved to state.economy {coins, shine}; muted / tutorialDone moved to the player's profile
 // (name, language, sound and music volume, tips seen). Old saves are migrated on load without losing progress.
+import { furnitureById, shopBonuses, tierOf } from './shop';
 import { ITEMS } from './config';
 import { createState, type GameState } from './state';
 import type { GameEvent } from './events';
@@ -97,13 +98,15 @@ function normalize(state: GameState): GameState {
     economy: { coins: num(state.economy?.coins), shine: num(state.economy?.shine) },
     helpers: { ...fresh.helpers, ...state.helpers },
     toolLevels: { ...(state.toolLevels ?? {}) },
-    workshopFurniture: num(state.workshopFurniture),
+    // shop furniture (6.1): known pieces only, tiers 0–3; the offline hours follow the furniture
+    furniture: Object.fromEntries(Object.entries(state.furniture ?? {}).filter(([id, t]) => furnitureById(id) && typeof t === 'number').map(([id, t]) => [id, tierOf({ [id]: t }, id)])),
     helperProgress: { ...fresh.helperProgress, ...state.helperProgress },
     stats: { ...fresh.stats, ...state.stats },
     // items removed from the catalog in later builds disappear from the album / queue
     album: Object.fromEntries(Object.entries(state.album ?? {}).filter(([id]) => known.has(id))),
     recent: (state.recent ?? []).filter((id) => known.has(id)),
   };
+  out.workshopFurniture = shopBonuses(out.furniture).offlineHours;
   if (out.current && !known.has(out.current.itemId)) out.current = null;
   delete (out as GameState & { lastItem?: string }).lastItem;
   return out;

@@ -3,7 +3,7 @@
 // npm run sim -- --check — exit 1 if a pacing target fails: a purchase every 1–3 min in the first 15 min,
 //                          a new album card at least every 4 min in the first hour (4.3)
 import {
-  HELPERS, ITEMS, SIM_PLAYER, TOOLS, buyCheapest, createState, introErrors, introSequenceErrors, playItem, totalHelperRate,
+  HELPERS, ITEMS, SIM_PLAYER, TOOLS, buyCheapest, buyFurniture, helperIncome, createState, introErrors, introSequenceErrors, playItem, totalHelperRate,
   type Upgrade,
 } from '../src/core';
 import { hasKey, tk } from '../src/i18n';
@@ -39,6 +39,7 @@ export interface Card {
 export function simulate(seed: number, duration = DURATION) {
   const s = createState(seed);
   const purchases: Purchase[] = [];
+  const furniture: { t: number; id: string; tier: number; shine: number }[] = [];
   let t = 0;
   let items = 0;
   let golden = 0;
@@ -58,11 +59,13 @@ export function simulate(seed: number, duration = DURATION) {
     items++;
     // greedy: buy the cheapest available upgrade while affordable
     for (const u of buyCheapest(s)) purchases.push({ t, what: label(u), cost: u.cost, kind: u.kind });
+    // shop furniture for shine (6.1) — its own list: the 1–3 min target is about coin purchases
+    for (const f of buyFurniture(s)) furniture.push({ t, id: f.id, tier: f.tier, shine: f.shine });
     while (timeline.length < Math.floor(t / 600)) {
-      timeline.push({ t: (timeline.length + 1) * 600, items, cards: cards.length, purchases: purchases.length, earned: s.stats.coinsEarned, rate: totalHelperRate(s.helpers) });
+      timeline.push({ t: (timeline.length + 1) * 600, items, cards: cards.length, purchases: purchases.length, earned: s.stats.coinsEarned, rate: helperIncome(s) });
     }
   }
-  return { purchases, items, golden, state: s, sequence, polished, cards, timeline };
+  return { purchases, furniture, items, golden, state: s, sequence, polished, cards, timeline };
 }
 
 /** New album cards in the first hour: the longest wait (from the start, between cards, until the end of the hour). */
@@ -109,6 +112,8 @@ if (isMain) {
     console.log(` ${mmss(p.t)}  | ${p.what.padEnd(28)} | ${String(p.cost).padStart(5)} | ${totalHelperRate(s2.helpers).toFixed(1)} мон/с`);
   }
   const first = (name: string) => run.purchases.find((p) => p.what === name && p.t <= 1800);
+  const fur = run.furniture.filter((f) => f.t <= 1800);
+  console.log(`\nМебель лавки за блеск за первые 30 минут: ${fur.length} ступеней` + (fur.length ? ` — ${fur.map((f) => `${mmss(f.t)} ${tk(`furniture.${f.id}`)} ${f.tier}`).join(', ')}` : ''));
   console.log('\nКогда игрок получает:');
   for (const tool of TOOLS.slice(1)) {
     const n = name('tool', tool.id);

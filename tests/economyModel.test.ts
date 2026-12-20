@@ -32,7 +32,9 @@ describe('economy model (5.1)', () => {
   it('shine grows with every item sold', () => {
     const r = simulateEconomy(profile('weak'), 5, 3);
     expect(r.days.map((d) => d.shine)).toEqual([...r.days.map((d) => d.shine)].sort((a, b) => a - b));
-    expect(r.state.economy.shine).toBeGreaterThanOrEqual(r.state.restored);
+    // shine is spent on the shop (6.1): what was earned covers at least one per item
+    expect(r.state.stats.shineEarned).toBeGreaterThanOrEqual(r.state.restored);
+    expect(r.state.economy.shine).toBe(r.state.stats.shineEarned - r.state.stats.shineSpent);
   });
 
   it('playItem: cleans, sells and reports the item; a slower player takes longer', () => {

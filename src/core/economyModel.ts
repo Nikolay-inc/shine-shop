@@ -4,9 +4,10 @@
 // config.ts shows up here. npm run sim-economy prints it; the 2-hour pacing sim (npm run sim) shares playItem and
 // the greedy purchases.
 import { HELPERS, ITEM_OVERHEAD_SECONDS, OFFLINE_WINDOW_SECONDS, POLISH_FROM, POLISH_SECONDS, POLISH_SIM_ITEMS, POLISH_SIM_SHARE, SPECIAL_TOOLS, TOOLS, TURN_SECONDS } from './config';
-import { canPolish, cleanSeconds, helperCost, itemById, specialAvailable, toolLevelCost, totalHelperRate } from './economy';
+import { FURNITURE, FURNITURE_MAX_TIER, furnitureCost, hallOpen } from './shop';
+import { canPolish, cleanSeconds, helperCost, itemById, specialAvailable, toolLevelCost } from './economy';
 import {
-  activeTool, buyHelper, buyTool, collectOffline, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers,
+  activeTool, buyHelper, buyTool, collectOffline, furnitureTier, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers,
   type CollectionReward, type GameState,
 } from './state';
 
@@ -138,6 +139,35 @@ export function buyCheapest(s: GameState): Upgrade[] {
   return out;
 }
 
+export interface FurnitureBuy {
+  id: string;
+  tier: number;
+  shine: number;
+  coins: number;
+}
+
+/**
+ * Shop furniture (6.1): the cheapest next tier (by shine) in the open halls, while shine and coins allow; the model
+ * player restores the shop as soon as it can. Shared with scripts/sim.ts.
+ */
+export function buyFurniture(s: GameState): FurnitureBuy[] {
+  const out: FurnitureBuy[] = [];
+  for (;;) {
+    let best: { id: string; tier: number; shine: number; coins: number } | null = null;
+    for (const f of FURNITURE) {
+      if (!hallOpen(f.hall, s.restored)) continue;
+      const tier = furnitureTier(s, f.id);
+      if (tier >= FURNITURE_MAX_TIER) continue;
+      const c = furnitureCost(f.id, tier + 1);
+      if (c.shine > s.economy.shine || c.coins > s.economy.coins) continue;
+      if (!best || c.shine < best.shine) best = { id: f.id, tier: tier + 1, ...c };
+    }
+    if (!best || !upgradeFurniture(s, best.id).ok) break;
+    out.push(best);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // 14 days
 
@@ -149,7 +179,7 @@ export interface EconEvent {
   session: number;
   /** Day, 1-based. */
   day: number;
-  kind: 'tool' | 'level' | 'helper' | 'card' | 'collection';
+  kind: 'tool' | 'level' | 'helper' | 'furniture' | 'card' | 'collection';
   id: string;
   level?: number;
   cost?: number;
@@ -166,6 +196,8 @@ export interface DaySummary {
   coinsOffline: number;
   shine: number;
   helperRate: number;
+  /** Furniture tiers bought so far (6.1), of 72. */
+  furniture: number;
   purchases: number;
 }
 
@@ -196,6 +228,7 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
   const push = (e: Omit<EconEvent, 'day' | 'session'>) => events.push({ ...e, session, day: Math.floor(e.at / DAY) + 1 });
   const buy = (at: number) => {
     for (const u of buyCheapest(s)) push({ play, at, kind: u.kind, id: u.id, level: u.level, cost: u.cost });
+    for (const f of buyFurniture(s)) push({ play, at, kind: 'furniture', id: f.id, level: f.tier, cost: f.shine });
   };
   for (let d = 0; d < days; d++) {
     for (const hour of p.sessions) {
@@ -226,7 +259,8 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
       coinsEarned: s.stats.coinsEarned,
       coinsOffline: s.stats.coinsOffline,
       shine: s.stats.shineEarned,
-      helperRate: totalHelperRate(s.helpers),
+      helperRate: helperIncome(s),
+      furniture: FURNITURE.reduce((a, f) => a + furnitureTier(s, f.id), 0),
       purchases: events.filter((e) => e.kind !== 'card' && e.kind !== 'collection').length,
     });
   }

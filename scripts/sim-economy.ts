@@ -3,7 +3,7 @@
 // npm run sim-economy             — report for seed 42 (markdown tables for docs/REPORT.md) + summary over many seeds
 // npm run sim-economy -- --check  — exit 1 if a target fails (ECON_TARGETS: first-hour waits, cards by day 14, the wall)
 import {
-  COLLECTIONS, ECON_DAYS, ECON_TARGETS, ITEMS, PLAYER_PROFILES, SPECIAL_TOOLS, TOOLS, TOOL_MAX_LEVEL, HELPERS, checkTargets, simulateEconomy,
+  COLLECTIONS, ECON_DAYS, ECON_TARGETS, HALLS, hallFurniture, ITEMS, PLAYER_PROFILES, SPECIAL_TOOLS, TOOLS, TOOL_MAX_LEVEL, HELPERS, checkTargets, simulateEconomy,
   type EconEvent, type EconRun, type TargetCheck,
 } from '../src/core';
 import { tk } from '../src/i18n';
@@ -47,6 +47,17 @@ for (const h of HELPERS) {
   rows.push([`${tk(`helper.${h.id}`)}, ур. ${h.maxLevel}`, (r) => first(r, (e) => e.kind === 'helper' && e.id === h.id && e.level === h.maxLevel)]);
 }
 for (const it of ITEMS.filter((i) => i.intro)) rows.push([`Новое: ${tk(`intro.${it.intro}`).replace(/<[^>]+>/g, '').slice(0, 40)} (${tk(`item.${it.id}`)})`, (r) => first(r, (e) => e.kind === 'card' && e.id === it.id)]);
+// shop furniture (6.1): first piece, each hall restored (every piece at tier 1+), each hall at «Работа мастера»
+rows.push(['Мебель: первая ступень', (r) => first(r, (e) => e.kind === 'furniture')]);
+for (const h of HALLS) {
+  const ids = hallFurniture(h.id).map((f) => f.id);
+  const allAt = (tier: number) => (r: EconRun) => {
+    const got = new Set<string>();
+    return r.events.find((e) => e.kind === 'furniture' && e.level! >= tier && ids.includes(e.id) && (got.add(e.id), got.size === ids.length));
+  };
+  rows.push([`Зал «${tk(`hall.${h.id}`)}»: всё восстановлено`, allAt(1)]);
+  rows.push([`Зал «${tk(`hall.${h.id}`)}»: всё «Работа мастера»`, allAt(3)]);
+}
 for (const n of [10, 20, 30, 40, 45, 50, 55, 60]) rows.push([`${n}-я карточка`, (r) => r.events.filter((e) => e.kind === 'card')[n - 1]]);
 for (const c of COLLECTIONS) rows.push([`Коллекция «${tk(`collection.${c.id}`)}»`, (r) => first(r, (e) => e.kind === 'collection' && e.id === c.id)]);
 
@@ -57,10 +68,10 @@ for (const [what, f] of rows) console.log(`| ${what} | ${runs.map((r) => when(f(
 
 for (const r of runs) {
   console.log(`\n### ${PNAME[r.profile]}: по дням\n`);
-  console.log('| День | Игра, мин | Предметов | Карточек | Покупок | Монет заработано | из них офлайн | Блеск | Помощники, мон/с |');
+  console.log('| День | Игра, мин | Предметов | Карточек | Покупок | Монет заработано | из них офлайн | Блеск | Мебель, ступеней | Помощники, мон/с |');
   console.log('|---|---|---|---|---|---|---|---|---|');
   for (const d of r.days) {
-    console.log(`| ${d.day} | ${Math.round(d.playMinutes)} | ${d.items} | ${d.cards} | ${d.purchases} | ${num(d.coinsEarned)} | ${num(d.coinsOffline)} | ${num(d.shine)} | ${d.helperRate.toFixed(1)} |`);
+    console.log(`| ${d.day} | ${Math.round(d.playMinutes)} | ${d.items} | ${d.cards} | ${d.purchases} | ${num(d.coinsEarned)} | ${num(d.coinsOffline)} | ${num(d.shine)} | ${d.furniture}/72 | ${d.helperRate.toFixed(1)} |`);
   }
 }
 

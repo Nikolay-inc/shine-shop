@@ -1,8 +1,9 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
+import { FURNITURE_MAX_TIER, furnitureById, furnitureCost, hallOpen, shopBonuses, tierOf, type FurnitureCost, type ShopBonuses } from './shop';
 import { COLLECTIONS, GOLDEN_EVERY, HELPERS, ITEMS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
 import {
   collectionCoins, collectionItems, collectionShine, itemShine, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
-  canPolish, introItemAt, offlineCapSeconds, offlineItems, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
+  canPolish, introItemAt, offlineCapSeconds, offlineItems, totalHelperRate, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
 
@@ -81,8 +82,13 @@ export interface GameState {
   session: OpenSession | null;
   /** Offline income waiting for the player to press «Забрать» (kept across reloads, credited exactly once). */
   pendingOffline: PendingOffline | null;
-  /** Tiers of workshop furniture (stage 6 fills it): each raises the offline cap by an hour, up to 8 h (5.3). */
+  /**
+   * Hours the shop furniture adds to the offline cap (5.3; = shopBonuses().offlineHours, kept in step by
+   * upgradeFurniture and the save normalizer): 2 h + this, up to 8 h.
+   */
   workshopFurniture: number;
+  /** Shop furniture tiers by id (6.1): missing = 0 «В пыли», up to 3 «Работа мастера». */
+  furniture: Record<string, number>;
 }
 
 export interface PendingOffline {
@@ -123,6 +129,7 @@ export function createState(seed: number): GameState {
     session: null,
     pendingOffline: null,
     workshopFurniture: 0,
+    furniture: {},
   };
   s.bag.golden = newGoldenSlot(s, true);
   return s;
@@ -150,7 +157,7 @@ export function startNextItem(s: GameState): CurrentItem {
   const r = nextRandom(s);
   const item = introItemAt(s.restored + 1) ?? newCardItem(s, r) ?? pickItem(s.restored, r, s.recent);
   const first = s.restored === 0;
-  const rarity = first ? 'common' : rollRarity(nextRandom(s));
+  const rarity = first ? 'common' : rollRarity(nextRandom(s), bonuses(s).rarePct);
   const golden = drawGolden(s);
   s.current = { itemId: item.id, rarity, golden, n: s.restored + 1, done: false };
   s.recent = [...s.recent, item.id].slice(-6);
@@ -222,14 +229,17 @@ export function rewardCollection(s: GameState, id: CollectionId): CollectionRewa
 export function currentPrice(s: GameState): number {
   const c = s.current;
   if (!c) return 0;
-  const base = itemPrice(itemById(c.itemId), c.rarity, c.golden);
+  const base = basePrice(s);
   return c.polish ? polishedPrice(base, c.polish) : base;
 }
 
-/** Price before polishing (the «Продать сразу» button). */
+/** Price before polishing (the «Продать сразу» button), with the shop's sale bonus (6.1). */
 export function basePrice(s: GameState): number {
   const c = s.current;
-  return c ? itemPrice(itemById(c.itemId), c.rarity, c.golden) : 0;
+  if (!c) return 0;
+  const p = itemPrice(itemById(c.itemId), c.rarity, c.golden);
+  const pct = bonuses(s).pricePct;
+  return pct > 0 ? Math.round(p * (1 + pct / 100)) : p;
 }
 
 /** Polishing result for the finished current item (0..1); only from item POLISH_FROM. Counts it once in stats. */
@@ -314,7 +324,47 @@ export function toolLevel(s: GameState, id: string): number {
 
 /** The tool in hand with its level (radius and strength) — what the brush and the sim use. */
 export function activeTool(s: GameState) {
-  return leveledTool(toolById(s.tool), toolLevel(s, s.tool));
+  const t = leveledTool(toolById(s.tool), toolLevel(s, s.tool));
+  const pct = bonuses(s).toolPct;
+  return pct > 0 ? { ...t, strength: t.strength * (1 + pct / 100) } : t;
+}
+
+// ---------- the shop (6.1) ----------
+
+/** Bonuses of the shop furniture (tool strength, helper income, offline hours, rarity, price, showcase places). */
+export function bonuses(s: GameState): ShopBonuses {
+  return shopBonuses(s.furniture);
+}
+
+/** Helper income multiplier from the furniture. */
+export function helperMul(s: GameState): number {
+  return 1 + bonuses(s).helperPct / 100;
+}
+
+/** Helper income now, coins per second, with the furniture bonus. */
+export function helperIncome(s: GameState): number {
+  return totalHelperRate(s.helpers) * helperMul(s);
+}
+
+export const furnitureTier = (s: GameState, id: string) => tierOf(s.furniture, id);
+
+export type FurnitureResult = { ok: true; tier: number; cost: FurnitureCost } | { ok: false; reason: 'unknown' | 'locked' | 'max' | 'shine' | 'coins'; cost?: FurnitureCost };
+
+/** Next tier of a piece of furniture: spends shine (and coins for «Работа мастера»); its bonus applies at once. */
+export function upgradeFurniture(s: GameState, id: string): FurnitureResult {
+  const f = furnitureById(id);
+  if (!f) return { ok: false, reason: 'unknown' };
+  if (!hallOpen(f.hall, s.restored)) return { ok: false, reason: 'locked' };
+  const tier = furnitureTier(s, id);
+  if (tier >= FURNITURE_MAX_TIER) return { ok: false, reason: 'max' };
+  const cost = furnitureCost(id, tier + 1);
+  if (s.economy.shine < cost.shine) return { ok: false, reason: 'shine', cost };
+  if (s.economy.coins < cost.coins) return { ok: false, reason: 'coins', cost };
+  spendShine(s, cost.shine);
+  s.economy.coins -= cost.coins;
+  s.furniture[id] = tier + 1;
+  s.workshopFurniture = bonuses(s).offlineHours;
+  return { ok: true, tier: tier + 1, cost };
 }
 
 /** The newest tool of the chain the player owns — the only one that can go up a level. */
@@ -366,14 +416,17 @@ const NO_PAYOUTS: readonly { id: string; coins: number }[] = Object.freeze([]);
 /** Advances helper work cycles; returns payouts (one per finished cycle). No payouts → a shared empty array (no allocation). */
 export function tickHelpers(s: GameState, dt: number): readonly { id: string; coins: number }[] {
   let out: { id: string; coins: number }[] | null = null;
+  let mul = 0;
   for (const def of HELPERS) {
+    if (!(s.helpers[def.id] > 0)) continue;
+    if (!mul) mul = helperMul(s);
     const lvl = s.helpers[def.id] ?? 0;
     if (lvl <= 0) continue;
     const cycle = helperCycle(def, lvl);
     let p = (s.helperProgress[def.id] ?? 0) + dt;
     while (p >= cycle) {
       p -= cycle;
-      const coins = Math.max(1, Math.round(helperRate(def, lvl) * cycle));
+      const coins = Math.max(1, Math.round(helperRate(def, lvl) * mul * cycle));
       earn(s, coins, 'helpers');
       (out ??= []).push({ id: def.id, coins });
     }
@@ -388,7 +441,7 @@ export function tickHelpers(s: GameState, dt: number): readonly { id: string; co
  */
 export function addPendingOffline(s: GameState, secondsAway: number): PendingOffline | null {
   const cap = offlineCap(s);
-  const coins = offlineEarnings(s.helpers, secondsAway, cap);
+  const coins = offlineEarnings(s.helpers, secondsAway, cap, helperMul(s));
   if (coins <= 0) return s.pendingOffline;
   const prev = s.pendingOffline;
   s.pendingOffline = {

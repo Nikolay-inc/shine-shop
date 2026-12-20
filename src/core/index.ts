@@ -8,3 +8,4 @@ export * from './session';
 export * from './quality';
 export * from './intro';
 export * from './economyModel';
+export * from './shop';

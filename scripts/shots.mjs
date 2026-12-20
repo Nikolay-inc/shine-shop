@@ -394,7 +394,12 @@ async function checkTabs(page, tag, safe) {
   await sleep(500);
   const a = await info();
   await sleep(2500 * Math.min(T, 2));
-  const b = await info();
+  let b = await info();
+  // a helper pays at the end of its cycle (5–8 s): wait for one
+  for (let i = 0; i < 20 && !(b.coins > a.coins); i++) {
+    await sleep(500);
+    b = await info();
+  }
   if (a.tab !== 'store') failures.push(`[${tag}] store tab did not open (${a.tab})`);
   if (b.renders - a.renders > 1) failures.push(`[${tag}] workshop kept rendering behind the store tab (${b.renders - a.renders} frames)`);
   if (b.active - a.active > 0.05) failures.push(`[${tag}] the store tab counted as active cleaning (+${(b.active - a.active).toFixed(2)} s)`);
@@ -431,6 +436,140 @@ async function checkTabs(page, tag, safe) {
   if (d.renders <= c.renders) failures.push(`[${tag}] workshop did not resume rendering`);
   if (!d.sameCanvas || d.lost) failures.push(`[${tag}] switching tabs re-created the WebGL canvas`);
   if (await page.$eval('#tools', (e) => e.offsetParent === null)) failures.push(`[${tag}] workshop HUD hidden after coming back`);
+}
+
+/**
+ * 6.1: the shop. Its diorama draws on the shared canvas while the workshop does not; 8 tags per open hall on screen;
+ * a tap on a piece opens the furniture window (pictures, bonus «было → станет», price); buying spends shine, logs
+ * furniture_up and spend_shine; not enough shine — «Не хватает», where to earn and «В мастерскую»; a swipe moves to
+ * the next hall; a closed hall shows its lock. Texts, safe area, buttons inside the window.
+ */
+async function checkShop(page, tag, safe) {
+  const info = () => page.evaluate(() => {
+    const d = window.__shine.debugInfo();
+    return { renders: d.renders, shopRenders: d.shopRenders, hall: d.shopHall, tags: d.shopTags };
+  });
+  const saved = await page.evaluate(() => {
+    const s = window.__shine.state;
+    const keep = { restored: s.restored, shine: s.economy.shine, furniture: { ...s.furniture } };
+    s.restored = Math.max(s.restored, 30);
+    s.economy.shine = 500;
+    s.furniture = {};
+    return keep;
+  });
+  await page.click('[data-tab="store"]');
+  await page.evaluate(() => {
+    const b = document.querySelector('#store-prev');
+    for (let i = 0; i < 3; i++) if (!b.disabled) b.click();
+  });
+  await sleep(1500 * T);
+  const a = await info();
+  await sleep(1500 * T);
+  const b = await info();
+  if (!(b.shopRenders > a.shopRenders)) failures.push(`[${tag}] shop: the diorama does not draw (${a.shopRenders} → ${b.shopRenders})`);
+  if (b.renders - a.renders > 1) failures.push(`[${tag}] shop: the workshop scene drew behind the shop (${b.renders - a.renders} frames)`);
+  if (b.hall !== 0) failures.push(`[${tag}] shop: the arrows did not lead back to the workshop hall (${b.hall})`);
+  const vp = page.viewport();
+  const tags = await page.$$eval('#store-tags .furn-tag', (l) => l.map((e) => { const r = e.getBoundingClientRect(); return { id: e.dataset.furn, l: r.left, t: r.top, r: r.right, b: r.bottom }; }));
+  const bar = await page.$eval('#store-bar', (e) => e.getBoundingClientRect().bottom);
+  const tabsTop = await page.$eval('#tabs', (e) => e.getBoundingClientRect().top);
+  if (tags.length !== 8) failures.push(`[${tag}] shop: ${tags.length} furniture tags, expected 8`);
+  for (const t of tags) if (t.l < 0 || t.r > vp.width || t.t < bar - 2 || t.b > tabsTop) failures.push(`[${tag}] shop: tag «${t.id}» off the free area (${Math.round(t.l)},${Math.round(t.t)})`);
+  await shot(page, `${tag}-shop.png`);
+  await smallText(page, `${tag} shop`);
+  if (safe) await checkSafeArea(page, `${tag} shop`);
+  {
+    const bad = await brokenText(page, '#store-name, #store-progress, #store-hint');
+    if (bad.length) failures.push(`[${tag}] shop: ${bad.join('; ')}`);
+  }
+
+  // a tap on the rug-free floor piece: the window comes from the canvas pick, not only from the tag
+  const piece = b.tags.find((x) => x.id === 'armchair') ?? b.tags[0];
+  await page.mouse.click(piece.x, piece.y + 28 * Math.min(1, vp.width / 375));
+  await sleep(700 * T);
+  let open = await page.$('.modal-card.furniture');
+  if (!open) failures.push(`[${tag}] shop: a tap on «${piece.id}» did not open its window`);
+  else await page.keyboard.press('Escape');
+  await sleep(400);
+
+  // buy tier 1 of the bench through its tag
+  await page.click('[data-furn="bench"]');
+  await sleep(700 * T);
+  open = await page.$('.modal-card.furniture');
+  if (!open) failures.push(`[${tag}] shop: the bench tag did not open the window`);
+  else {
+    const w = await page.evaluate(() => {
+      const c = document.querySelector('.modal-card.furniture');
+      const imgs = [...c.querySelectorAll('.furn-pics img')].map((i) => i.naturalWidth);
+      return { imgs, bonus: c.querySelector('.furn-bonus')?.textContent ?? '', buy: !!c.querySelector('#furn-buy:not([disabled])'), text: c.textContent };
+    });
+    if (w.imgs.length !== 2 || w.imgs.some((x) => !x)) failures.push(`[${tag}] shop: window pictures ${JSON.stringify(w.imgs)}`);
+    if (!/→/.test(w.bonus)) failures.push(`[${tag}] shop: no «было → станет» in the bonus (${w.bonus})`);
+    if (!w.buy) failures.push(`[${tag}] shop: no buy button with 500 shine`);
+    await smallText(page, `${tag} furniture window`);
+    if (safe) await checkSafeArea(page, `${tag} furniture window`);
+    const bad = await brokenText(page, '.modal-card.furniture .btn, .modal-card.furniture .modal-title, .furn-bonus span');
+    if (bad.length) failures.push(`[${tag}] furniture window: ${bad.join('; ')}`);
+    await shot(page, `${tag}-furniture.png`);
+    await page.click('#furn-buy');
+    await sleep(600);
+    const r = await page.evaluate(() => {
+      const g = window.__shine;
+      const ev = g.log.events.slice(-4);
+      return { tier: g.state.furniture.bench, shine: g.state.economy.shine, up: ev.filter((e) => e.type === 'furniture_up').length, spend: ev.find((e) => e.type === 'spend_shine')?.data?.what };
+    });
+    if (r.tier !== 1 || r.up !== 1 || r.spend !== 'furniture:bench' || !(r.shine < 500)) failures.push(`[${tag}] shop: buying the bench: ${JSON.stringify(r)}`);
+  }
+
+  // not enough shine: «Не хватает», where to earn, the price button disabled, «В мастерскую» goes there
+  await page.evaluate(() => (window.__shine.state.economy.shine = 0));
+  await page.click('[data-furn="sink"]');
+  await sleep(700 * T);
+  {
+    const w = await page.evaluate(() => ({
+      short: document.querySelector('.furn-short')?.textContent ?? '',
+      where: !!document.querySelector('.furn-where'),
+      disabled: !!document.querySelector('#furn-buy[disabled]'),
+      go: !!document.querySelector('#furn-go'),
+    }));
+    if (!/Не хватает/.test(w.short) || !w.where || !w.disabled || !w.go) failures.push(`[${tag}] shop: short of shine: ${JSON.stringify(w)}`);
+    await smallText(page, `${tag} furniture short`);
+    if (safe) await checkSafeArea(page, `${tag} furniture short`);
+    await page.click('#furn-go');
+    await sleep(500);
+    const tab = await page.evaluate(() => window.__shine.debugInfo().tab);
+    if (tab !== 'workshop') failures.push(`[${tag}] shop: «В мастерскую» led to ${tab}`);
+  }
+
+  // swipe to the trading hall, then the attic is locked below 60 items
+  await page.evaluate((r) => (window.__shine.state.restored = Math.min(59, Math.max(r, 30))), saved.restored);
+  await page.click('[data-tab="store"]');
+  await sleep(500 * T);
+  const y = Math.round(vp.height * 0.55);
+  await page.mouse.move(vp.width * 0.8, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(vp.width * (0.8 - i * 0.075), y);
+  await page.mouse.up();
+  await sleep(1500 * T);
+  const c = await info();
+  if (c.hall !== 1) failures.push(`[${tag}] shop: a swipe did not move to the trading hall (${c.hall})`);
+  await page.click('#store-next');
+  await sleep(1500 * T);
+  const lock = await page.evaluate(() => ({ hidden: document.querySelector('#store-lock').classList.contains('hidden'), text: document.querySelector('#store-lock-text').textContent, tags: document.querySelector('#store-tags').classList.contains('hidden') }));
+  if (lock.hidden || !/60/.test(lock.text) || !lock.tags) failures.push(`[${tag}] shop: the attic is not locked: ${JSON.stringify(lock)}`);
+  await smallText(page, `${tag} shop attic`);
+  if (safe) await checkSafeArea(page, `${tag} shop attic`);
+  await shot(page, `${tag}-shop-attic.png`);
+
+  await page.evaluate((k) => {
+    const s = window.__shine.state;
+    s.restored = k.restored;
+    s.economy.shine = k.shine;
+    s.furniture = k.furniture;
+    s.workshopFurniture = 0;
+  }, saved);
+  await page.click('[data-tab="workshop"]');
+  await sleep(500);
 }
 
 /**
@@ -796,9 +935,10 @@ async function checkShine(page, tag, startShine, fin, finShine) {
   const spent = await page.evaluate(() => {
     const g = window.__shine;
     const before = g.state.economy.shine;
+    const n0 = g.log.count('spend_shine'); // the shop check (6.1) has spent some already
     const ok = g.spendShine(3, 'e2e');
     const no = g.spendShine(before * 10 + 10, 'e2e');
-    return { ok, no, before, after: g.state.economy.shine, n: g.log.count('spend_shine'), header: document.querySelector('#shine').textContent };
+    return { ok, no, before, after: g.state.economy.shine, n: g.log.count('spend_shine') - n0, total: g.log.count('spend_shine'), header: document.querySelector('#shine').textContent };
   });
   if (!spent.ok || spent.no || spent.after !== spent.before - 3 || spent.n !== 1 || Number(spent.header.replace(/\D/g, '')) !== spent.after) {
     failures.push(`[${tag}] spending shine: ${JSON.stringify(spent)}`);
@@ -806,7 +946,7 @@ async function checkShine(page, tag, startShine, fin, finShine) {
   await page.click('[data-tab="profile"]');
   await sleep(400);
   const stats = await page.$eval('#screen', (e) => e.textContent);
-  for (const want of ['Блеска получено', 'Блеска потрачено', 'earn_shine', 'spend_shine: 1']) if (!stats.includes(want)) failures.push(`[${tag}] statistics: no «${want}»`);
+  for (const want of ['Блеска получено', 'Блеска потрачено', 'earn_shine', `spend_shine: ${spent.total}`, 'furniture_up']) if (!stats.includes(want)) failures.push(`[${tag}] statistics: no «${want}»`);
   await page.click('[data-tab="workshop"]');
   await sleep(400);
 }
@@ -1326,6 +1466,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
   if (!full) {
     await checkTexts(page, tag, safe);
     await checkTabs(page, tag, safe);
+    await checkShop(page, tag, safe);
     await checkIntroCards(page, tag, safe);
     await checkModalClose(page, tag);
     await checkOtherWindows(page, tag, safe);
@@ -1356,7 +1497,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('items cleaned', true); await checkTimeAndSessions(page);
     step('time/sessions checked'); await checkSheetsAndQuality(page);
     step('sheets/quality checked', true); await checkHelpersAndLevels(page, tag);
-    step('helpers/levels checked'); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkIntroCards(page, tag, false);
+    step('helpers/levels checked'); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkShop(page, tag, false); await checkIntroCards(page, tag, false);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step(`widget overlap checked (${report.itemsCheckedForOverlap} items)`, true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked'); await checkThinWall(page);

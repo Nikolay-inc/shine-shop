@@ -3,7 +3,8 @@
 import {
   COLLECTIONS, HELPERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
   TOOL_MAX_LEVEL,
-  layerRate, rarityById, totalHelperRate, offlineCap, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
+  FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, furnitureCost, hallFurniture, hallOpen, hallProgress, tierOf, helperIncome,
+  layerRate, rarityById, offlineCap, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
 import { Modal, type ModalButton } from './modal';
@@ -32,12 +33,18 @@ export interface UiActions {
   thumbsVersion(): number;
   /** Album card tapped: the restored item in a window, turning (4.2). */
   viewItem(itemId: string): void;
+  /** The shop (6.1): swipe to another hall (index), tap on a piece of furniture. */
+  shopHall(i: number): void;
+  openFurniture(id: string): void;
 }
 
 type SheetKind = 'shop' | 'helpers';
 export type TabId = 'workshop' | 'store' | 'collection' | 'profile';
 export const TABS: readonly TabId[] = ['workshop', 'store', 'collection', 'profile'];
 const TAB_ICON: Record<TabId, string> = { workshop: ICONS.workshop, store: ICONS.store, collection: ICONS.album, profile: ICONS.profile };
+
+const CHEVRON_L = '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M30 10L16 24l14 14" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const CHEVRON_R = '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 10l14 14-14 14" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 
@@ -108,6 +115,16 @@ export class Ui {
           <button data-sheet="shop">${ICONS.shop}<span>${t('nav.shop')}</span></button>
           <button data-sheet="helpers">${ICONS.helper}<span>${t('nav.helpers')}</span></button>
         </nav>
+        <section id="store" class="hidden" aria-labelledby="store-name">
+          <div id="store-bar">
+            <button class="icon-btn" id="store-prev" aria-label="${t('store.prev')}">${CHEVRON_L}</button>
+            <div class="store-head"><h2 id="store-name"></h2><div id="store-progress"></div></div>
+            <button class="icon-btn" id="store-next" aria-label="${t('store.next')}">${CHEVRON_R}</button>
+          </div>
+          <div id="store-tags"></div>
+          <div id="store-lock" class="hidden"><div class="lock-card"><span class="ico">${ICONS.lock}</span><p id="store-lock-text"></p><small id="store-lock-left"></small></div></div>
+          <p id="store-hint"></p>
+        </section>
         <section id="screen" class="hidden" aria-labelledby="screen-title">
           <div class="screen-panel"><h2 id="screen-title"></h2><div id="screen-body"></div></div>
         </section>
@@ -162,6 +179,12 @@ export class Ui {
     this.root.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.addEventListener('click', () => this.setTab(b.dataset.tab as TabId)));
     $('#screen-body', this.root).addEventListener('click', (e) => this.onSheetClick(e));
     $('#helper-widget', this.root).addEventListener('click', () => this.openSheet('helpers'));
+    $('#store-prev', this.root).addEventListener('click', () => this.a.shopHall(this.storeHall - 1));
+    $('#store-next', this.root).addEventListener('click', () => this.a.shopHall(this.storeHall + 1));
+    $('#store-tags', this.root).addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-furn]');
+      if (b) this.a.openFurniture(b.dataset.furn!);
+    });
     $('#sheet-close', this.root).addEventListener('click', () => this.closeSheet());
     $('#sheet-backdrop', this.root).addEventListener('click', () => this.closeSheet());
     this.root.querySelectorAll<HTMLButtonElement>('#nav button').forEach((b) => b.addEventListener('click', () => this.openSheet(b.dataset.sheet as SheetKind)));
@@ -231,7 +254,7 @@ export class Ui {
     this.coinsShown = s.economy.coins;
     this.el.coins.textContent = fmt(s.economy.coins);
     this.el.shine.textContent = fmt(s.economy.shine);
-    const rate = totalHelperRate(s.helpers);
+    const rate = helperIncome(s);
     const rateText = rate > 0 ? t('hud.rate', { rate: fmtRate(rate) }) : '';
     this.el.rate.textContent = rateText;
     if (rate > 0) this.el.hwSub.textContent = rateText;
@@ -620,8 +643,10 @@ export class Ui {
     this.tab = tab;
     $('#hud', this.root).classList.toggle('away', tab !== 'workshop');
     this.root.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
-    $('#screen', this.root).classList.toggle('hidden', tab === 'workshop');
-    if (tab !== 'workshop') {
+    $('#screen', this.root).classList.toggle('hidden', tab === 'workshop' || tab === 'store');
+    $('#store', this.root).classList.toggle('hidden', tab !== 'store');
+    if (tab === 'store') this.renderStore(true);
+    else if (tab !== 'workshop') {
       $('#screen', this.root).dataset.screen = tab;
       this.renderScreen(true);
       if (changed) $('#screen-body', this.root).scrollTop = 0;
@@ -637,12 +662,109 @@ export class Ui {
     this.screenStamp = stamp;
     $('#screen-title', this.root).textContent = t(`tab.${tab}`);
     $('#screen-body', this.root).innerHTML =
-      tab === 'collection' ? this.albumHtml(s) : tab === 'profile' ? this.profileHtml() : tab === 'store' ? this.storeHtml() : '';
+      tab === 'collection' ? this.albumHtml(s) : tab === 'profile' ? this.profileHtml() : '';
   }
 
-  /** Antique store: a placeholder until stage 5 (halls, furniture, orders). */
-  private storeHtml(): string {
-    return `<div class="stub"><div class="stub-ico">${ICONS.store}</div><p>${t('store.soon')}</p></div>`;
+  // ---------- the shop (6.1) ----------
+
+  /** Hall shown in the shop (index in HALLS); the game sets it when the camera snaps to a hall. */
+  storeHall = 0;
+  private storeStamp = '';
+  private tagEls = new Map<string, HTMLButtonElement>();
+
+  /** The shop overlay: hall name and progress, arrows, a tag over each piece, the lock of a closed hall. */
+  renderStore(force = false) {
+    if (this.tab !== 'store') return;
+    const s = this.getState();
+    const hall = HALLS[this.storeHall];
+    const open = hallOpen(hall.id, s.restored);
+    const can = hallFurniture(hall.id).map((f) => {
+      const tier = tierOf(s.furniture, f.id);
+      if (!open || tier >= FURNITURE_MAX_TIER) return 0;
+      const c = furnitureCost(f.id, tier + 1);
+      return s.economy.shine >= c.shine && s.economy.coins >= c.coins ? 1 : 0;
+    });
+    const stamp = JSON.stringify([this.storeHall, open, s.furniture, can]);
+    if (!force && stamp === this.storeStamp) return;
+    this.storeStamp = stamp;
+    const p = hallProgress(s.furniture, hall.id);
+    $('#store-name', this.root).textContent = tk(`hall.${hall.id}`);
+    $('#store-progress', this.root).textContent = open ? t('store.progress', { have: p.restored, total: p.total }) : '';
+    ($('#store-prev', this.root) as HTMLButtonElement).disabled = this.storeHall === 0;
+    ($('#store-next', this.root) as HTMLButtonElement).disabled = this.storeHall === HALLS.length - 1;
+    $('#store-lock', this.root).classList.toggle('hidden', open);
+    if (!open) {
+      $('#store-lock-text', this.root).textContent = t('store.locked', { n: hall.unlockAt });
+      $('#store-lock-left', this.root).textContent = t('store.locked_left', { n: hall.unlockAt - s.restored });
+    }
+    $('#store-hint', this.root).textContent = open && p.restored === 0 ? t('store.hint') : '';
+    const box = $('#store-tags', this.root);
+    box.classList.toggle('hidden', !open);
+    box.innerHTML = hallFurniture(hall.id)
+      .map((f, i) => {
+        const tier = tierOf(s.furniture, f.id);
+        const dots = [1, 2, 3].map((k) => `<i class="${k <= tier ? 'on' : ''}"></i>`).join('');
+        return `<button class="furn-tag${can[i] ? ' can' : ''}${tier >= FURNITURE_MAX_TIER ? ' max' : ''}" data-furn="${f.id}" aria-label="${tk(`furniture.${f.id}`)}: ${tk(`tier.${tier}`)}">${tier === 0 ? `<span class="ico">${ICONS.sparkle}</span>` : ''}<span class="dots">${dots}</span></button>`;
+      })
+      .join('');
+    this.tagEls.clear();
+    box.querySelectorAll<HTMLButtonElement>('.furn-tag').forEach((b) => this.tagEls.set(b.dataset.furn!, b));
+  }
+
+  /** Moves the tags over their pieces (canvas px), hides them while the camera moves between halls. */
+  placeStoreTags(anchors: { id: string; x: number; y: number }[], moving: boolean) {
+    const box = $('#store-tags', this.root);
+    box.classList.toggle('moving', moving);
+    for (const a of anchors) {
+      const el = this.tagEls.get(a.id);
+      if (el) el.style.transform = `translate(${Math.round(a.x)}px, ${Math.round(a.y)}px) translate(-50%, -100%)`;
+    }
+  }
+
+  /**
+   * The furniture window (after showBuilding in Glowtrail): picture now → next tier, name, the bonus «было → станет»,
+   * a button with the price, or «Не хватает N» and where to earn. Resolves 'buy', 'go' (to the workshop) or null.
+   */
+  async showFurniture(id: string, pics: { now: string; next: string | null }): Promise<'buy' | 'go' | null> {
+    const s = this.getState();
+    const f = furnitureById(id)!;
+    const tier = tierOf(s.furniture, id);
+    const max = tier >= FURNITURE_MAX_TIER;
+    const val = (tr: number) => (tr > 0 ? t(`bonus_value.${f.bonus}` as 'bonus_value.toolPct', { n: bonusAt(id, tr) }) : '—');
+    const image = `<div class="furn-pics"><img src="${pics.now}" alt=""/>${pics.next ? `<span class="arrow">→</span><img src="${pics.next}" alt=""/>` : ''}</div>`;
+    const bonus = `<div class="furn-bonus"><span class="bn">${tk(`bonus_name.${f.bonus}`)}</span><span class="bv">${max ? `<b>${val(tier)}</b>` : `${val(tier)} → <b>${val(tier + 1)}</b>`}</span></div>`;
+    const buttons: ModalButton[] = [];
+    let body = bonus;
+    if (max) {
+      body += `<p class="modal-text">${t('furn.max')}</p>`;
+    } else {
+      const c = furnitureCost(id, tier + 1);
+      const shineShort = Math.max(0, c.shine - s.economy.shine);
+      const coinShort = Math.max(0, c.coins - s.economy.coins);
+      const price =
+        `<span class="nobr"><span class="ico">${ICONS.shine}</span>${fmt(c.shine)}</span>` +
+        (c.coins ? ` <span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(c.coins)}</span>` : '');
+      if (shineShort || coinShort) {
+        const short = [shineShort ? `<span class="nobr"><span class="ico">${ICONS.shine}</span>${fmt(shineShort)}</span>` : '', coinShort ? `<span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(coinShort)}</span>` : '']
+          .filter(Boolean)
+          .join(' ');
+        body += `<div class="furn-short" role="status">${t('furn.short', { amount: short })}</div>
+          <div class="furn-where"><h3>${t('furn.where')}</h3>${shineShort ? `<p>${t('furn.where_shine')}</p>` : ''}${coinShort ? `<p>${t('furn.where_coins')}</p>` : ''}</div>`;
+        buttons.push({ id: 'furn-buy', kind: 'plain', html: `${t(`furn_action.${tier + 1}` as 'furn_action.1')} ${price}`, disabled: true });
+        buttons.push({ id: 'furn-go', kind: 'primary', big: true, html: t('furn.where_go') });
+      } else {
+        buttons.push({ id: 'furn-buy', kind: 'primary', big: true, html: `${t(`furn_action.${tier + 1}` as 'furn_action.1')} ${price}` });
+      }
+    }
+    const r = await this.modal.open({
+      cls: 'furniture',
+      image,
+      title: tk(`furniture.${id}`),
+      subtitle: max ? tk(`tier.${tier}`) : `${tk(`tier.${tier}`)} → ${tk(`tier.${tier + 1}`)}`,
+      body,
+      buttons: buttons.length ? buttons : [{ id: 'furn-ok', kind: 'primary', big: true, html: t('intro.ok') }],
+    });
+    return r === 'furn-buy' ? 'buy' : r === 'furn-go' ? 'go' : null;
   }
 
   /** Profile: name / language / volume come in later steps; statistics moved here from the header. */

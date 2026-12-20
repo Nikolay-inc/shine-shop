@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  startNextItem, tickHelpers, activeTool, upgradeTool, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  startNextItem, tickHelpers, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
@@ -21,6 +21,7 @@ import { IntroPreview } from './introCard';
 import { ItemFactory } from './items';
 import { ThumbStore, thumbFrom } from './thumbs';
 import { ItemViewer } from './viewer';
+import { ShopScene, type ShopAnchor } from './shopScene';
 import { Stage, startViewDir } from './stage';
 
 type Phase = 'loading' | 'clean' | 'finishing' | 'choose' | 'polish' | 'sold';
@@ -169,6 +170,7 @@ export class Game {
       const r = this.root.getBoundingClientRect();
       this.stage.resize(r.width, r.height);
       this.fx.resize(r.width, r.height);
+      this.resizeShop();
       this.updateHudZones();
     };
     new ResizeObserver(resize).observe(this.root);
@@ -861,7 +863,10 @@ export class Game {
       dull: this.item?.uniforms.uDull.value ?? 0,
       puttyStroke: this.puttyStroke,
       /** WebGL frames drawn so far (stays still while another tab is in front). */
-      renders: this.stage.renderer.info.render.frame,
+      renders: this.stage.renders,
+      shopRenders: this.shop?.renders ?? 0,
+      shopHall: this.shop?.hall ?? 0,
+      shopTags: this.shop ? this.shop.anchors().map((a) => ({ ...a })) : [],
     };
   }
 
@@ -931,6 +936,150 @@ export class Game {
     void thumbFrom(after)
       .then((blob) => blob && this.thumbs.put(id, rank, blob))
       .catch((e) => console.warn('album picture failed', e));
+  }
+
+  // ---------- the shop (6.1) ----------
+
+  private tab: TabId = 'workshop';
+  private shop: ShopScene | null = null;
+  private shopAnchors: ShopAnchor[] = [];
+  private shopRefresh = 0;
+  private shopPics = new Map<string, string>();
+  private shopPtr: { id: number; x: number; y: number; dx: number; drag: boolean; canvas: boolean } | null = null;
+
+  /** The diorama is built on the first visit to the shop (nothing of it loads with the workshop). */
+  private openShop() {
+    if (!this.shop) {
+      this.shop = new ShopScene();
+      // on the whole game, not the canvas: a swipe may start on a furniture tag
+      this.root.addEventListener('pointerdown', this.shopDown);
+      this.root.addEventListener('pointermove', this.shopMove);
+      this.root.addEventListener('pointerup', this.shopUp);
+      this.root.addEventListener('pointercancel', this.shopCancel);
+      // a swipe that started on a tag must not also open its window
+      this.root.addEventListener('click', (e) => {
+        if (!this.shopSwiped) return;
+        this.shopSwiped = false;
+        e.stopPropagation();
+        e.preventDefault();
+      }, true);
+    }
+    this.shop.sync(this.state.furniture, this.state.restored);
+    this.ui.storeHall = this.shop.hall;
+    this.ui.renderStore(true);
+    this.resizeShop();
+  }
+
+  /** Room framing between the header with the hall bar and the tabs. */
+  private resizeShop() {
+    if (!this.shop) return;
+    const r = this.root.getBoundingClientRect();
+    const bar = this.root.querySelector('#store-bar')?.getBoundingClientRect();
+    const tabs = this.root.querySelector('#tabs')?.getBoundingClientRect();
+    const top = bar && bar.height ? bar.bottom - r.top + 34 : 150;
+    const bottom = tabs && tabs.height ? r.bottom - tabs.top + 40 : 120;
+    this.shop.resize(r.width, r.height, top, bottom);
+  }
+
+  private shopFrame(dt: number) {
+    const shop = this.shop!;
+    shop.update(dt);
+    this.shopRefresh -= dt;
+    if (this.shopRefresh <= 0) {
+      // tiers and «по карману» marks follow the currencies a few times a second, not every frame
+      this.shopRefresh = 0.4;
+      shop.sync(this.state.furniture, this.state.restored);
+      this.ui.renderStore();
+    }
+    if (!this.stage.contextLost) shop.render(this.stage.renderer, this.stage.scene.environment);
+    this.ui.placeStoreTags(shop.anchors(this.shopAnchors), shop.moving || !!this.shopPtr?.drag);
+  }
+
+  private shopLocal(e: PointerEvent) {
+    const r = this.stage.renderer.domElement.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  private shopSwiped = false;
+
+  private shopDown = (e: PointerEvent) => {
+    if (this.tab !== 'store' || this.ui.modalOpen || this.shopPtr) return;
+    // the hall bar, the tabs, the header, a closed hall's card and windows keep their own taps
+    if ((e.target as HTMLElement).closest?.('#store-bar, #tabs, header, #topbar, .lock-card, #modal, #sheet, #toasts')) return;
+    const p = this.shopLocal(e);
+    this.shopSwiped = false;
+    this.shopPtr = { id: e.pointerId, x: p.x, y: p.y, dx: 0, drag: false, canvas: e.target === this.stage.renderer.domElement };
+  };
+
+  private shopMove = (e: PointerEvent) => {
+    const s = this.shopPtr;
+    if (!s || s.id !== e.pointerId || !this.shop) return;
+    const p = this.shopLocal(e);
+    s.dx = p.x - s.x;
+    if (!s.drag && Math.abs(s.dx) > 10) s.drag = true;
+    if (s.drag) this.shop.dragBy(s.dx);
+  };
+
+  private shopUp = (e: PointerEvent) => {
+    const s = this.shopPtr;
+    if (!s || s.id !== e.pointerId || !this.shop) return;
+    this.shopPtr = null;
+    if (s.drag) {
+      this.shopSwiped = true;
+      setTimeout(() => (this.shopSwiped = false), 0);
+      this.ui.storeHall = this.shop.release(s.dx);
+      this.ui.renderStore(true);
+      return;
+    }
+    if (!s.canvas) return; // a tag: its own click opens the window
+    const id = this.shop.pick(s.x, s.y);
+    if (id) void this.openFurniture(id);
+  };
+
+  private shopCancel = () => {
+    if (this.shopPtr?.drag) this.ui.storeHall = this.shop!.release(0);
+    this.shopPtr = null;
+  };
+
+  private furniturePic(id: string, tier: number): string {
+    const key = `${id}:${tier}`;
+    let pic = this.shopPics.get(key);
+    if (!pic) {
+      pic = this.shop!.picture(this.stage.renderer, this.stage.scene.environment, id, tier);
+      this.shopPics.set(key, pic);
+    }
+    return pic;
+  }
+
+  /** The furniture window; buying raises the tier (shine, and coins for «Работа мастера»). */
+  async openFurniture(id: string) {
+    const f = furnitureById(id);
+    if (!f || !this.shop || this.ui.modalOpen) return;
+    if (!hallOpen(f.hall, this.state.restored)) return;
+    const tier = tierOf(this.state.furniture, id);
+    const pics = { now: this.furniturePic(id, tier), next: tier < FURNITURE_MAX_TIER ? this.furniturePic(id, tier + 1) : null };
+    this.sound.click();
+    const r = await this.ui.showFurniture(id, pics);
+    if (r === 'go') {
+      this.ui.setTab('workshop');
+      return;
+    }
+    if (r !== 'buy') return;
+    const res = upgradeFurniture(this.state, id);
+    if (!res.ok) return;
+    this.logEvent('spend_shine', { amount: res.cost.shine, what: `furniture:${id}` });
+    this.logEvent('furniture_up', { id, tier: res.tier, shine: res.cost.shine, coins: res.cost.coins });
+    this.shop.sync(this.state.furniture, this.state.restored);
+    this.sound.chime(res.tier >= FURNITURE_MAX_TIER);
+    this.ui.toast(t('toast.furniture', { name: tk(`furniture.${id}`), tier: tk(`tier.${res.tier}`) }));
+    this.ui.refresh();
+    this.ui.renderStore(true);
+    this.save();
+  }
+
+  /** All furniture ids (i18n-check opens every window). */
+  debugFurnitureIds(): string[] {
+    return FURNITURE.map((f) => f.id);
   }
 
   /** Pays shine for `what` (the shop, stage 6): spend_shine in the log. False if there is not enough. */
@@ -1166,7 +1315,15 @@ export class Game {
       thumb: (id: string) => this.thumbs.get(id),
       thumbsVersion: () => this.thumbs.version,
       viewItem: (id: string) => void this.viewItem(id),
+      shopHall: (i: number) => {
+        if (!this.shop) return;
+        this.ui.storeHall = this.shop.goTo(i);
+        this.ui.renderStore(true);
+      },
+      openFurniture: (id: string) => void this.openFurniture(id),
       tabChanged: (tab: TabId) => {
+        this.tab = tab;
+        if (tab === 'store') this.openShop();
         this.away = tab !== 'workshop';
         if (this.away) {
           this.input.cancel();
@@ -1186,7 +1343,7 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],
@@ -1206,7 +1363,7 @@ export class Game {
       [t('stats.shine_items'), fmtNum(s.stats.shineFromItems)],
       [t('stats.shine_collections'), fmtNum(s.stats.shineFromCollections)],
       [t('stats.shine_spent'), fmtNum(s.stats.shineSpent)],
-      [t('stats.helper_income'), t('stats.per_sec', { rate: fmtDec(totalHelperRate(s.helpers)) })],
+      [t('stats.helper_income'), t('stats.per_sec', { rate: fmtDec(helperIncome(s)) })],
       [t('stats.tools'), s.toolsOwned.map((id) => tk(`tool.${id}`)).join(', ')],
       ['FPS', `${Math.round(this.fps)} (pixel ratio ${this.stage.renderer.getPixelRatio()})`],
     ];
@@ -1392,10 +1549,11 @@ export class Game {
     }
 
     if (this.away) {
-      // another tab: the WebGL context and the item stay as they are, only rendering pauses; helpers keep earning
-      // (credit above) and the coin counter in the header stays live
+      // another tab: the WebGL context and the item stay as they are, the workshop is not drawn; helpers keep earning
+      // (credit above) and the coin counter in the header stays live. The shop tab draws its diorama instead.
       this.qWin.hidden = true;
       this.ui.refreshCoins();
+      if (this.tab === 'store' && this.shop) this.shopFrame(dt);
       this.tickSave(dt);
       return;
     }

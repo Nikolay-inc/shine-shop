@@ -37,11 +37,17 @@ export function itemShine(rarity: RarityId, o: { isNew?: boolean; golden?: boole
 export const collectionShine = (_id: CollectionId): number => COLLECTION_SHINE;
 
 /** Rarity from a uniform random number in [0,1). */
-export function rollRarity(r: number): RarityId {
-  let acc = 0;
-  for (const rar of RARITIES) {
-    acc += rar.chance;
-    if (r < acc) return rar.id;
+/** Rarity for a random number 0..1; `rarePct` (shop furniture, 6.1) raises the chances of the rarer ones (relative). */
+export function rollRarity(r: number, rarePct = 0): RarityId {
+  const k = 1 + Math.max(0, rarePct) / 100;
+  // the first rarity (common) gives up what the rarer ones gain; with no bonus — the same draws as before
+  let rarer = 0;
+  for (let i = 1; i < RARITIES.length; i++) rarer += RARITIES[i].chance;
+  let acc = Math.max(0, 1 - rarer * k);
+  if (r < acc) return RARITIES[0].id;
+  for (let i = 1; i < RARITIES.length; i++) {
+    acc += RARITIES[i].chance * k;
+    if (r < acc) return RARITIES[i].id;
   }
   return RARITIES[RARITIES.length - 1].id;
 }
@@ -189,9 +195,9 @@ export function offlineCapSeconds(workshopFurniture: number): number {
  * Coins earned while away: helper rate × time, time capped (2 h unless the workshop raises it). Only the time
  * counts — not frames or fps (step 1.2): the same as tickHelpers pays over that time.
  */
-export function offlineEarnings(levels: Record<string, number>, secondsAway: number, cap = OFFLINE_CAP_SECONDS): number {
+export function offlineEarnings(levels: Record<string, number>, secondsAway: number, cap = OFFLINE_CAP_SECONDS, mul = 1): number {
   const t = Math.max(0, Math.min(secondsAway, cap));
-  return Math.floor(totalHelperRate(levels) * t);
+  return Math.floor(totalHelperRate(levels) * mul * t);
 }
 
 /** Items the helpers restored while away: one per finished work cycle of each helper, over the capped time. */

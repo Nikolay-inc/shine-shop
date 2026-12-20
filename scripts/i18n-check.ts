@@ -175,6 +175,43 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     await openTab(page, tab);
     out.push(...(await audit(page, `${lang} ${tab}`)));
   }
+  // 6.1: the shop — every hall (a closed one shows its lock), every furniture window at the widest price («Работа
+  // мастера»: shine and coins) and short of both currencies
+  await page.evaluate(() => {
+    const s = (window as any).__shine.state;
+    s.restored = 30;
+  });
+  await openTab(page, 'store');
+  for (let i = 0; i < 3; i++) {
+    await sleep(1200 * T);
+    out.push(...(await audit(page, `${lang} shop hall ${i}`)));
+    await page.click('#store-next').catch(() => {});
+  }
+  const furniture = await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.state.restored = 70;
+    for (const id of g.debugFurnitureIds()) g.state.furniture[id] = 2;
+    return g.debugFurnitureIds() as string[];
+  });
+  for (const [k, id] of furniture.entries()) {
+    const short = k % 6 === 0;
+    await page.evaluate((short) => {
+      const e = (window as any).__shine.state.economy;
+      e.shine = short ? 0 : 1e6;
+      e.coins = short ? 0 : 1e9;
+    }, short);
+    await page.evaluate((id) => void (window as any).__shine.openFurniture(id), id);
+    await page.waitForSelector('.modal-card.furniture', { visible: true, timeout: 10_000 * T });
+    await sleep(250);
+    out.push(...(await audit(page, `${lang} furniture ${id}${short ? ' (short)' : ''}`)));
+    await page.keyboard.press('Escape');
+    await sleep(250);
+  }
+  await page.evaluate(() => {
+    const s = (window as any).__shine.state;
+    s.furniture = {};
+    s.restored = 12;
+  });
   // 4.2: every album tab (collection names, the reward line), the 3D view of a card, the collection reward window
   await openTab(page, 'collection');
   for (const id of await page.$$eval('#screen-body .col-tab', (l) => l.map((e) => (e as HTMLElement).dataset.id!))) {
