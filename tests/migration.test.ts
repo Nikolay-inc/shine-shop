@@ -40,8 +40,11 @@ describe('save v1 → v2 migration (real v1 saves)', () => {
       expect(data.events).toEqual(v1.events);
       const s = data.state;
       expect(s.economy).toEqual({ coins: s1.coins, shine: 0 });
-      for (const k of ['restored', 'toolsOwned', 'tool', 'skinsOwned', 'skin', 'helpers', 'helperProgress', 'album', 'bag', 'rng', 'current', 'recent', 'session', 'pendingOffline'])
+      for (const k of ['restored', 'toolsOwned', 'tool', 'skinsOwned', 'skin', 'album', 'bag', 'rng', 'current', 'recent', 'session', 'pendingOffline'])
         expect(s[k as keyof typeof s], k).toEqual(s1[k]);
+      // helpers added in 5.2 start at level 0; the bought ones keep their level and cycle
+      for (const k of ['helpers', 'helperProgress'] as const) expect(s[k], k).toEqual({ bath: 0, blaster: 0, ...(s1[k] as object) });
+      expect(s.toolLevels).toEqual({});
       // stats: every v1 counter kept; counters added later start at 0
       expect(s.stats).toEqual({ ...(s1.stats as object), polished: 0, coinsFromCollections: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineSpent: 0 });
       expect(s.collections).toEqual([]);

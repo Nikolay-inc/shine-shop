@@ -23,10 +23,11 @@ interface Purchase {
   t: number;
   what: string;
   cost: number;
-  kind: 'tool' | 'helper';
+  kind: Upgrade['kind'];
 }
 
-const label = (u: Upgrade) => (u.kind === 'helper' && u.level > 1 ? `${name('helper', u.id)} ур.${u.level}` : name(u.kind, u.id));
+const label = (u: Upgrade) =>
+  u.kind === 'tool' ? name('tool', u.id) : u.kind === 'level' || u.level > 1 ? `${name(u.kind === 'level' ? 'tool' : 'helper', u.id)} ур.${u.level}` : name('helper', u.id);
 
 export interface Card {
   t: number;

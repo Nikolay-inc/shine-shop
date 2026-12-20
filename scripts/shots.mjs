@@ -196,7 +196,7 @@ async function checkSheetsAndQuality(page) {
   // ~20 coins/s from helpers, starting with nothing affordable
   await page.evaluate(() => {
     const s = window.__shine.state;
-    s.helpers.polisher = 6;
+    s.helpers.polisher = 9;
     s.economy.coins = 0;
   });
   await page.click('[data-sheet="shop"]');
@@ -782,6 +782,92 @@ async function checkShine(page, tag, startShine, fin, finShine) {
   await sleep(400);
 }
 
+/**
+ * 5.2: four helpers and tool levels. The widget shows the helper that earns the most (not the last one bought) and
+ * draws its own scene; a tap opens the sheet with all four. "Upgrade" in the shop raises the newest tool one level,
+ * logs upgrade_tool and makes the brush stronger; older tools have no button.
+ */
+async function checkHelpersAndLevels(page, tag) {
+  const saved = await page.evaluate(() => {
+    const g = window.__shine;
+    const keep = { helpers: { ...g.state.helpers }, toolsOwned: [...g.state.toolsOwned], tool: g.state.tool, toolLevels: { ...g.state.toolLevels }, coins: g.state.economy.coins };
+    g.state.helpers = { bench: 12, bath: 1, polisher: 0, blaster: 0 };
+    g.ui.refresh();
+    return keep;
+  });
+  const sceneOf = (helpers) => page.evaluate(async (h) => {
+    const g = window.__shine;
+    Object.assign(g.state.helpers, h);
+    g.ui.refresh();
+    await new Promise((r) => setTimeout(r, 400));
+    const w = document.querySelector('#helper-widget');
+    const c = w.querySelector('canvas');
+    const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let ink = 0;
+    for (let i = 3; i < px.length; i += 4) if (px[i] > 0) ink++;
+    // a hash of the picture: different helpers draw different scenes
+    let hash = 0;
+    for (let i = 0; i < px.length; i += 97) hash = (hash * 31 + px[i]) | 0;
+    return { id: w.dataset.helper, title: w.querySelector('#hw-title').textContent, ink, hash };
+  }, helpers);
+  // a top-level bench earns more than a fresh bath → the bench is shown
+  const a = await sceneOf({});
+  if (a.id !== 'bench' || !a.title.includes('Верстак')) failures.push(`[${tag}] widget: bench 12 vs bath 1 shows ${a.id} «${a.title}»`);
+  const scenes = new Set();
+  for (const [id, h] of [['bench', { bench: 1, bath: 0, polisher: 0, blaster: 0 }], ['bath', { bath: 5 }], ['polisher', { polisher: 5 }], ['blaster', { blaster: 5 }]]) {
+    const r = await sceneOf(h);
+    if (r.id !== id) failures.push(`[${tag}] widget shows ${r.id}, expected the strongest — ${id}`);
+    if (r.ink < 500) failures.push(`[${tag}] widget scene of ${id} is empty (${r.ink} px)`);
+    scenes.add(r.hash);
+  }
+  if (scenes.size < 4) failures.push(`[${tag}] helper scenes look alike (${scenes.size} different of 4)`);
+  await page.click('#helper-widget');
+  await sleep(400);
+  const cards = await page.$$eval('#sheet-body .helper-ico', (els) => els.map((e) => [...e.classList].find((c) => c !== 'card-ico' && c !== 'helper-ico')));
+  if (cards.join() !== 'bench,bath,polisher,blaster') failures.push(`[${tag}] helpers sheet from the widget: ${cards.join()}`);
+  await page.click('#sheet-close');
+  await sleep(300);
+
+  // tool levels: brush is the newest → one "Upgrade" button, on the brush card
+  await page.evaluate(() => {
+    const g = window.__shine;
+    g.state.toolsOwned = ['sponge', 'brush'];
+    g.state.tool = 'brush';
+    g.state.toolLevels = {};
+    g.state.economy.coins = 100000;
+    g.ui.refresh();
+  });
+  await page.click('[data-sheet="shop"]');
+  await sleep(300);
+  const ups = await page.$$eval('#sheet-body [data-action="upgrade-tool"]', (els) => els.map((e) => e.dataset.id));
+  if (ups.join() !== 'brush') failures.push(`[${tag}] upgrade buttons: ${ups.join() || 'none'}, expected only the brush`);
+  // two taps on the button (the sheet re-renders with the new level and price under the finger each time)
+  const lv = await page.evaluate(async () => {
+    const g = window.__shine;
+    const n0 = g.log.count('upgrade_tool');
+    const tap = async () => {
+      document.querySelector('#sheet-body [data-action="upgrade-tool"]').click();
+      await new Promise((r) => setTimeout(r, 300));
+      const card = document.querySelector('#sheet-body [data-action="upgrade-tool"]')?.closest('.card');
+      return { r: g.debugInfo().brushRadius, card: card?.querySelector('.card-main small')?.textContent ?? '' };
+    };
+    const a = await tap();
+    const b = await tap();
+    return { level: g.state.toolLevels.brush, n: g.log.count('upgrade_tool') - n0, a, b };
+  });
+  if (lv.level !== 3 || lv.n !== 2) failures.push(`[${tag}] upgrade: level ${lv.level}, upgrade_tool +${lv.n} (expected 3 and +2)`);
+  if (!(lv.b.r > lv.a.r)) failures.push(`[${tag}] upgrade did not grow the brush (${lv.a.r} → ${lv.b.r})`);
+  if (!lv.a.card.includes('Уровень 2/5') || !lv.b.card.includes('Уровень 3/5')) failures.push(`[${tag}] brush card after upgrades: «${lv.a.card}» / «${lv.b.card}»`);
+  await page.click('#sheet-close');
+  await sleep(300);
+  await page.evaluate((k) => {
+    const g = window.__shine;
+    Object.assign(g.state, { helpers: k.helpers, toolsOwned: k.toolsOwned, tool: k.tool, toolLevels: k.toolLevels });
+    g.state.economy.coins = k.coins;
+    g.ui.refresh();
+  }, saved);
+}
+
 /** Б8, Б10, Б11, Б12: shop/helpers cards wrap by words, goals are not cut, album "next" = goal, one new-card notice. */
 async function checkTexts(page, tag, safe = false) {
   const hudBad = await brokenText(page, '#helper-widget b, #helper-widget small, #item-info .item-line');
@@ -1098,7 +1184,7 @@ async function checkV1Save(browser) {
       };
     });
     if (got.version !== 2) failures.push(`[v1 save] not migrated to v2 (version ${got.version})`);
-    if (got.coins < want.coins || got.restored !== want.restored || JSON.stringify(got.helpers) !== JSON.stringify(want.helpers) || JSON.stringify(got.tools) !== JSON.stringify(want.toolsOwned))
+    if (got.coins < want.coins || got.restored !== want.restored || Object.entries(want.helpers).some(([k, v]) => got.helpers[k] !== v) || JSON.stringify(got.tools) !== JSON.stringify(want.toolsOwned))
       failures.push(`[v1 save] progress lost: ${JSON.stringify(got)} vs coins ${want.coins}, restored ${want.restored}`);
     if (!got.muted) failures.push('[v1 save] sound was off in v1 but is on after the migration');
     if (got.hint) failures.push('[v1 save] the hand hint shows again for a player who has seen it');
@@ -1240,7 +1326,8 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     }
     step('items cleaned', true); await checkTimeAndSessions(page);
     step('time/sessions checked'); await checkSheetsAndQuality(page);
-    step('sheets/quality checked', true); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkIntroCards(page, tag, false);
+    step('sheets/quality checked', true); await checkHelpersAndLevels(page, tag);
+    step('helpers/levels checked'); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkIntroCards(page, tag, false);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step(`widget overlap checked (${report.itemsCheckedForOverlap} items)`, true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked'); await checkThinWall(page);

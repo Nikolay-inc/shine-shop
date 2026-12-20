@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  startNextItem, tickHelpers, toolById, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  startNextItem, tickHelpers, activeTool, upgradeTool, totalHelperRate, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
@@ -224,7 +224,7 @@ export class Game {
 
   /** Refreshes the cached tool / item / skin used on every brush dab. */
   private syncCaches() {
-    this.curTool = toolById(this.state.tool);
+    this.curTool = activeTool(this.state);
     if (this.state.current) this.curDef = itemById(this.state.current.itemId);
     this.skinColor = SKINS.find((k) => k.id === this.state.skin)!.color;
     // cracks count only once the putty brush is bought (before that they never block the item)
@@ -832,6 +832,8 @@ export class Game {
       x: c.x,
       y: c.y,
       r: c.r,
+      // the tool in hand with its level (5.2)
+      brushRadius: this.curTool.radius,
       sheetRenders: this.ui.sheetRenders,
       phase: this.phase,
       progress: this.cleaner.progress,
@@ -1125,6 +1127,16 @@ export class Game {
         this.ui.refresh();
         this.save();
       },
+      upgradeTool: (id: string) => {
+        const r = upgradeTool(this.state, id);
+        if (!r.ok) return;
+        this.logEvent('upgrade_tool', { tool: id, level: r.level!, cost: r.cost });
+        this.syncCaches();
+        this.sound.coin(3);
+        this.ui.toast(t('toast.tool_level', { tool: tk(`tool.${id}`), level: r.level! }));
+        this.ui.refresh();
+        this.save();
+      },
       buyHelper: (id: string) => {
         const r = buyHelper(this.state, id);
         if (!r.ok) return;
@@ -1173,7 +1185,7 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],

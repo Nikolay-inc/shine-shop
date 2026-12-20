@@ -49,7 +49,8 @@ describe('SaveService', () => {
     kv.setItem(SAVE_KEY, JSON.stringify({ version: 1, playerId: 'p', lastSeen: 1, state: { coins: 5, helpers: { bench: 2 } } }));
     const { data } = new SaveService(kv).load();
     expect(data.state.economy.coins).toBe(5);
-    expect(data.state.helpers).toEqual({ bench: 2, polisher: 0 });
+    expect(data.state.helpers).toEqual({ bench: 2, bath: 0, polisher: 0, blaster: 0 });
+    expect(data.state.toolLevels).toEqual({});
     expect(data.state.toolsOwned).toEqual(['sponge']);
     expect(data.events).toEqual([]);
   });

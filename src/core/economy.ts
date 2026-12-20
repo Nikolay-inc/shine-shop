@@ -1,6 +1,6 @@
 // Pure economy formulas. No Three.js, no DOM.
 import {
-  BASE_CLEAN_SECONDS, COLLECTION_SHINE, GOLDEN_MUL, SHINE_GOLDEN, SHINE_NEW_CARD, SHINE_POLISH_BONUS, HELPERS, ITEMS, LAYERS, COLLECTION_REWARD_SHARE, NO_REPEAT, OFFLINE_CAP_SECONDS, POLISH_FROM, PRELOAD_ITEMS, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
+  BASE_CLEAN_SECONDS, COLLECTION_SHINE, TOOL_LEVEL_GROWTH, TOOL_LEVEL_RADIUS, TOOL_LEVEL_STRENGTH, TOOL_MAX_LEVEL, GOLDEN_MUL, SHINE_GOLDEN, SHINE_NEW_CARD, SHINE_POLISH_BONUS, HELPERS, ITEMS, LAYERS, COLLECTION_REWARD_SHARE, NO_REPEAT, OFFLINE_CAP_SECONDS, POLISH_FROM, PRELOAD_ITEMS, POLISH_MAX_BONUS, PUTTY, PUTTY_FROM, RARITIES, SPECIAL_TOOLS, TOOLS, layerById,
   type CollectionId, type HelperDef, type IntroId, type ItemDef, type LayerDef, type LayerId, type RarityId, type ToolDef,
 } from './config';
 
@@ -44,6 +44,19 @@ export function rollRarity(r: number): RarityId {
     if (r < acc) return rar.id;
   }
   return RARITIES[RARITIES.length - 1].id;
+}
+
+/** The tool at a level (5.2): radius and strength grow with each level; level 1 is the tool as defined. */
+export function leveledTool(tool: ToolDef, level: number): ToolDef {
+  const k = Math.max(0, Math.min(TOOL_MAX_LEVEL, Math.floor(level)) - 1);
+  if (!k || !tool.levelCost) return tool;
+  return { ...tool, radius: tool.radius * (1 + TOOL_LEVEL_RADIUS * k), strength: tool.strength * (1 + TOOL_LEVEL_STRENGTH * k) };
+}
+
+/** Cost to go from `level` to `level + 1`; Infinity at the top level or for a tool without levels. */
+export function toolLevelCost(tool: ToolDef, level: number): number {
+  if (!tool.levelCost || level >= TOOL_MAX_LEVEL || level < 1) return Infinity;
+  return Math.round(tool.levelCost * Math.pow(TOOL_LEVEL_GROWTH, level - 1));
 }
 
 /** Overall cleaning power of a tool (bigger radius and strength = faster). */
@@ -146,6 +159,20 @@ export function helperCost(def: HelperDef, level: number): number {
   if (level >= def.maxLevel) return Infinity;
   if (level === 0) return def.unlockCost;
   return Math.round(def.upgradeBase * Math.pow(def.upgradeGrowth, level - 1));
+}
+
+/** The helper that earns the most now (5.2: the widget shows it); null if none is bought. Ties go to the later one. */
+export function strongestHelper(levels: Record<string, number>): HelperDef | null {
+  let best: HelperDef | null = null;
+  let bestRate = 0;
+  for (const h of HELPERS) {
+    const r = helperRate(h, levels[h.id] ?? 0);
+    if (r > 0 && r >= bestRate) {
+      best = h;
+      bestRate = r;
+    }
+  }
+  return best;
 }
 
 export function totalHelperRate(levels: Record<string, number>): number {

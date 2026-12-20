@@ -96,6 +96,7 @@ function normalize(state: GameState): GameState {
     ...state,
     economy: { coins: num(state.economy?.coins), shine: num(state.economy?.shine) },
     helpers: { ...fresh.helpers, ...state.helpers },
+    toolLevels: { ...(state.toolLevels ?? {}) },
     helperProgress: { ...fresh.helperProgress, ...state.helperProgress },
     stats: { ...fresh.stats, ...state.stats },
     // items removed from the catalog in later builds disappear from the album / queue

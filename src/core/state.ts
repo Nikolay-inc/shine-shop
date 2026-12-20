@@ -2,7 +2,7 @@
 import { COLLECTIONS, GOLDEN_EVERY, HELPERS, ITEMS, OFFLINE_CAP_SECONDS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
 import {
   collectionCoins, collectionItems, collectionShine, itemShine, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
-  canPolish, introItemAt, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
+  canPolish, introItemAt, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
 
@@ -61,6 +61,8 @@ export interface GameState {
   restored: number;
   toolsOwned: string[];
   tool: string;
+  /** Levels of owned tools above 1 (5.2); a missing entry is level 1. */
+  toolLevels: Record<string, number>;
   skinsOwned: string[];
   skin: string;
   helpers: Record<string, number>;
@@ -100,6 +102,7 @@ export function createState(seed: number): GameState {
     restored: 0,
     toolsOwned: [TOOLS[0].id],
     tool: TOOLS[0].id,
+    toolLevels: {},
     skinsOwned: [SKINS[0].id],
     skin: SKINS[0].id,
     helpers: Object.fromEntries(HELPERS.map((h) => [h.id, 0])),
@@ -295,6 +298,36 @@ export function buyTool(s: GameState, id: string): BuyResult {
   s.toolsOwned.push(id);
   if (!special) s.tool = id;
   return { ok: true, cost: t.cost };
+}
+
+/** Level of a tool: 0 if not owned, else 1…TOOL_MAX_LEVEL. */
+export function toolLevel(s: GameState, id: string): number {
+  return s.toolsOwned.includes(id) ? Math.max(1, s.toolLevels[id] ?? 1) : 0;
+}
+
+/** The tool in hand with its level (radius and strength) — what the brush and the sim use. */
+export function activeTool(s: GameState) {
+  return leveledTool(toolById(s.tool), toolLevel(s, s.tool));
+}
+
+/** The newest tool of the chain the player owns — the only one that can go up a level. */
+export function newestTool(s: GameState) {
+  return [...TOOLS].reverse().find((t) => s.toolsOwned.includes(t.id))!;
+}
+
+/**
+ * Next level of the newest owned tool (5.2): the levels fill the time until the next tool, which stays the big step;
+ * older tools keep the level they had. Does not change the tool in hand.
+ */
+export function upgradeTool(s: GameState, id: string): BuyResult & { level?: number } {
+  const lvl = toolLevel(s, id);
+  if (!lvl || newestTool(s).id !== id) return { ok: false, reason: 'locked' };
+  const cost = toolLevelCost(toolById(id), lvl);
+  if (!isFinite(cost)) return { ok: false, reason: 'max' };
+  if (s.economy.coins < cost) return { ok: false, reason: 'coins' };
+  s.economy.coins -= cost;
+  s.toolLevels[id] = lvl + 1;
+  return { ok: true, cost, level: lvl + 1 };
 }
 
 export function buySkin(s: GameState, id: string): BuyResult {

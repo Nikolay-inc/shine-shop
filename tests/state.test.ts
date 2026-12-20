@@ -160,7 +160,7 @@ describe('goals', () => {
     expect(goals(s)[0]).toMatchObject({ kind: 'tool', id: 'washer' });
     s.toolsOwned = ['sponge', 'brush', 'washer', 'laser'];
     s.helpers.bench = 12;
-    expect(goals(s)[0]).toMatchObject({ kind: 'helper', id: 'polisher' });
+    expect(goals(s)[0]).toMatchObject({ kind: 'helper', id: 'bath' });
     s.restored = 5;
     expect(goals(s)[1]).toMatchObject({ kind: 'album', id: nextLockedItem(5)!.id, need: nextLockedItem(5)!.unlockAt });
   });

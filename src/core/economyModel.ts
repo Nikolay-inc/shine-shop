@@ -4,9 +4,9 @@
 // config.ts shows up here. npm run sim-economy prints it; the 2-hour pacing sim (npm run sim) shares playItem and
 // the greedy purchases.
 import { HELPERS, ITEM_OVERHEAD_SECONDS, OFFLINE_WINDOW_SECONDS, POLISH_FROM, POLISH_SECONDS, POLISH_SIM_ITEMS, POLISH_SIM_SHARE, SPECIAL_TOOLS, TOOLS, TURN_SECONDS } from './config';
-import { canPolish, cleanSeconds, helperCost, itemById, specialAvailable, toolById, totalHelperRate } from './economy';
+import { canPolish, cleanSeconds, helperCost, itemById, specialAvailable, toolLevelCost, totalHelperRate } from './economy';
 import {
-  buyHelper, buyTool, collectOffline, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers,
+  activeTool, buyHelper, buyTool, collectOffline, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers,
   type CollectionReward, type GameState,
 } from './state';
 
@@ -80,7 +80,7 @@ export interface ItemPlay {
 export function playItem(s: GameState, style: PlayStyle): ItemPlay {
   const cur = startNextItem(s);
   // cracks take time only once the putty brush is bought (before that they do not count)
-  const clean = (cleanSeconds(itemById(cur.itemId), toolById(s.tool), s.toolsOwned) + ITEM_OVERHEAD_SECONDS + TURN_SECONDS) * style.speed;
+  const clean = (cleanSeconds(itemById(cur.itemId), activeTool(s), s.toolsOwned) + ITEM_OVERHEAD_SECONDS + TURN_SECONDS) * style.speed;
   workHelpers(s, clean);
   const { isNew, collection } = completeItem(s);
   let polishT = 0;
@@ -96,9 +96,10 @@ export function playItem(s: GameState, style: PlayStyle): ItemPlay {
 }
 
 export interface Upgrade {
-  kind: 'tool' | 'helper';
+  /** A new tool, a level of an owned tool (5.2) or a helper level (1 = buying it). */
+  kind: 'tool' | 'level' | 'helper';
   id: string;
-  /** Level after buying (tools: 1). */
+  /** Level after buying (new tools: 1). */
   level: number;
   cost: number;
 }
@@ -112,6 +113,10 @@ export function upgradeOptions(s: GameState): Upgrade[] {
     if (s.toolsOwned.includes(sp.id) || !specialAvailable(sp, s.restored)) continue;
     out.push({ kind: 'tool', id: sp.id, level: 1, cost: sp.cost });
   }
+  const top = newestTool(s);
+  const lvl = toolLevel(s, top.id);
+  const levelCost = toolLevelCost(top, lvl);
+  if (isFinite(levelCost)) out.push({ kind: 'level', id: top.id, level: lvl + 1, cost: levelCost });
   for (const h of HELPERS) {
     const lvl = s.helpers[h.id] ?? 0;
     const cost = helperCost(h, lvl);
@@ -126,7 +131,7 @@ export function buyCheapest(s: GameState): Upgrade[] {
   for (;;) {
     const u = upgradeOptions(s)[0];
     if (!u || u.cost > s.economy.coins) break;
-    const r = u.kind === 'tool' ? buyTool(s, u.id) : buyHelper(s, u.id);
+    const r = u.kind === 'tool' ? buyTool(s, u.id) : u.kind === 'level' ? upgradeTool(s, u.id) : buyHelper(s, u.id);
     if (!r.ok) break;
     out.push(u);
   }
@@ -144,7 +149,7 @@ export interface EconEvent {
   session: number;
   /** Day, 1-based. */
   day: number;
-  kind: 'tool' | 'helper' | 'card' | 'collection';
+  kind: 'tool' | 'level' | 'helper' | 'card' | 'collection';
   id: string;
   level?: number;
   cost?: number;
@@ -222,7 +227,7 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
       coinsOffline: s.stats.coinsOffline,
       shine: s.stats.shineEarned,
       helperRate: totalHelperRate(s.helpers),
-      purchases: events.filter((e) => e.kind === 'tool' || e.kind === 'helper').length,
+      purchases: events.filter((e) => e.kind !== 'card' && e.kind !== 'collection').length,
     });
   }
   const progress = events.filter((e) => e.kind !== 'collection');

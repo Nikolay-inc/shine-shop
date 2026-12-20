@@ -30,12 +30,12 @@ describe('i18n tables (2.2)', () => {
 describe('plurals and numbers', () => {
   it('Russian, Ukrainian and English plural forms', () => {
     setLocale('ru');
-    expect([1, 2, 5, 21].map((n) => t('hud.helpers_count', { n }))).toEqual(['1 помощник', '2 помощника', '5 помощников', '21 помощник']);
+    expect([1, 2, 5, 21].map((n) => t('album.next_in', { n }))).toEqual(['через 1 предмет', 'через 2 предмета', 'через 5 предметов', 'через 21 предмет']);
     expect(t('album.next_in', { n: 3 })).toBe('через 3 предмета');
     setLocale('uk');
-    expect([1, 2, 5].map((n) => t('hud.helpers_count', { n }))).toEqual(['1 помічник', '2 помічники', '5 помічників']);
+    expect([1, 2, 5].map((n) => t('album.next_in', { n }))).toEqual(['через 1 річ', 'через 2 речі', 'через 5 речей']);
     setLocale('en');
-    expect([1, 2].map((n) => t('hud.helpers_count', { n }))).toEqual(['1 helper', '2 helpers']);
+    expect([1, 2].map((n) => t('album.next_in', { n }))).toEqual(['in 1 item', 'in 2 items']);
   });
 
   it('numbers and durations follow the language', () => {

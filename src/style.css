@@ -1073,6 +1073,21 @@ button {
 .helper-ico.polisher {
   color: #4f86ad;
 }
+.helper-ico.bath {
+  color: #4f97a8;
+}
+.helper-ico.blaster {
+  color: #b5602f;
+}
+/* the tool level button sits under "In hand" / "Take" (5.2) */
+.card-act .card-up {
+  margin-top: 6px;
+}
+.tool-max {
+  display: block;
+  margin-top: 6px;
+  text-align: center;
+}
 .card-main {
   /* the description keeps its width: the action column may not squeeze it into a word per line */
   flex: 1 1 auto;

@@ -3,7 +3,7 @@
 // npm run sim-economy             — report for seed 42 (markdown tables for docs/REPORT.md) + summary over many seeds
 // npm run sim-economy -- --check  — exit 1 if a target fails (ECON_TARGETS: first-hour waits, cards by day 14, the wall)
 import {
-  COLLECTIONS, ECON_DAYS, ECON_TARGETS, ITEMS, PLAYER_PROFILES, SPECIAL_TOOLS, TOOLS, HELPERS, checkTargets, simulateEconomy,
+  COLLECTIONS, ECON_DAYS, ECON_TARGETS, ITEMS, PLAYER_PROFILES, SPECIAL_TOOLS, TOOLS, TOOL_MAX_LEVEL, HELPERS, checkTargets, simulateEconomy,
   type EconEvent, type EconRun, type TargetCheck,
 } from '../src/core';
 import { tk } from '../src/i18n';
@@ -26,10 +26,13 @@ console.log(`\nShine Shop — экономика на ${ECON_DAYS} дней (see
 for (const r of runs) {
   const p = PLAYER_PROFILES.find((x) => x.id === r.profile)!;
   const last = r.days[r.days.length - 1];
+  const buys = r.events.filter((e) => e.kind !== 'card' && e.kind !== 'collection');
+  const lastBuy = buys[buys.length - 1];
   console.log(
     `${PNAME[r.profile]} (${p.minutesPerDay} мин в день, ${p.sessions.length} сессии): ${last.items} предметов, карточек ${r.cards}/${ITEMS.length}, ` +
       `блеска ${num(last.shine)}, монет заработано ${num(last.coinsEarned)} (офлайн ${num(last.coinsOffline)}); ` +
-      `пауза в первый час ${mmss(r.firstHourGap)}, самая долгая без нового ${hours(r.wall.seconds)}`,
+      `пауза в первый час ${mmss(r.firstHourGap)}, самая долгая без нового ${hours(r.wall.seconds)}; ` +
+      `покупок ${buys.length}, последняя — ${when(lastBuy)}`,
   );
 }
 
@@ -37,6 +40,7 @@ for (const r of runs) {
 const first = (r: EconRun, f: (e: EconEvent) => boolean) => r.events.find(f);
 const rows: [string, (r: EconRun) => EconEvent | undefined][] = [];
 for (const t of TOOLS.slice(1)) rows.push([tk(`tool.${t.id}`), (r) => first(r, (e) => e.kind === 'tool' && e.id === t.id)]);
+for (const t of TOOLS) rows.push([`${tk(`tool.${t.id}`)}, ур. ${TOOL_MAX_LEVEL}`, (r) => first(r, (e) => e.kind === 'level' && e.id === t.id && e.level === TOOL_MAX_LEVEL)]);
 for (const t of SPECIAL_TOOLS) rows.push([tk(`tool.${t.id}`), (r) => first(r, (e) => e.kind === 'tool' && e.id === t.id)]);
 for (const h of HELPERS) {
   rows.push([tk(`helper.${h.id}`), (r) => first(r, (e) => e.kind === 'helper' && e.id === h.id)]);

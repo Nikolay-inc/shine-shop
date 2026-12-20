@@ -1,7 +1,8 @@
 // HTML/CSS interface over the canvas: HUD, goals, helper widget, tabs (workshop / store / collection / profile),
 // sheets on the workshop (shop, helpers), modals.
 import {
-  COLLECTIONS, HELPERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem,
+  COLLECTIONS, HELPERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
+  TOOL_MAX_LEVEL,
   layerRate, rarityById, totalHelperRate, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
@@ -13,6 +14,7 @@ export interface UiActions {
   isMuted(): boolean;
   selectTool(id: string): void;
   buyTool(id: string): void;
+  upgradeTool(id: string): void;
   buySkin(id: string): void;
   selectSkin(id: string): void;
   buyHelper(id: string): void;
@@ -206,14 +208,11 @@ export class Ui {
       .join('');
 
     // helper widget title
-    let top: (typeof HELPERS)[number] | null = null;
-    let ownedCount = 0;
-    for (const h of HELPERS) if ((s.helpers[h.id] ?? 0) > 0) {
-      top = h;
-      ownedCount++;
-    }
-    this.el.hw.classList.toggle('locked', ownedCount === 0);
-    if (top) this.el.hwTitle.textContent = ownedCount > 1 ? t('hud.helpers_count', { n: ownedCount }) : t('hud.helper_level', { name: nm('helper_short', top.id), level: s.helpers[top.id] });
+    // the widget shows the strongest helper (5.2); its sheet lists them all
+    const top = strongestHelper(s.helpers);
+    this.el.hw.classList.toggle('locked', !top);
+    this.el.hw.dataset.helper = top?.id ?? HELPERS[0].id;
+    if (top) this.el.hwTitle.textContent = t('hud.helper_level', { name: nm('helper_short', top.id), level: s.helpers[top.id] });
     else {
       this.el.hwTitle.textContent = nm('helper_short', HELPERS[0].id);
       this.el.hwSub.innerHTML = `${ICONS.coin}${fmt(HELPERS[0].unlockCost)}`;
@@ -406,8 +405,7 @@ export class Ui {
     const g = this.helperCtx;
     const W = c.width, H = c.height;
     g.clearRect(0, 0, W, H);
-    let def = HELPERS[0];
-    for (const h of HELPERS) if ((s.helpers[h.id] ?? 0) > 0) def = h;
+    const def = strongestHelper(s.helpers) ?? HELPERS[0];
     const lvl = s.helpers[def.id] ?? 0;
     const cycle = helperCycle(def, Math.max(1, lvl));
     const p = lvl ? (s.helperProgress[def.id] ?? 0) / cycle : 0;
@@ -416,47 +414,13 @@ export class Ui {
       this.hwBarPct = pct;
       this.el.hwBar.style.width = `${pct}%`;
     }
-    // bench
-    g.fillStyle = '#6b4329';
-    g.fillRect(8, 74, W - 16, 10);
-    g.fillRect(16, 84, 8, 12);
-    g.fillRect(W - 24, 84, 8, 12);
-    // item on the bench gets cleaner with progress
-    const ix = W / 2 + 8, iy = 56;
-    g.fillStyle = lvl ? '#e0b45a' : '#7d6a55';
-    g.beginPath();
-    g.ellipse(ix, iy, 18, 18, 0, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = `rgba(90,70,50,${lvl ? 0.85 * (1 - p) : 0.6})`;
-    g.beginPath();
-    g.ellipse(ix, iy, 18, 18, 0, 0, Math.PI * 2);
-    g.fill();
-    if (lvl && p > 0.85) {
-      g.fillStyle = '#fff6dc';
-      star(g, ix + 10, iy - 12, 6 * Math.sin(((p - 0.85) / 0.15) * Math.PI));
-    }
-    // robotic arm sweeping over the item
-    const swing = lvl ? Math.sin(this.helperT * (6 / cycle) * Math.PI) * 0.6 : 0.2;
-    const bx = 22, by = 72;
-    const a1 = -1.1 + swing * 0.25;
-    const jx = bx + Math.cos(a1) * 34, jy = by + Math.sin(a1) * 34;
-    const a2 = 0.35 + swing;
-    const ex = jx + Math.cos(a2) * 30, ey = jy + Math.sin(a2) * 30;
-    g.strokeStyle = lvl ? (def.id === 'polisher' ? '#7fb3d5' : '#f0a640') : '#8f7c66';
-    g.lineCap = 'round';
-    g.lineWidth = 7;
-    g.beginPath();
-    g.moveTo(bx, by);
-    g.lineTo(jx, jy);
-    g.lineTo(ex, ey);
-    g.stroke();
-    g.fillStyle = '#3b2616';
-    g.beginPath();
-    g.arc(jx, jy, 4, 0, Math.PI * 2);
-    g.arc(bx, by, 5, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = lvl ? '#fff' : '#b9a68f';
-    g.fillRect(ex - 6, ey - 2, 12, 6);
+    drawBench(g, W);
+    const on = lvl > 0;
+    const k = this.helperT * (6 / cycle) * Math.PI;
+    if (def.id === 'bath') drawBath(g, W, this.helperT, p, on);
+    else if (def.id === 'polisher') drawPolisher(g, W, this.helperT, k, p, on);
+    else if (def.id === 'blaster') drawBlaster(g, W, this.helperT, p, on);
+    else drawArm(g, W, k, p, on);
   }
 
   // ---------- floating texts & toasts ----------
@@ -679,7 +643,7 @@ export class Ui {
     const kind = this.sheet!;
     // re-render only when something relevant changed (avoids flicker while helpers earn)
     // the set of actions: owned / selected / levels (affordability changes are applied in place, see updatePriceButtons)
-    const stamp = JSON.stringify([kind, s.toolsOwned, s.tool, s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored))]);
+    const stamp = JSON.stringify([kind, s.toolsOwned, s.tool, s.toolLevels, s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored))]);
     if (!force && stamp === this.sheetStamp) return;
     this.sheetStamp = stamp;
     this.sheetRenders++;
@@ -714,8 +678,10 @@ export class Ui {
 
   private shopHtml(s: GameState): string {
     const skin = SKINS.find((k) => k.id === s.skin)!;
+    const newest = newestTool(s).id;
     const tools = TOOLS.map((tool, i) => {
       const owned = s.toolsOwned.includes(tool.id);
+      const level = toolLevel(s, tool.id);
       const prevOwned = i === 0 || s.toolsOwned.includes(TOOLS[i - 1].id);
       const action = owned
         ? s.tool === tool.id
@@ -726,11 +692,20 @@ export class Ui {
           : this.lockedPriceBtn(tool.cost);
       const layers = layerRate('rust', tool) >= 1 ? t('shop.layers_rust') : t('shop.layers_dust');
       const lockLine = !owned && !prevOwned ? `<small class="lock-line">${ICONS.lock}${t('shop.locked_after', { tool: nm('tool_gen', TOOLS[i - 1].id) })}</small>` : '';
-      const stats = t('shop.tool_stats', { tier: tool.tier, radius: Math.round(tool.radius * 100), strength: tool.strength });
-      return `<div class="card row ${owned ? 'owned' : ''}">
+      const lt = leveledTool(tool, Math.max(1, level));
+      const stats = t('shop.tool_stats', { level: Math.max(1, level), max: TOOL_MAX_LEVEL, radius: Math.round(lt.radius * 100), strength: fmtDec(lt.strength) });
+      // levels (5.2): only the newest tool goes up; the next tool stays the big step
+      let up = '';
+      if (owned && tool.id === newest) {
+        const cost = toolLevelCost(tool, level);
+        up = isFinite(cost)
+          ? `<div class="card-up">${this.priceBtn(cost, s.economy.coins, 'upgrade-tool', tool.id, `${t('shop.upgrade')} `)}</div>`
+          : `<small class="tool-max">${t('shop.tool_max')}</small>`;
+      }
+      return `<div class="card row tool-card ${owned ? 'owned' : ''}">
         <div class="card-ico">${toolIcon(tool.id, owned ? skin.color : '#c8b49c', owned ? skin.accent : '#6e5a45')}</div>
         <div class="card-main"><b>${nm('tool', tool.id)}</b><small>${stats}</small><small>${layers}</small>${lockLine}</div>
-        <div class="card-act">${action}</div>
+        <div class="card-act">${action}${up}</div>
       </div>`;
     }).join('');
     // special tools (the putty brush): in the shop once their item number is reached, never "in hand"
@@ -766,7 +741,7 @@ export class Ui {
       const act = !isFinite(cost) ? `<span class="tag">${t('helpers.max')}</span>` : this.priceBtn(cost, s.economy.coins, 'buy-helper', h.id, `${t(lvl ? 'helpers.faster' : 'helpers.buy')} `);
       const name = lvl ? t('helpers.level', { name: nm('helper', h.id), level: lvl }) : nm('helper', h.id);
       return `<div class="card row ${lvl ? 'owned' : ''}">
-        <div class="card-ico helper-ico ${h.id}">${ICONS.helper}</div>
+        <div class="card-ico helper-ico ${h.id}">${ICONS[`helper_${h.id}` as keyof typeof ICONS] ?? ICONS.helper}</div>
         <div class="card-main"><b>${name}</b>
           <small>${lvl ? t('helpers.now', { rate: fmtRate(rate), cycle: fmtDec(helperCycle(h, lvl)) }) : t('helpers.desc')}</small>
           ${isFinite(cost) ? `<small>${t('helpers.next', { rate: fmtRate(nextRate) })}</small>` : ''}</div>
@@ -867,6 +842,9 @@ export class Ui {
       case 'view-item':
         this.a.viewItem(id);
         break;
+      case 'upgrade-tool':
+        this.a.upgradeTool(id);
+        break;
       case 'buy-helper':
         this.a.buyHelper(id);
         break;
@@ -925,3 +903,155 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
+// ---------- helper widget scenes (5.2): one per helper, drawn on a 128×96 canvas, no allocations ----------
+
+const TAU = Math.PI * 2;
+
+function drawBench(g: CanvasRenderingContext2D, W: number) {
+  g.fillStyle = '#6b4329';
+  g.fillRect(8, 74, W - 16, 10);
+  g.fillRect(16, 84, 8, 12);
+  g.fillRect(W - 24, 84, 8, 12);
+}
+
+/** A round item on the bench that gets cleaner as the cycle goes; a sparkle at the end. */
+function drawItem(g: CanvasRenderingContext2D, x: number, y: number, r: number, p: number, on: boolean) {
+  g.fillStyle = on ? '#e0b45a' : '#7d6a55';
+  g.beginPath();
+  g.ellipse(x, y, r, r, 0, 0, TAU);
+  g.fill();
+  g.fillStyle = `rgba(90,70,50,${on ? 0.85 * (1 - p) : 0.6})`;
+  g.beginPath();
+  g.ellipse(x, y, r, r, 0, 0, TAU);
+  g.fill();
+  if (on && p > 0.85) {
+    g.fillStyle = '#fff6dc';
+    star(g, x + r * 0.6, y - r * 0.7, 6 * Math.sin(((p - 0.85) / 0.15) * Math.PI));
+  }
+}
+
+/** Bench: a robotic arm sweeps a pad over the item. */
+function drawArm(g: CanvasRenderingContext2D, W: number, k: number, p: number, on: boolean) {
+  drawItem(g, W / 2 + 8, 56, 18, p, on);
+  const swing = on ? Math.sin(k) * 0.6 : 0.2;
+  const bx = 22, by = 72;
+  const a1 = -1.1 + swing * 0.25;
+  const jx = bx + Math.cos(a1) * 34, jy = by + Math.sin(a1) * 34;
+  const a2 = 0.35 + swing;
+  const ex = jx + Math.cos(a2) * 30, ey = jy + Math.sin(a2) * 30;
+  g.strokeStyle = on ? '#f0a640' : '#8f7c66';
+  g.lineCap = 'round';
+  g.lineWidth = 7;
+  g.beginPath();
+  g.moveTo(bx, by);
+  g.lineTo(jx, jy);
+  g.lineTo(ex, ey);
+  g.stroke();
+  g.fillStyle = '#3b2616';
+  g.beginPath();
+  g.arc(jx, jy, 4, 0, TAU);
+  g.arc(bx, by, 5, 0, TAU);
+  g.fill();
+  g.fillStyle = on ? '#fff' : '#b9a68f';
+  g.fillRect(ex - 6, ey - 2, 12, 6);
+}
+
+/** Ultrasonic bath: the item bobs in a tank, bubbles rise, the water trembles. */
+function drawBath(g: CanvasRenderingContext2D, W: number, time: number, p: number, on: boolean) {
+  const x0 = 20, x1 = W - 20, top = 34, bottom = 74;
+  g.fillStyle = on ? '#9fc9de' : '#8a9aa3';
+  g.globalAlpha = 0.55;
+  const wave = on ? Math.sin(time * 18) * 1.2 : 0;
+  g.fillRect(x0, top + 6 + wave, x1 - x0, bottom - top - 6 - wave);
+  g.globalAlpha = 1;
+  drawItem(g, W / 2, 56 + (on ? Math.sin(time * 3) * 2 : 0), 14, p, on);
+  if (on) {
+    g.fillStyle = 'rgba(255,255,255,0.85)';
+    for (let i = 0; i < 7; i++) {
+      const f = (time * (0.6 + (i % 3) * 0.25) + i * 0.37) % 1;
+      const bx = x0 + 8 + ((i * 37) % (x1 - x0 - 16)) + Math.sin(time * 4 + i) * 2;
+      g.beginPath();
+      g.arc(bx, bottom - 4 - f * (bottom - top - 10), 1.5 + (i % 2), 0, TAU);
+      g.fill();
+    }
+  }
+  // the tank: glass walls and a steel base with a lamp
+  g.strokeStyle = '#d8e6ee';
+  g.lineWidth = 3;
+  g.strokeRect(x0, top, x1 - x0, bottom - top);
+  g.fillStyle = '#7c8a93';
+  g.fillRect(x0 - 3, bottom - 2, x1 - x0 + 6, 6);
+  g.fillStyle = on ? (Math.sin(time * 6) > 0 ? '#8fe08a' : '#4f9a4b') : '#5b5b5b';
+  g.fillRect(x1 - 12, bottom, 6, 3);
+}
+
+/** Robot polisher: a little robot on wheels with a spinning pad; the item shines up. */
+function drawPolisher(g: CanvasRenderingContext2D, W: number, time: number, k: number, p: number, on: boolean) {
+  const ix = W / 2 + 14;
+  drawItem(g, ix, 58, 15, p, on);
+  const rx = 26 + (on ? Math.sin(k * 0.5) * 3 : 0), ry = 50;
+  g.fillStyle = on ? '#7fb3d5' : '#8f7c66';
+  g.fillRect(rx - 13, ry - 4, 26, 22);
+  g.fillRect(rx - 9, ry - 20, 18, 14);
+  g.fillStyle = '#2b3d4a';
+  g.fillRect(rx - 5, ry - 16, 4, 4);
+  g.fillRect(rx + 2, ry - 16, 4, 4);
+  g.fillStyle = '#3b2616';
+  g.beginPath();
+  g.arc(rx - 7, ry + 20, 4, 0, TAU);
+  g.arc(rx + 7, ry + 20, 4, 0, TAU);
+  g.fill();
+  // the arm and the pad over the item
+  const px = ix - 2 + (on ? Math.sin(k) * 6 : 0), py = 40;
+  g.strokeStyle = on ? '#7fb3d5' : '#8f7c66';
+  g.lineWidth = 5;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.moveTo(rx + 10, ry);
+  g.lineTo(px, py - 4);
+  g.stroke();
+  g.fillStyle = '#f4ead7';
+  g.beginPath();
+  g.ellipse(px, py, 11, 3.5, 0, 0, TAU);
+  g.fill();
+  if (on) {
+    g.strokeStyle = '#c9b48f';
+    g.lineWidth = 1.5;
+    const a = time * 14;
+    g.beginPath();
+    g.moveTo(px + Math.cos(a) * 9, py + Math.sin(a) * 2.5);
+    g.lineTo(px - Math.cos(a) * 9, py - Math.sin(a) * 2.5);
+    g.stroke();
+  }
+}
+
+/** Sandblast cabinet: a box with a window, a nozzle sprays sand at the item. */
+function drawBlaster(g: CanvasRenderingContext2D, W: number, time: number, p: number, on: boolean) {
+  const x0 = 14, x1 = W - 14, top = 22, bottom = 74;
+  g.fillStyle = on ? '#c9733f' : '#8f7c66';
+  g.fillRect(x0, top, x1 - x0, bottom - top);
+  g.fillStyle = '#2d2520';
+  g.fillRect(x0 + 8, top + 8, x1 - x0 - 16, bottom - top - 16);
+  drawItem(g, W / 2 + 14, 52, 12, p, on);
+  const nx = x0 + 18, ny = top + 16;
+  g.strokeStyle = '#cfcfcf';
+  g.lineWidth = 4;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.moveTo(nx - 6, ny - 6);
+  g.lineTo(nx, ny);
+  g.stroke();
+  if (on) {
+    g.fillStyle = '#e8d3a2';
+    for (let i = 0; i < 12; i++) {
+      const f = (time * 2.2 + i * 0.083) % 1;
+      const spread = ((i * 7) % 5) - 2;
+      g.fillRect(nx + f * (W / 2 + 14 - 12 - nx), ny + f * (52 - ny) + spread * f * 4, 2, 2);
+    }
+  }
+  // the glass over the window
+  g.fillStyle = 'rgba(255,255,255,0.08)';
+  g.fillRect(x0 + 8, top + 8, x1 - x0 - 16, (bottom - top - 16) / 2);
+  g.fillStyle = on ? (Math.sin(time * 5) > 0 ? '#ffcf6b' : '#a06a2c') : '#5b5b5b';
+  g.fillRect(x1 - 12, top + 3, 5, 3);
+}

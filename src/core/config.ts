@@ -214,14 +214,26 @@ export interface ToolDef {
   radius: number;
   /** Cleaning strength per pass. */
   strength: number;
+  /** Cost of level 2 (5.2); every next level costs TOOL_LEVEL_GROWTH times more. 0 — the tool has no levels. */
+  levelCost: number;
 }
+
+/**
+ * Tool levels (5.2): every tool of the chain goes up to TOOL_MAX_LEVEL; each level adds TOOL_LEVEL_RADIUS of the
+ * radius and TOOL_LEVEL_STRENGTH of the strength (of level 1). Buying the next tool stays the big step: it starts at
+ * level 1 and already beats the previous one at its top level (a test checks it).
+ */
+export const TOOL_MAX_LEVEL = 5;
+export const TOOL_LEVEL_RADIUS = 0.02;
+export const TOOL_LEVEL_STRENGTH = 0.05;
+export const TOOL_LEVEL_GROWTH = 1.9;
 
 /** The cleaning tools, bought in order (each one replaces the previous in hand). */
 export const TOOLS: ToolDef[] = [
-  { id: 'sponge', tier: 1, cost: 0, radius: 0.1, strength: 1.0 },
-  { id: 'brush', tier: 2, cost: 55, radius: 0.1, strength: 1.5 },
-  { id: 'washer', tier: 3, cost: 450, radius: 0.15, strength: 1.9 },
-  { id: 'laser', tier: 4, cost: 2300, radius: 0.13, strength: 2.9 },
+  { id: 'sponge', tier: 1, cost: 0, radius: 0.1, strength: 1.0, levelCost: 60 },
+  { id: 'brush', tier: 2, cost: 55, radius: 0.1, strength: 1.5, levelCost: 90 },
+  { id: 'washer', tier: 3, cost: 400, radius: 0.15, strength: 1.9, levelCost: 500 },
+  { id: 'laser', tier: 4, cost: 1500, radius: 0.13, strength: 2.9, levelCost: 2400 },
 ];
 
 /**
@@ -229,7 +241,7 @@ export const TOOLS: ToolDef[] = [
  * becomes a narrow putty stroke that fills the crack along the finger (nothing else); it is never "in hand".
  * In the shop from item number PUTTY_FROM (the crack layer's `from`).
  */
-export const PUTTY: ToolDef = { id: 'putty', tier: 0, cost: 150, radius: 0.08, strength: 1 };
+export const PUTTY: ToolDef = { id: 'putty', tier: 0, cost: 150, radius: 0.08, strength: 1, levelCost: 0 };
 export const PUTTY_FROM = 35;
 /** Tools outside the chain. */
 export const SPECIAL_TOOLS: ToolDef[] = [PUTTY];
@@ -271,9 +283,16 @@ export interface HelperDef {
   cycle: number;
 }
 
+/**
+ * Helpers (5.2), cheapest first: each works in its own cycle and pays its rate × cycle. Prices and rates come from
+ * npm run sim-economy: early levels pay back in minutes of play, the top ones in hours of helper time (offline
+ * included), so something is worth buying every day of the first two weeks.
+ */
 export const HELPERS: HelperDef[] = [
-  { id: 'bench', unlockCost: 130, baseRate: 0.5, rateGrowth: 1.5, upgradeBase: 210, upgradeGrowth: 1.5, maxLevel: 12, cycle: 8 },
-  { id: 'polisher', unlockCost: 1000, baseRate: 3, rateGrowth: 1.45, upgradeBase: 1400, upgradeGrowth: 1.6, maxLevel: 12, cycle: 6 },
+  { id: 'bench', unlockCost: 130, baseRate: 0.5, rateGrowth: 1.25, upgradeBase: 180, upgradeGrowth: 2.3, maxLevel: 12, cycle: 8 },
+  { id: 'bath', unlockCost: 700, baseRate: 1.2, rateGrowth: 1.25, upgradeBase: 800, upgradeGrowth: 2.3, maxLevel: 12, cycle: 7 },
+  { id: 'polisher', unlockCost: 3000, baseRate: 3.5, rateGrowth: 1.25, upgradeBase: 3200, upgradeGrowth: 2.3, maxLevel: 12, cycle: 6 },
+  { id: 'blaster', unlockCost: 12000, baseRate: 9, rateGrowth: 1.25, upgradeBase: 12000, upgradeGrowth: 2.3, maxLevel: 12, cycle: 5 },
 ];
 
 export type RarityId = 'common' | 'rare' | 'epic';
