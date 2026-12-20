@@ -4,10 +4,10 @@
 // config.ts shows up here. npm run sim-economy prints it; the 2-hour pacing sim (npm run sim) shares playItem and
 // the greedy purchases.
 import { HELPERS, ITEM_OVERHEAD_SECONDS, OFFLINE_WINDOW_SECONDS, POLISH_FROM, POLISH_SECONDS, POLISH_SIM_ITEMS, POLISH_SIM_SHARE, SPECIAL_TOOLS, TOOLS, TURN_SECONDS } from './config';
-import { FURNITURE, FURNITURE_MAX_TIER, furnitureCost, hallOpen } from './shop';
+import { FURNITURE, FURNITURE_MAX_TIER, hallOpen } from './shop';
 import { canPolish, cleanSeconds, helperCost, itemById, specialAvailable, toolLevelCost } from './economy';
 import {
-  activeTool, buyHelper, buyTool, collectOffline, furnitureTier, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
+  activeTool, buyHelper, buyTool, collectOffline, furnitureTier, furnitureCostFor, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
   type CollectionReward, type GameState,
 } from './state';
 
@@ -222,7 +222,7 @@ export function buyFurniture(s: GameState): FurnitureBuy[] {
       if (!hallOpen(f.hall, s.restored)) continue;
       const tier = furnitureTier(s, f.id);
       if (tier >= FURNITURE_MAX_TIER) continue;
-      const c = furnitureCost(f.id, tier + 1);
+      const c = furnitureCostFor(s, f.id, tier + 1);
       if (c.shine > s.economy.shine || c.coins > s.economy.coins) continue;
       if (!best || c.shine < best.shine) best = { id: f.id, tier: tier + 1, ...c };
     }

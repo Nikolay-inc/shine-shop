@@ -108,15 +108,21 @@ export class CustomerBubble {
   }
 }
 
-/** Reputation: a medallion with the tier and a purple bar; `note` — what the next tier gives (mockups 10, 13). */
+/**
+ * Reputation: a medallion with a star and the tier, a purple bar. `card` — the hall's version (mockup 10): a card with
+ * «Репутация» and «58 / 100» over the bar; otherwise a slim row with `note` (what the next tier gives, mockup 13).
+ */
 export class ReputationBar {
-  constructor(private o: { tier: number; progress: number; label: string; note?: string }) {}
+  constructor(private o: { tier: number; progress: number; label: string; note?: string; card?: { count: string } }) {}
   html(): string {
-    const { tier, progress, label, note } = this.o;
+    const { tier, progress, label, note, card } = this.o;
     const pct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
-    return `<div class="rep-bar" role="meter" aria-label="${label}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
-      <span class="rep-medal"><i>${STAR}</i><b>${tier}</b></span>
-      <span class="rep-track"><span class="rep-fill" style="transform: scaleX(${pct / 100})"></span></span>${note ? `<span class="rep-note">${note}</span>` : ''}</div>`;
+    const meter = `role="meter" aria-label="${label}" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"`;
+    const track = `<span class="rep-track"><span class="rep-fill" style="transform: scaleX(${pct / 100})"></span></span>`;
+    if (card)
+      return `<div class="rep-bar card" ${meter}><span class="rep-medal big"><i>${STAR}</i><b>${tier}</b></span>
+        <span class="rep-main"><span class="rep-head"><b>${label}</b><span class="rep-count">${card.count}</span></span>${track}</span></div>`;
+    return `<div class="rep-bar" ${meter}><span class="rep-medal"><i>${STAR}</i><b>${tier}</b></span>${track}${note ? `<span class="rep-note">${note}</span>` : ''}</div>`;
   }
 }
 
@@ -173,5 +179,37 @@ export class OrderWait {
   constructor(private o: { slot: number; text: string; time: string }) {}
   html(): string {
     return `<div class="order-card wait" data-slot="${this.o.slot}"><span class="order-hourglass" aria-hidden="true">${ICONS.hourglass}</span><p class="order-wait">${this.o.text}<b class="order-time" data-wait="${this.o.slot}">${this.o.time}</b></p></div>`;
+  }
+}
+
+/**
+ * A decor slot in the «Украсить» mode (mockup 14): a dashed brass circle with «+» when empty, a faint dashed ring
+ * over what stands there; the selected one pulses.
+ */
+export class DecorSlot {
+  constructor(private o: { slot: number; filled: boolean; selected: boolean; label: string }) {}
+  html(): string {
+    const { slot, filled, selected, label } = this.o;
+    return `<button class="decor-slot${filled ? ' filled' : ''}${selected ? ' selected' : ''}" data-slot="${slot}" aria-label="${label}" aria-pressed="${selected}"><span class="slot-face">${filled ? '' : '+'}</span></button>`;
+  }
+}
+
+export type DecorTileState = 'placed' | 'owned' | 'price' | 'locked';
+
+/**
+ * A decor tile in the drawer: the sprite, the name, and «Есть» (bought for this slot) / the price in shine or coins /
+ * a lock with its condition. `selected` — brass frame (being tried on in the hall); a selected tile with a price
+ * shows the price as the buy button (`afford` — mint, else dim).
+ */
+export class DecorTile {
+  constructor(
+    private o: { variant: string; pic: string | null; name: string; state: DecorTileState; status: string; selected: boolean; afford?: boolean },
+  ) {}
+  html(): string {
+    const { variant, pic, name, state, status, selected, afford } = this.o;
+    const img = pic ? `<img src="${pic}" alt=""/>` : `<span class="tile-pic-none"></span>`;
+    const buy = selected && state === 'price';
+    return `<button class="decor-tile ${state}${selected ? ' selected' : ''}${buy ? (afford ? ' buy' : ' short') : ''}" data-variant="${variant}" aria-pressed="${selected}">
+      <span class="tile-pic">${img}</span><span class="tile-name">${name}</span><span class="tile-status">${status}</span></button>`;
   }
 }

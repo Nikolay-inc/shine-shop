@@ -12,6 +12,7 @@ const rich = () => {
   s.economy.shine = 1e6;
   s.economy.coins = 1e9;
   s.restored = 100;
+  s.freeRestore = false;
   return s;
 };
 const maxAll = (s: ReturnType<typeof createState>) => {
@@ -65,6 +66,7 @@ describe('upgradeFurniture (6.1)', () => {
   });
   it('not enough shine or coins → nothing changes; a closed hall → locked', () => {
     const s = createState(1);
+    s.freeRestore = false;
     s.economy.shine = furnitureCost('bench', 1).shine - 1;
     expect(upgradeFurniture(s, 'bench')).toMatchObject({ ok: false, reason: 'shine' });
     expect(s.furniture).toEqual({});

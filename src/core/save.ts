@@ -1,6 +1,7 @@
 // SaveService: versioned save in key-value storage, stable playerId (UUID), exit time for offline income.
 // v1 → v2: coins moved to state.economy {coins, shine}; muted / tutorialDone moved to the player's profile
 // (name, language, sound and music volume, tips seen). Old saves are migrated on load without losing progress.
+import { normalizeDecor } from './decor';
 import { DISPLAY_PLACES_MAX, furnitureById, shopBonuses, tierOf } from './shop';
 import { ITEMS, RARITIES } from './config';
 import { createState, type GameState } from './state';
@@ -12,6 +13,9 @@ export const SAVE_VERSION = 2;
 
 /** The first-item hand hint (was GameState.tutorialDone in v1). */
 export const TIP_HAND = 'hand';
+/** The shop tour (6.4): its first card was shown / the whole tour is over. */
+export const TIP_SHOP_START = 'tour:shop1';
+export const TIP_SHOP = 'tour:shop';
 /** The «Новое» card of a layer was shown (profile.tipsSeen). */
 export const introTip = (id: string) => `intro:${id}`;
 
@@ -125,6 +129,9 @@ function normalize(state: GameState): GameState {
     },
     reputation: num(state.reputation),
     repTierPaid: num(state.repTierPaid),
+    decor: normalizeDecor(state.decor),
+    // a player who already restored furniture before 6.4 has had their first restore
+    freeRestore: typeof state.freeRestore === 'boolean' ? state.freeRestore : !Object.values(state.furniture ?? {}).some((t) => Number(t) > 0),
     helperProgress: { ...fresh.helperProgress, ...state.helperProgress },
     stats: { ...fresh.stats, ...state.stats },
     // items removed from the catalog in later builds disappear from the album / queue

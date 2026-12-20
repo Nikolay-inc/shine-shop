@@ -3,14 +3,15 @@
 import {
   COLLECTIONS, HELPERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
   TOOL_MAX_LEVEL,
-  FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, furnitureCost, hallFurniture, hallOpen, hallProgress, tierOf, helperIncome,
-  ORDER_POLISH, REP_MAX_TIER, REP_TIER_SHINE, REP_UNLOCKS, ordersOpen, repProgress, reputationTier, type Order,
+  FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, hallFurniture, hallOpen, hallProgress, tierOf, helperIncome,
+  DECOR_KINDS, HALL_DECOR, decorPrice, decorVariants, decorOwned, decorPlaced, furnitureCostFor, type DecorKind, type DecorResult, type HallId,
+  ORDER_POLISH, REP_TIERS, repTier, REP_MAX_TIER, REP_TIER_SHINE, REP_UNLOCKS, ordersOpen, repProgress, reputationTier, type Order,
   DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
   layerRate, rarityById, offlineCap, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS, toolIcon } from './icons';
 import { Modal, type ModalButton } from './modal';
-import { CustomerBubble, OrderCard, OrderWait, REP_ICON, ReputationBar, ShowcaseSlot, StoreButton, TierChip, TierStars, amount, rewardChip, spriteIco } from './shopParts';
+import { CustomerBubble, DecorSlot, DecorTile, OrderCard, OrderWait, REP_ICON, ReputationBar, ShowcaseSlot, StoreButton, TierChip, TierStars, amount, rewardChip, spriteIco } from './shopParts';
 import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
 
 export interface UiActions {
@@ -44,6 +45,12 @@ export interface UiActions {
   /** «Заказы» or the customer bubble: the orders sheet (6.3); a customer's portrait (null until rendered). */
   openOrders(): void;
   portrait(customer: string): string | null;
+  /** «Украсить» (6.4): the mode turned on or off, a variant tried on in a slot (null — back to what stands there),
+   * a variant placed (bought if needed), a tile's sprite (null until rendered). */
+  decorMode(on: boolean): void;
+  decorPreview(hall: HallId, slot: number, variant: string | null): void;
+  decorPlace(hall: HallId, slot: number, variant: string): DecorResult;
+  decorPicture(slot: number, variant: string): string | null;
 }
 
 type SheetKind = 'shop' | 'helpers';
@@ -132,7 +139,13 @@ export class Ui {
           <div id="store-tags"></div>
           <div id="store-lock" class="hidden"><div class="lock-card"><span class="ico">${ICONS.lock}</span><p id="store-lock-text"></p><small id="store-lock-left"></small></div></div>
           <p id="store-hint"></p>
+          <div id="store-hand" class="hidden" aria-hidden="true"><div class="hand">${ICONS.hand}</div></div>
           <div id="store-actions"></div>
+          <div id="decor-ui" class="hidden">
+            <div id="decor-bar"><div class="decor-head"><h2>${t('decor.title')}</h2><p id="decor-sub"></p></div><button class="store-btn mint" id="decor-done"><span class="lbl">${t('decor.done')}</span></button></div>
+            <div id="decor-slots"></div>
+            <div id="decor-drawer"><div id="decor-tabs" role="tablist"></div><div id="decor-tiles"></div></div>
+          </div>
         </section>
         <section id="screen" class="hidden" aria-labelledby="screen-title">
           <div class="screen-panel"><h2 id="screen-title"></h2><div id="screen-body"></div></div>
@@ -193,6 +206,22 @@ export class Ui {
     $('#store-actions', this.root).addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('#store-showcases')) this.a.openShowcases();
       if ((e.target as HTMLElement).closest('#store-orders')) this.a.openOrders();
+      if ((e.target as HTMLElement).closest('#store-decor')) this.enterDecor();
+    });
+    $('#decor-done', this.root).addEventListener('click', () => this.exitDecor());
+    $('#decor-slots', this.root).addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-slot]');
+      if (b) this.decorSelect(Number(b.dataset.slot));
+    });
+    $('#decor-tabs', this.root).addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-kind]');
+      if (!b || !this.decor) return;
+      const slot = HALL_DECOR.indexOf(b.dataset.kind as DecorKind);
+      if (slot >= 0) this.decorSelect(slot);
+    });
+    $('#decor-tiles', this.root).addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('[data-variant]');
+      if (b) this.decorTile(b.dataset.variant!);
     });
     $('#store-tags', this.root).addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('#store-customer')) return this.a.openOrders();
@@ -540,6 +569,110 @@ export class Ui {
     return res === 'display-btn' ? 'display' : res === 'order-btn' ? 'order' : 'sell';
   }
 
+  /** A card of the shop tour (6.4): a picture, a title, one line, «Понятно». */
+  async tourCard(title: string, text: string, pic: string): Promise<void> {
+    await this.modal.open({
+      cls: 'shop-ui tour',
+      title,
+      body: `<div class="tour-pic"><img src="${pic}" alt=""/></div><p class="modal-text">${text}</p>`,
+      buttons: [{ id: 'tour-ok', kind: 'primary', big: true, html: t('intro.ok') }],
+    });
+  }
+
+  // ---------- decor (6.4, mockup 14) ----------
+
+  /** The «Украсить» mode: the selected slot of the current hall and the variant tried on there (not bought yet). */
+  decor: { slot: number; preview: string | null } | null = null;
+  private decorSlotEls: HTMLElement[] = [];
+
+  private decorHall(): HallId {
+    return HALLS[this.storeHall].id;
+  }
+
+  enterDecor() {
+    if (this.decor || !hallOpen(this.decorHall(), this.getState().restored)) return;
+    this.decor = { slot: 0, preview: null };
+    $('#store', this.root).classList.add('decor');
+    $('#decor-ui', this.root).classList.remove('hidden');
+    this.renderDecor();
+    this.a.decorMode(true);
+  }
+
+  exitDecor() {
+    if (!this.decor) return;
+    if (this.decor.preview) this.a.decorPreview(this.decorHall(), this.decor.slot, null);
+    this.decor = null;
+    $('#store', this.root).classList.remove('decor');
+    $('#decor-ui', this.root).classList.add('hidden');
+    this.a.decorMode(false);
+    this.renderStore(true);
+  }
+
+  private decorSelect(slot: number) {
+    const d = this.decor;
+    if (!d) return;
+    if (d.preview) this.a.decorPreview(this.decorHall(), d.slot, null);
+    d.slot = slot;
+    d.preview = null;
+    this.renderDecor();
+  }
+
+  /** A tile tapped: bought ones go up at once; one with a price is tried on first, the second tap buys it. */
+  private decorTile(variant: string) {
+    const d = this.decor;
+    if (!d) return;
+    const s = this.getState();
+    const hall = this.decorHall();
+    if (decorPlaced(s, hall, d.slot) === variant) return;
+    if (decorOwned(s, hall, d.slot, variant) || d.preview === variant) {
+      const res = this.a.decorPlace(hall, d.slot, variant);
+      if (res.ok) d.preview = null;
+      else if (res.cost) this.toast(t('furn.short', { amount: amount(res.cost.currency === 'shine' ? 'shine' : 'coin', res.cost.amount) }));
+    } else {
+      d.preview = variant;
+      this.a.decorPreview(hall, d.slot, variant);
+    }
+    this.renderDecor();
+  }
+
+  /** The decor bar, the slots of the current hall and the drawer for the selected slot. */
+  renderDecor() {
+    const d = this.decor;
+    if (!d) return;
+    const s = this.getState();
+    const hall = this.decorHall();
+    const kind = HALL_DECOR[d.slot];
+    $('#decor-sub', this.root).textContent = t('decor.sub', { hall: tk(`hall.${hall}`) });
+    const slots = $('#decor-slots', this.root);
+    slots.innerHTML = HALL_DECOR.map((k, i) => new DecorSlot({ slot: i, filled: !!decorPlaced(s, hall, i), selected: i === d.slot, label: tk(`decor.kind.${k}`) }).html()).join('');
+    this.decorSlotEls = [...slots.querySelectorAll<HTMLElement>('.decor-slot')];
+    $('#decor-tabs', this.root).innerHTML = DECOR_KINDS.map(
+      (k) => `<button class="decor-tab${k === kind ? ' on' : ''}" role="tab" aria-selected="${k === kind}" data-kind="${k}">${tk(`decor.kind.${k}`)}</button>`,
+    ).join('');
+    const placed = decorPlaced(s, hall, d.slot);
+    $('#decor-tiles', this.root).innerHTML = decorVariants(d.slot)
+      .map((v, i) => {
+        const owned = decorOwned(s, hall, d.slot, v);
+        const cost = decorPrice(hall, i);
+        const afford = cost.currency === 'shine' ? s.economy.shine >= cost.amount : s.economy.coins >= cost.amount;
+        const state = placed === v ? 'placed' : owned ? 'owned' : 'price';
+        const status = state === 'placed' ? `✓ ${t('decor.placed')}` : state === 'owned' ? `✓ ${t('decor.owned')}` : amount(cost.currency === 'shine' ? 'shine' : 'coin', cost.amount);
+        return new DecorTile({ variant: v, pic: this.a.decorPicture(d.slot, v), name: tk(`decor.${v}`), state, status, selected: d.preview === v || (!d.preview && placed === v), afford }).html();
+      })
+      .join('');
+  }
+
+  /** Moves the decor slot markers over their places (canvas px), inside the band between the bar and the drawer. */
+  placeDecorSlots(anchors: { x: number; y: number }[], moving: boolean, band: { top: number; bottom: number }) {
+    $('#decor-slots', this.root).classList.toggle('moving', moving);
+    anchors.forEach((a, i) => {
+      const el = this.decorSlotEls[i];
+      if (!el) return;
+      const y = Math.min(Math.max(a.y, band.top), band.bottom);
+      el.style.transform = `translate(${Math.round(a.x)}px, ${Math.round(y)}px) translate(-50%, -50%)`;
+    });
+  }
+
   // ---------- orders (6.3, mockup 13) ----------
 
   /** What an order asks for, in words. */
@@ -855,6 +988,7 @@ export class Ui {
   /** Switches the tab: the workshop HUD hides, a screen shows over the paused canvas; sheets close. */
   setTab(tab: TabId) {
     if (this.sheet) this.closeSheet();
+    if (tab !== 'store') this.exitDecor();
     const changed = tab !== this.tab;
     this.tab = tab;
     $('#hud', this.root).classList.toggle('away', tab !== 'workshop');
@@ -897,7 +1031,7 @@ export class Ui {
     const can = hallFurniture(hall.id).map((f) => {
       const tier = tierOf(s.furniture, f.id);
       if (!open || tier >= FURNITURE_MAX_TIER) return 0;
-      const c = furnitureCost(f.id, tier + 1);
+      const c = furnitureCostFor(s, f.id, tier + 1);
       return s.economy.shine >= c.shine && s.economy.coins >= c.coins ? 1 : 0;
     });
     const shows = displayOpen(s) ? [displayCount(s), displayPlaces(s)] : null;
@@ -908,7 +1042,7 @@ export class Ui {
     const fresh = slots.filter((o) => o && !o.seen).length;
     const tier = reputationTier(s);
     const rep = ord ? [tier, Math.round(repProgress(s.reputation) * 100)] : null;
-    const stamp = JSON.stringify([this.storeHall, open, s.furniture, can, shows, rep, ready, fresh]);
+    const stamp = JSON.stringify([this.storeHall, open, s.furniture, can, shows, rep, ready, fresh, this.storeTour]);
     if (!force && stamp === this.storeStamp) return;
     this.storeStamp = stamp;
     const p = hallProgress(s.furniture, hall.id);
@@ -923,14 +1057,16 @@ export class Ui {
     const btns: string[] = [];
     if (ord) btns.push(new StoreButton({ id: 'store-orders', icon: ICONS.orders, label: t('orders.button'), badge: ready + fresh, kind: ready ? 'mint' : 'dark' }).html());
     if (shows) btns.push(new StoreButton({ id: 'store-showcases', icon: ICONS.showcase, label: t('display.button', { n: shows[0], m: shows[1] }) }).html());
+    if (open) btns.push(new StoreButton({ id: 'store-decor', icon: ICONS.decor, label: t('decor.button') }).html());
     $('#store-actions', this.root).innerHTML =
-      (rep ? new ReputationBar({ tier: tier + 1, progress: repProgress(s.reputation), label: t('rep.label') }).html() : '') + (btns.length ? `<div class="store-row">${btns.join('')}</div>` : '');
+      (rep ? new ReputationBar({ tier: tier + 1, progress: repProgress(s.reputation), label: t('rep.label'), card: { count: repCount(s.reputation) } }).html() : '') +
+      (btns.length ? `<div class="store-row">${btns.join('')}</div>` : '');
     $('#store-lock', this.root).classList.toggle('hidden', open);
     if (!open) {
       $('#store-lock-text', this.root).textContent = t('store.locked', { n: hall.unlockAt });
       $('#store-lock-left', this.root).textContent = t('store.locked_left', { n: hall.unlockAt - s.restored });
     }
-    $('#store-hint', this.root).textContent = open && p.restored === 0 ? t('store.hint') : '';
+    $('#store-hint', this.root).innerHTML = this.storeTour ? t('tour.shop_tap') : open && p.restored === 0 ? t('store.hint') : '';
     const box = $('#store-tags', this.root);
     box.classList.toggle('hidden', !open);
     box.innerHTML = hallFurniture(hall.id)
@@ -944,9 +1080,13 @@ export class Ui {
     this.tagEls.clear();
     box.querySelectorAll<HTMLButtonElement>('.furn-tag').forEach((b) => this.tagEls.set(b.dataset.furn!, b));
     this.bubbleEl = box.querySelector<HTMLElement>('#store-customer');
+    if (!this.storeTour) $('#store-hand', this.root).classList.add('hidden');
   }
 
   private bubbleEl: HTMLElement | null = null;
+
+  /** The shop tour (6.4): the piece the hand points at while the first restore is free; null — no hand. */
+  storeTour: string | null = null;
 
   /** Moves the tags over their pieces (canvas px), hides them while the camera moves between halls. */
   placeStoreTags(anchors: { id: string; x: number; y: number }[], moving: boolean, band: { top: number; bottom: number }) {
@@ -956,6 +1096,12 @@ export class Ui {
       const el = this.tagEls.get(a.id);
       const y = Math.min(Math.max(a.y, band.top), band.bottom);
       if (el) el.style.transform = `translate(${Math.round(a.x)}px, ${Math.round(y)}px) translate(-50%, -50%)`;
+      // the shop tour: the hand taps the piece's tag
+      if (a.id === this.storeTour) {
+        const hand = $('#store-hand', this.root);
+        hand.classList.toggle('hidden', moving);
+        hand.style.transform = `translate(${Math.round(a.x)}px, ${Math.round(y)}px)`;
+      }
       // the bubble floats over the counter, beside its tag
       if (a.id === 'counter' && this.bubbleEl) this.bubbleEl.style.transform = `translate(${Math.round(a.x + 34)}px, ${Math.round(Math.max(band.top, y - 58))}px) translate(-50%, -50%)`;
     }
@@ -984,10 +1130,11 @@ export class Ui {
     if (max) {
       body += `<p class="modal-text">${t('furn.max')}</p>`;
     } else {
-      const c = furnitureCost(id, tier + 1);
+      const c = furnitureCostFor(s, id, tier + 1);
       const shineShort = Math.max(0, c.shine - s.economy.shine);
       const coinShort = Math.max(0, c.coins - s.economy.coins);
-      const price = amount('shine', c.shine) + (c.coins ? ` ${amount('coin', c.coins)}` : '');
+      // 6.4: the very first restore is free
+      const price = c.shine || c.coins ? amount('shine', c.shine) + (c.coins ? ` ${amount('coin', c.coins)}` : '') : t('furn.free');
       if (shineShort || coinShort) {
         // mockup 11: a disabled «Не хватает N» and «Где заработать» next to it
         short = { shine: shineShort, coins: coinShort };
@@ -996,7 +1143,7 @@ export class Ui {
         buttons.push({ id: 'furn-buy', kind: 'dark', html: `<span class="btn-txt">${t('furn.short', { amount: lack })}</span>`, disabled: true });
         buttons.push({ id: 'furn-where', kind: 'dark', html: t('furn.where') });
       } else {
-        buttons.push({ id: 'furn-buy', kind: 'primary', big: true, html: `<span class="btn-txt">${t(`furn_action.${tier + 1}` as 'furn_action.1')} · ${price}</span>` });
+        buttons.push({ id: 'furn-buy', kind: 'primary', big: true, html: `<span class="btn-txt">${t(`furn_action.${tier + 1}` as 'furn_action.1')} · ${price}</span>`, pulse: !c.shine && !c.coins });
       }
     }
     const r = await this.modal.open({
@@ -1445,6 +1592,13 @@ function drawBlaster(g: CanvasRenderingContext2D, W: number, time: number, p: nu
 /** A value that never breaks inside («8 ч», «13 мин 10 с»): the number stays with its unit. */
 function nobr(text: string): string {
   return `<span class="nobr">${text}</span>`;
+}
+
+/** Reputation points inside the current tier «58 / 100» (the last tier — just the points). */
+function repCount(points: number): string {
+  const t = repTier(points);
+  if (t >= REP_MAX_TIER) return fmt(points);
+  return `${fmt(points - REP_TIERS[t])} / ${fmt(REP_TIERS[t + 1] - REP_TIERS[t])}`;
 }
 
 /** Minutes and seconds «12:40» (hours as «1:05:00»). */

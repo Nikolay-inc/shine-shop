@@ -6,6 +6,8 @@ import {
   canPolish, introItemAt, offlineCapSeconds, offlineItems, totalHelperRate, rarityById, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
+import { decorOwnKey, decorPrice, decorSlotKey, decorVariants, emptyDecor, DECOR_SLOTS, type DecorCost, type DecorState } from './decor';
+import type { HallId } from './shop';
 import { makeOrder, ORDER_SLOTS, ORDER_WAIT_SECONDS, pieceFits, REP_FURNITURE, REP_MAX_TIER, REP_TIER_SHINE, repTier, type Order, type OrderPiece } from './orders';
 
 export interface CurrentItem {
@@ -58,6 +60,8 @@ export interface Stats {
   coinsFromOrders: number;
   shineFromOrders: number;
   shineFromReputation: number;
+  /** Decor variants bought (6.4). */
+  decorBought: number;
 }
 
 /** Currencies (save v2): coins — for tools, helpers, skins; shine — for the shop (from stage 5). */
@@ -107,6 +111,10 @@ export interface GameState {
   /** Reputation points (6.3) and the highest tier already paid for. */
   reputation: number;
   repTierPaid: number;
+  /** Shop decor (6.4): bought variants per slot and what each slot shows. */
+  decor: DecorState;
+  /** The first furniture restore is free (6.4, the shop onboarding); false once used. */
+  freeRestore: boolean;
 }
 
 export interface OrderBoard {
@@ -163,7 +171,7 @@ export function createState(seed: number): GameState {
     rng: seed >>> 0,
     current: null,
     recent: [],
-    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0, ordersDone: 0, coinsFromOrders: 0, shineFromOrders: 0, shineFromReputation: 0 },
+    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0, ordersDone: 0, coinsFromOrders: 0, shineFromOrders: 0, shineFromReputation: 0, decorBought: 0 },
     session: null,
     pendingOffline: null,
     workshopFurniture: 0,
@@ -173,6 +181,8 @@ export function createState(seed: number): GameState {
     orders: { slots: [], wait: [], seq: 0, rng: (seed ^ 0x5bd1e995) >>> 0 },
     reputation: 0,
     repTierPaid: 0,
+    decor: emptyDecor(),
+    freeRestore: true,
   };
   s.bag.golden = newGoldenSlot(s, true);
   return s;
@@ -405,15 +415,62 @@ export function upgradeFurniture(s: GameState, id: string): FurnitureResult {
   if (!hallOpen(f.hall, s.restored)) return { ok: false, reason: 'locked' };
   const tier = furnitureTier(s, id);
   if (tier >= FURNITURE_MAX_TIER) return { ok: false, reason: 'max' };
-  const cost = furnitureCost(id, tier + 1);
+  const cost = furnitureCostFor(s, id, tier + 1);
   if (s.economy.shine < cost.shine) return { ok: false, reason: 'shine', cost };
   if (s.economy.coins < cost.coins) return { ok: false, reason: 'coins', cost };
   spendShine(s, cost.shine);
   s.economy.coins -= cost.coins;
   s.furniture[id] = tier + 1;
+  if (tier === 0) s.freeRestore = false;
   s.workshopFurniture = bonuses(s).offlineHours;
   addReputation(s, REP_FURNITURE * (tier + 1));
   return { ok: true, tier: tier + 1, cost };
+}
+
+/** What the next tier costs this player: the very first restore (tier 0 → 1) is free (6.4). */
+export function furnitureCostFor(s: GameState, id: string, tier: number): FurnitureCost {
+  if (tier === 1 && s.freeRestore) return { shine: 0, coins: 0 };
+  return furnitureCost(id, tier);
+}
+
+// ---------- decor (6.4) ----------
+
+export const decorPlaced = (s: GameState, hall: HallId, slot: number): string | null => s.decor.placed[decorSlotKey(hall, slot)] ?? null;
+export const decorOwned = (s: GameState, hall: HallId, slot: number, variant: string) => s.decor.owned.includes(decorOwnKey(hall, slot, variant));
+
+export type DecorResult =
+  | { ok: true; bought: DecorCost | null }
+  | { ok: false; reason: 'unknown' | 'locked' | 'shine' | 'coins'; cost?: DecorCost };
+
+/**
+ * Shows a variant in a slot: free if it was bought for that slot before, otherwise it is bought (shine or coins).
+ * `variant` null clears the slot (free).
+ */
+export function placeDecor(s: GameState, hall: HallId, slot: number, variant: string | null): DecorResult {
+  if (!Number.isInteger(slot) || slot < 0 || slot >= DECOR_SLOTS) return { ok: false, reason: 'unknown' };
+  if (!hallOpen(hall, s.restored)) return { ok: false, reason: 'locked' };
+  const key = decorSlotKey(hall, slot);
+  if (variant === null) {
+    delete s.decor.placed[key];
+    return { ok: true, bought: null };
+  }
+  const index = decorVariants(slot).indexOf(variant);
+  if (index < 0) return { ok: false, reason: 'unknown' };
+  if (decorOwned(s, hall, slot, variant)) {
+    s.decor.placed[key] = variant;
+    return { ok: true, bought: null };
+  }
+  const cost = decorPrice(hall, index);
+  if (cost.currency === 'shine') {
+    if (!spendShine(s, cost.amount)) return { ok: false, reason: 'shine', cost };
+  } else {
+    if (s.economy.coins < cost.amount) return { ok: false, reason: 'coins', cost };
+    s.economy.coins -= cost.amount;
+  }
+  s.decor.owned.push(decorOwnKey(hall, slot, variant));
+  s.decor.placed[key] = variant;
+  s.stats.decorBought++;
+  return { ok: true, bought: cost };
 }
 
 /** The newest tool of the chain the player owns — the only one that can go up a level. */

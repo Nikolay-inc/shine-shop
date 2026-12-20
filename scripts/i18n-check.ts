@@ -57,7 +57,8 @@ async function audit(page: Page, label: string): Promise<string[]> {
       const text = (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 50);
       const where = el.id ? `#${el.id}` : `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`;
       if (el.scrollWidth > el.clientWidth + 1) out.push(`${where} "${text}" ${el.scrollWidth} > ${el.clientWidth}`);
-      else if (r.left < app.left - 1 || r.right > app.right + 1) out.push(`${where} "${text}" off screen (${Math.round(r.left)}…${Math.round(r.right)})`);
+      // (a horizontal scroller — decor kinds and tiles — may run past the screen: its rest is a swipe away)
+      else if ((r.left < app.left - 1 || r.right > app.right + 1) && !el.closest('#decor-tabs, #decor-tiles')) out.push(`${where} "${text}" off screen (${Math.round(r.left)}…${Math.round(r.right)})`);
     }
     return out;
   });
@@ -174,6 +175,21 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   // tabs: store and profile placeholders, the collection, statistics in the profile
   for (const tab of ['store', 'collection', 'profile']) {
     await openTab(page, tab);
+    // 6.4: the first visit to the shop starts its tour: the first card, then the hand on the bench; the last card
+    if (tab === 'store') {
+      await page.waitForSelector('.modal-card.tour', { visible: true, timeout: 10_000 * T });
+      await sleep(400);
+      out.push(...(await audit(page, `${lang} shop tour 1`)));
+      await page.click('#tour-ok');
+      await sleep(1200 * T);
+      out.push(...(await audit(page, `${lang} shop tour hand`)));
+      await page.evaluate(() => void (window as any).__shine.shopTourDone());
+      await page.waitForSelector('.modal-card.tour', { visible: true, timeout: 10_000 * T });
+      await sleep(400);
+      out.push(...(await audit(page, `${lang} shop tour done`)));
+      await page.click('#tour-ok');
+      await sleep(300);
+    }
     out.push(...(await audit(page, `${lang} ${tab}`)));
   }
   // 6.1: the shop — every hall (a closed one shows its lock), every furniture window at the widest price («Работа
@@ -274,11 +290,37 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
       }
     }
   }
+  // 6.4: «Украсить» — every kind's drawer in the attic (the biggest prices), placed / owned / price tiles
+  {
+    await page.evaluate(() => {
+      const s = (window as any).__shine.state;
+      s.restored = 70;
+      s.economy.coins = 0;
+      s.economy.shine = 0;
+      s.decor = { owned: ['attic:0:ficus', 'attic:4:landscape'], placed: { 'attic:0': 'ficus' } };
+    });
+    await openTab(page, 'workshop');
+    await openTab(page, 'store');
+    for (let i = 0; i < 2; i++) {
+      await page.click('#store-next').catch(() => {});
+      await sleep(900 * T);
+    }
+    await page.click('#store-decor');
+    await sleep(1200 * T);
+    for (const slot of [0, 4, 7, 8, 10]) {
+      await page.click(`.decor-slot[data-slot="${slot}"]`);
+      await sleep(400);
+      out.push(...(await audit(page, `${lang} decor slot ${slot}`)));
+    }
+    await page.click('#decor-done');
+    await sleep(500);
+  }
   await page.evaluate(() => {
     const s = (window as any).__shine.state;
     s.furniture = {};
     s.display = [];
     s.orders.slots = [];
+    s.decor = { owned: [], placed: {} };
     s.restored = 12;
   });
   // 4.2: every album tab (collection names, the reward line), the 3D view of a card, the collection reward window

@@ -514,13 +514,14 @@ async function checkShop(page, tag, safe) {
     const bad = await brokenText(page, '.modal-card.furniture .btn, .modal-card.furniture .modal-title, .furn-bonus span');
     if (bad.length) failures.push(`[${tag}] furniture window: ${bad.join('; ')}`);
     await shot(page, `${tag}-furniture.png`);
+    const n0 = await page.evaluate(() => window.__shine.log.events.length);
     await page.click('#furn-buy');
     await sleep(600);
-    const r = await page.evaluate(() => {
+    const r = await page.evaluate((n0) => {
       const g = window.__shine;
-      const ev = g.log.events.slice(-4);
+      const ev = g.log.events.slice(n0);
       return { tier: g.state.furniture.bench, shine: g.state.economy.shine, up: ev.filter((e) => e.type === 'furniture_up').length, spend: ev.find((e) => e.type === 'spend_shine')?.data?.what };
-    });
+    }, n0);
     if (r.tier !== 1 || r.up !== 1 || r.spend !== 'furniture:bench' || !(r.shine < 500)) failures.push(`[${tag}] shop: buying the bench: ${JSON.stringify(r)}`);
   }
 
@@ -583,6 +584,208 @@ async function checkShop(page, tag, safe) {
   }, saved);
   await page.click('[data-tab="workshop"]');
   await sleep(500);
+}
+
+/**
+ * 6.4: the shop tour on the first visit. Card 1 (picture, text), then the hand taps the bench tag and the hint says the
+ * first restore is free; the window's button is «бесплатно» and pulses; restoring spends no shine (furniture_up with
+ * free, no spend_shine), the last card follows, the hand goes, the tour is not shown again.
+ */
+async function checkShopTour(page, tag, safe) {
+  const saved = await page.evaluate(() => {
+    const g = window.__shine;
+    const s = g.state;
+    const keep = { restored: s.restored, furniture: { ...s.furniture }, shine: s.economy.shine };
+    s.restored = Math.max(s.restored, 30);
+    s.furniture = {};
+    s.freeRestore = true;
+    s.economy.shine = 0;
+    const tips = g.data.profile.tipsSeen;
+    for (const id of ['tour:shop1', 'tour:shop']) if (tips.includes(id)) tips.splice(tips.indexOf(id), 1);
+    return keep;
+  });
+  const card = async (what) => {
+    const ok = await page.waitForSelector('.modal-card.tour', { visible: true, timeout: 8000 * T }).then(() => true, () => false);
+    if (!ok) {
+      failures.push(`[${tag}] shop tour: no ${what} card`);
+      return;
+    }
+    await sleep(500 * T);
+    const c = await page.evaluate(() => {
+      const el = document.querySelector('.modal-card.tour');
+      return { img: el.querySelector('.tour-pic img')?.naturalWidth ?? 0, text: el.querySelector('.modal-text')?.textContent ?? '' };
+    });
+    if (!c.img || c.text.length < 20) failures.push(`[${tag}] shop tour ${what}: ${JSON.stringify(c)}`);
+    await smallText(page, `${tag} shop tour ${what}`);
+    if (safe) await checkSafeArea(page, `${tag} shop tour ${what}`);
+    const bad = await brokenText(page, '.modal-card.tour .btn, .modal-card.tour .modal-title');
+    if (bad.length) failures.push(`[${tag}] shop tour ${what}: ${bad.join('; ')}`);
+    await shot(page, `${tag}-tour-${what}.png`);
+    await page.click('#tour-ok');
+    await page.waitForFunction(() => !window.__shine.ui.modalOpen, { timeout: 5000 * T }).catch(() => {});
+  };
+  await page.click('[data-tab="store"]');
+  await card('first');
+  await sleep(1200 * T);
+  const hand = await page.evaluate(() => {
+    const h = document.querySelector('#store-hand');
+    const b = document.querySelector('[data-furn="bench"]');
+    if (!h || !b || h.classList.contains('hidden')) return null;
+    const r = h.getBoundingClientRect(), q = b.getBoundingClientRect();
+    return { d: Math.hypot(r.left - (q.left + q.width / 2), r.top - (q.top + q.height / 2)), hint: document.querySelector('#store-hint')?.textContent ?? '' };
+  });
+  if (!hand || hand.d > 60 || !/бесплатно/.test(hand.hint)) failures.push(`[${tag}] shop tour: the hand on the bench ${JSON.stringify(hand)}`);
+  await shot(page, `${tag}-tour-hand.png`);
+  await page.click('[data-furn="bench"]');
+  await page.waitForSelector('#furn-buy', { visible: true, timeout: 5000 * T }).catch(() => {});
+  const btn = await page.evaluate(() => {
+    const b = document.querySelector('#furn-buy');
+    return b ? { text: b.textContent, disabled: b.disabled, pulse: b.classList.contains('pulse') } : null;
+  });
+  if (!btn || btn.disabled || !btn.pulse || !/бесплатно/.test(btn.text)) failures.push(`[${tag}] shop tour: the free button ${JSON.stringify(btn)}`);
+  {
+    const bad = await brokenText(page, '.modal-card.furniture .btn');
+    if (bad.length) failures.push(`[${tag}] shop tour: ${bad.join('; ')}`);
+  }
+  await page.click('#furn-buy').catch(() => {});
+  await sleep(400);
+  const r = await page.evaluate(() => {
+    const g = window.__shine;
+    const ev = g.log.events.slice(-4);
+    return { tier: g.state.furniture.bench, shine: g.state.economy.shine, free: g.state.freeRestore, up: ev.find((e) => e.type === 'furniture_up')?.data, spend: ev.some((e) => e.type === 'spend_shine') };
+  });
+  if (r.tier !== 1 || r.shine !== 0 || r.free || !r.up?.free || r.spend) failures.push(`[${tag}] shop tour: the free restore ${JSON.stringify(r)}`);
+  await card('done');
+  const after = await page.evaluate(() => ({
+    hand: !document.querySelector('#store-hand') || document.querySelector('#store-hand').classList.contains('hidden'),
+    seen: window.__shine.data.profile.tipsSeen.includes('tour:shop'),
+  }));
+  if (!after.hand || !after.seen) failures.push(`[${tag}] shop tour: after the tour ${JSON.stringify(after)}`);
+  // not again
+  await page.click('[data-tab="workshop"]');
+  await sleep(300);
+  await page.click('[data-tab="store"]');
+  await sleep(1000 * T);
+  if (await page.evaluate(() => window.__shine.ui.modalOpen)) failures.push(`[${tag}] shop tour: shown again`);
+  await page.evaluate((k) => {
+    const s = window.__shine.state;
+    s.restored = k.restored;
+    s.furniture = k.furniture;
+    s.economy.shine = k.shine;
+  }, saved);
+  await page.click('[data-tab="workshop"]');
+  await sleep(400);
+}
+
+/**
+ * 6.4: «Украсить». The mode hides the hall bar and tags, shows 12 slots inside the room, the drawer with 5 kinds and
+ * tiles (pictures, names and prices fit); a first tap on a price tile tries it on, the second buys it (decor_place,
+ * spend_shine for shine), a bought variant swaps back for free (decor_place without cost), not enough — the price stays
+ * and nothing is placed; «Готово» returns the hall with the decor standing in it.
+ */
+async function checkDecor(page, tag, safe) {
+  const saved = await page.evaluate(() => {
+    const s = window.__shine.state;
+    const keep = JSON.parse(JSON.stringify({ restored: s.restored, decor: s.decor, coins: s.economy.coins, shine: s.economy.shine }));
+    s.restored = Math.max(s.restored, 30);
+    s.decor = { owned: [], placed: {} };
+    s.economy.coins = 10000;
+    s.economy.shine = 100;
+    return keep;
+  });
+  await page.click('[data-tab="store"]');
+  await page.evaluate(() => {
+    const b = document.querySelector('#store-prev');
+    for (let i = 0; i < 3; i++) if (!b.disabled) b.click();
+  });
+  await sleep(1500 * T);
+  if (!(await page.$('#store-decor'))) {
+    failures.push(`[${tag}] decor: no «Украсить» in the hall`);
+    return;
+  }
+  await page.click('#store-decor');
+  await sleep(1500 * T);
+  const vp = page.viewport();
+  const m = await page.evaluate(() => {
+    const vis = (q) => { const e = document.querySelector(q); return !!e && e.offsetParent !== null && getComputedStyle(e).display !== 'none'; };
+    const bar = document.querySelector('#decor-bar').getBoundingClientRect();
+    const drawer = document.querySelector('#decor-drawer').getBoundingClientRect();
+    const slots = [...document.querySelectorAll('.decor-slot')].map((e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, hidden: e.classList.contains('hidden') }; });
+    return {
+      on: document.querySelector('#store').classList.contains('decor'),
+      hallBar: vis('#store-bar'), tags: vis('#store-tags'),
+      barBottom: bar.bottom, drawerTop: drawer.top,
+      slots, kinds: document.querySelectorAll('.decor-tab').length,
+      tiles: [...document.querySelectorAll('.decor-tile')].map((e) => ({ v: e.dataset.variant, img: e.querySelector('img')?.naturalWidth ?? 0 })),
+    };
+  });
+  if (!m.on || m.hallBar || m.tags) failures.push(`[${tag}] decor: the mode ${JSON.stringify({ on: m.on, bar: m.hallBar, tags: m.tags })}`);
+  if (m.slots.length !== 12 || m.kinds !== 5 || m.tiles.length !== 4 || m.tiles.some((x) => !x.img)) failures.push(`[${tag}] decor: ${m.slots.length} slots, ${m.kinds} kinds, tiles ${JSON.stringify(m.tiles)}`);
+  for (const [i, s] of m.slots.entries())
+    if (!s.hidden && (s.l < -2 || s.r > vp.width + 2 || s.t < m.barBottom - 24 || s.b > m.drawerTop + 24)) failures.push(`[${tag}] decor: slot ${i} off the room (${Math.round(s.l)},${Math.round(s.t)})`);
+  await smallText(page, `${tag} decor`);
+  if (safe) await checkSafeArea(page, `${tag} decor`);
+  {
+    const bad = await brokenText(page, '#decor-bar h2, #decor-sub, #decor-done, .decor-tab, .tile-name, .tile-status');
+    if (bad.length) failures.push(`[${tag}] decor: ${bad.join('; ')}`);
+  }
+  await shot(page, `${tag}-decor.png`);
+  // slot 0 is a plant: variants 0 coins, 1 shine; try on, then buy
+  const [coinV, shineV] = m.tiles.map((x) => x.v);
+  const tile = (v) => page.click(`.decor-tile[data-variant="${v}"]`);
+  await page.click('.decor-slot[data-slot="0"]');
+  await tile(shineV);
+  await sleep(300);
+  const tried = await page.evaluate(() => ({ placed: window.__shine.state.decor.placed['workshop:0'] ?? null, sel: document.querySelector('.decor-tile.selected')?.dataset.variant }));
+  if (tried.placed || tried.sel !== shineV) failures.push(`[${tag}] decor: trying on bought it or did not select ${JSON.stringify(tried)}`);
+  await tile(shineV);
+  await sleep(300);
+  const bought = await page.evaluate(() => {
+    const g = window.__shine;
+    const ev = g.log.events.slice(-3);
+    return { placed: g.state.decor.placed['workshop:0'], shine: g.state.economy.shine, put: ev.find((e) => e.type === 'decor_place')?.data, spend: ev.find((e) => e.type === 'spend_shine')?.data?.what, status: document.querySelector('.decor-tile.placed')?.dataset.variant };
+  });
+  if (bought.placed !== shineV || !(bought.shine < 100) || !bought.put || bought.spend !== 'decor:workshop:0' || bought.status !== shineV) failures.push(`[${tag}] decor: buying ${JSON.stringify(bought)}`);
+  await tile(coinV);
+  await tile(coinV);
+  await sleep(300);
+  // back to the bought one — free
+  // (helpers keep paying coins meanwhile: the event says what the swap cost)
+  const c0 = await page.evaluate(() => window.__shine.state.economy.shine);
+  await tile(shineV);
+  await sleep(300);
+  const swap = await page.evaluate(() => {
+    const g = window.__shine;
+    const e = g.log.events.filter((x) => x.type === 'decor_place').at(-1)?.data;
+    return { placed: g.state.decor.placed['workshop:0'], shine: g.state.economy.shine, ev: e };
+  });
+  if (swap.placed !== shineV || swap.shine !== c0 || swap.ev?.variant !== shineV || swap.ev.coins || swap.ev.shine) failures.push(`[${tag}] decor: a free swap ${JSON.stringify({ swap, c0 })}`);
+  // not enough: nothing is placed
+  await page.evaluate(() => { window.__shine.state.economy.coins = 0; window.__shine.state.economy.shine = 0; });
+  await page.click('.decor-slot[data-slot="4"]');
+  const v4 = await page.$$eval('.decor-tile', (l) => l[3].dataset.variant);
+  await tile(v4);
+  await tile(v4);
+  await sleep(300);
+  if (await page.evaluate(() => window.__shine.state.decor.placed['workshop:4'])) failures.push(`[${tag}] decor: placed without the money`);
+  await page.click('#decor-done');
+  await sleep(1200 * T);
+  const back = await page.evaluate(() => ({
+    on: document.querySelector('#store').classList.contains('decor'),
+    tags: document.querySelectorAll('#store-tags .furn-tag').length,
+    visible: window.__shine.debugInfo().shopDecor,
+  }));
+  if (back.on || back.tags !== 8 || back.visible !== 1) failures.push(`[${tag}] decor: after «Готово» ${JSON.stringify(back)}`);
+  await shot(page, `${tag}-decor-hall.png`);
+  await page.evaluate((k) => {
+    const s = window.__shine.state;
+    s.restored = k.restored;
+    s.decor = k.decor;
+    s.economy.coins = k.coins;
+    s.economy.shine = k.shine;
+  }, saved);
+  await page.click('[data-tab="workshop"]');
+  await sleep(400);
 }
 
 /**
@@ -1692,11 +1895,14 @@ async function run(browser, vw, vh, tag, full, safe = false) {
   }
   if (!full) {
     await checkTexts(page, tag, safe);
+    await checkShopTour(page, tag, safe);
     await checkTabs(page, tag, safe);
     await checkShop(page, tag, safe);
     await checkShowcase(page, tag, safe);
     step('showcases checked');
     await checkOrders(page, tag, safe);
+    await checkDecor(page, tag, safe);
+    step('decor checked');
     await checkIntroCards(page, tag, safe);
     await checkModalClose(page, tag);
     await checkOtherWindows(page, tag, safe);
@@ -1727,7 +1933,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('items cleaned', true); await checkTimeAndSessions(page);
     step('time/sessions checked'); await checkSheetsAndQuality(page);
     step('sheets/quality checked', true); await checkHelpersAndLevels(page, tag);
-    step('helpers/levels checked'); await checkTexts(page, tag); await checkTabs(page, tag, false); await checkShop(page, tag, false); await checkShowcase(page, tag, false); await checkOrders(page, tag, false); await checkIntroCards(page, tag, false);
+    step('helpers/levels checked'); await checkTexts(page, tag); await checkShopTour(page, tag, false); await checkTabs(page, tag, false); await checkShop(page, tag, false); await checkShowcase(page, tag, false); await checkOrders(page, tag, false); await checkDecor(page, tag, false); await checkIntroCards(page, tag, false);
     step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step(`widget overlap checked (${report.itemsCheckedForOverlap} items)`, true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked'); await checkThinWall(page);

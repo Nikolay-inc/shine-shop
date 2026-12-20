@@ -5,7 +5,8 @@
 // Tier looks: 0 «В пыли» — grey-green, dull, cobwebbed; 1 — clean; 2 — extra parts (minTier 2) and more gloss;
 // 3 — gold trims and a glint.
 import * as THREE from 'three';
-import { DISPLAY_PLACES_MAX, FURNITURE, HALLS, displayPlaceInfo, hallOpen, tierOf, type DisplayItem, type HallId } from '../core';
+import { DECOR_SLOTS, DISPLAY_PLACES_MAX, FURNITURE, HALLS, HALL_DECOR, decorSlotKey, displayPlaceInfo, hallOpen, tierOf, type DisplayItem, type HallId } from '../core';
+import { SIGN_Y, buildDecor, disposeDecor } from './decorArt';
 
 const ROOM_W = 5;
 const ROOM_D = 7;
@@ -20,6 +21,11 @@ const CAM_Y = 3.4;
 const FURN_SCALE = 0.62;
 /** Height the chandelier builder was made for (it hangs from this). */
 const CH = 3.6;
+/** «Украсить»: the front edge of the floor that must stay in view (the front plants and rugs stand behind it). */
+const WHOLE_FRONT_Z = -0.6;
+/** «Украсить»: the outer front plant slot (x, z) that must stay inside the screen's sides. */
+const WHOLE_SIDE_X = 1.55;
+const WHOLE_SIDE_Z = -1.05;
 /** Halls are this far apart along x (fog hides the neighbours). */
 const HALL_STEP = 14;
 
@@ -310,6 +316,46 @@ const PLACE: Record<string, [number, number, number, number]> = {
   grandclock: [-1.4, 0, -2.6, 0.5], piano: [1.3, 0, -2.6, -0.5], globe: [0.65, 0, -1.65, 0], gramophone: [-0.65, 0, -1.65, 0.3],
 };
 
+/**
+ * Where the 12 decor slots of each hall stand (6.4), in hall coordinates: [x, y, z, rotation y]. Kinds by index —
+ * `HALL_DECOR`: 0–3 plants and 7 the sign on its stand (floor), 4–6 paintings (back wall, y — the middle), 8–9 rugs
+ * (floor), 10–11 garlands (the middle of the string, under the cornice).
+ */
+const BACK = -ROOM_D / 2 + 0.01;
+const DECOR_PLACE: Record<HallId, [number, number, number, number][]> = {
+  workshop: [
+    [-1.45, 0, -1.05, 0.3], [1.45, 0, -1.05, -0.3], [-0.3, 0, -2.45, 0], [1.55, 0, -2.0, 0],
+    [-1.2, 2.2, BACK, 0], [1.3, 2.05, BACK, 0], [-0.62, 1.75, BACK, 0],
+    [0.55, 0, -0.95, -0.25],
+    [0, 0, -1.0, 0], [-0.75, 0, -1.75, 0.3],
+    [-0.95, 2.86, BACK + 0.03, 0], [1.0, 2.86, BACK + 0.03, 0],
+  ],
+  sales: [
+    [-1.5, 0, -1.05, 0.3], [1.5, 0, -1.05, -0.3], [-0.62, 0, -3.05, 0], [0.62, 0, -3.05, 0],
+    [-1.2, 2.3, BACK, 0], [1.2, 2.3, BACK, 0], [-0.85, 1.65, BACK, 0],
+    [0.5, 0, -0.62, -0.2],
+    [-1.0, 0, -2.3, 0], [1.0, 0, -2.3, 0],
+    [-0.95, 2.86, BACK + 0.03, 0], [0.95, 2.86, BACK + 0.03, 0],
+  ],
+  attic: [
+    [-1.5, 0, -1.05, 0.3], [1.5, 0, -1.05, -0.3], [0.25, 0, -2.4, 0], [-1.15, 0, -2.0, 0],
+    [0, 2.3, BACK, 0], [1.2, 2.0, BACK, 0], [-0.85, 2.05, BACK, 0],
+    [0.3, 0, -1.0, -0.2],
+    [0, 0, -1.0, 0], [-0.55, 0, -2.2, 0],
+    [-0.95, 2.6, BACK + 0.03, 0], [0.95, 2.6, BACK + 0.03, 0],
+  ],
+};
+
+/** The marker point of a slot, from its origin: plants and the sign — their middle; garlands — towards the outer end. */
+function decorMarker(slot: number, x: number, out: THREE.Vector3): THREE.Vector3 {
+  const k = HALL_DECOR[slot];
+  if (k === 'flower') return out.set(0, 0.4, 0);
+  if (k === 'sign') return out.set(0, SIGN_Y, 0.05);
+  if (k === 'rug') return out.set(0, 0.02, 0);
+  if (k === 'garland') return out.set(Math.sign(x) * 0.4, -0.12, 0);
+  return out.set(0, 0, 0.02);
+}
+
 /** Applies a tier's look to a built piece. */
 function applyTier(g: THREE.Object3D, tier: number) {
   g.traverse((o) => {
@@ -479,6 +525,7 @@ interface Piece {
 }
 
 const tmpV = new THREE.Vector3();
+const tmpV2 = new THREE.Vector3();
 
 export interface ShopAnchor {
   id: string;
@@ -635,24 +682,46 @@ export class ShopScene {
   private fit() {
     const tanV = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const tanH = tanV * this.camera.aspect;
-    this.dist = VIEW_W / 2 / tanH;
     const top = 1 - (2 * this.clearTop) / this.height;
     const bottom = -1 + (2 * this.clearBottom) / this.height;
     const mid = (top + bottom) / 2;
-    // the band's middle shows the furniture (between the back row and the front row, at counter height)
-    let best = 1.2, bestErr = Infinity;
-    for (let ly = 0.2; ly <= 2.4; ly += 0.02) {
-      this.lookY = ly;
-      this.place(0);
-      tmpV.set(0, 0.7, -2.4).project(this.camera);
-      const err = Math.abs(tmpV.y - mid);
-      if (err < bestErr) {
-        bestErr = err;
-        best = ly;
+    // the band's middle shows the furniture (between the back row and the front row, at counter height);
+    // «Украсить» (whole) — the camera steps back until the room from the cornice to the front floor fits the band
+    let viewW = VIEW_W;
+    for (;;) {
+      this.dist = viewW / 2 / tanH;
+      let best = 1.2, bestErr = Infinity;
+      for (let ly = 0.2; ly <= 2.4; ly += 0.02) {
+        this.lookY = ly;
+        this.place(0);
+        let err: number;
+        // (the room's top under the decor bar: on a tall screen the spare height goes to the floor, not the void)
+        if (this.whole) err = Math.abs(tmpV.set(0, ROOM_H - 0.05, -ROOM_D / 2).project(this.camera).y - top);
+        else err = Math.abs(tmpV.set(0, 0.7, -2.4).project(this.camera).y - mid);
+        if (err < bestErr) {
+          bestErr = err;
+          best = ly;
+        }
       }
+      this.lookY = best;
+      if (!this.whole || viewW >= 7) break;
+      this.place(0);
+      const hi = tmpV.set(0, ROOM_H - 0.05, -ROOM_D / 2).project(this.camera).y;
+      const lo = tmpV.set(0, 0, WHOLE_FRONT_Z).project(this.camera).y;
+      // the front plants (closest to the camera) stay inside the screen's sides
+      const side = tmpV.set(WHOLE_SIDE_X, 0.4, WHOLE_SIDE_Z).project(this.camera).x;
+      if (hi <= top && lo >= bottom && side <= 0.86) break;
+      viewW += 0.1;
     }
-    this.lookY = best;
     this.place(this.camX);
+  }
+
+  /** «Украсить» (6.4): the whole room, from the cornice to the front floor, between the decor bar and the drawer. */
+  private whole = false;
+  setWhole(on: boolean) {
+    if (this.whole === on) return;
+    this.whole = on;
+    this.fit();
   }
 
   private lookY = 1.2;
@@ -738,6 +807,77 @@ export class ShopScene {
     }
     out.length = n;
     return out;
+  }
+
+  // ---------- decor (6.4) ----------
+
+  /** Built decor models by `hall:slot:variant` (built once, shown when placed or previewed). */
+  private decorModels = new Map<string, THREE.Object3D>();
+  /** What each slot shows now (`hall:slot` → key in decorModels). */
+  private decorShown = new Map<string, string>();
+
+  private decorModel(hall: HallId, slot: number, variant: string): THREE.Object3D {
+    const key = `${hall}:${slot}:${variant}`;
+    let m = this.decorModels.get(key);
+    if (!m) {
+      m = buildDecor(HALL_DECOR[slot], variant);
+      const [x, y, z, ry] = DECOR_PLACE[hall][slot];
+      m.position.set(x, y, z);
+      m.rotation.y = ry;
+      this.halls.get(hall)!.add(m);
+      this.decorModels.set(key, m);
+    }
+    return m;
+  }
+
+  /** Shows the placed decor; `preview` replaces one slot's variant (the «Украсить» mode tries it on). */
+  setDecor(placed: Readonly<Record<string, string>>, preview: { hall: HallId; slot: number; variant: string } | null = null) {
+    for (const h of HALLS) {
+      for (let slot = 0; slot < DECOR_SLOTS; slot++) {
+        const sk = decorSlotKey(h.id, slot);
+        const variant = preview && preview.hall === h.id && preview.slot === slot ? preview.variant : (placed[sk] ?? null);
+        const want = variant ? `${h.id}:${slot}:${variant}` : '';
+        const was = this.decorShown.get(sk) ?? '';
+        if (want === was) continue;
+        if (was) this.decorModels.get(was)!.visible = false;
+        if (variant) this.decorModel(h.id, slot, variant).visible = true;
+        this.decorShown.set(sk, want);
+      }
+    }
+  }
+
+  /** Screen points of the current hall's decor slots (the «Украсить» markers). */
+  decorAnchors(out: ShopAnchor[] = []): ShopAnchor[] {
+    const hallId = HALLS[this.hall].id;
+    const hx = this.halls.get(hallId)!.position.x;
+    for (let slot = 0; slot < DECOR_SLOTS; slot++) {
+      const [x, y, z] = DECOR_PLACE[hallId][slot];
+      decorMarker(slot, x, tmpV).add(tmpV2.set(x + hx, y, z)).project(this.camera);
+      const a = out[slot] ?? (out[slot] = { id: '', x: 0, y: 0 });
+      a.id = String(slot);
+      a.x = ((tmpV.x + 1) / 2) * this.width;
+      a.y = ((1 - tmpV.y) / 2) * this.height;
+    }
+    out.length = DECOR_SLOTS;
+    return out;
+  }
+
+  /** Decor models shown in the current hall (for e2e). */
+  get decorVisible(): number {
+    const hallId = HALLS[this.hall].id;
+    let n = 0;
+    for (const [sk, key] of this.decorShown) if (key && sk.startsWith(`${hallId}:`)) n++;
+    return n;
+  }
+
+  /** A sprite of a decor variant (the «Украсить» tiles), as a data URL. */
+  decorPicture(renderer: THREE.WebGLRenderer, env: THREE.Texture | null, slot: number, variant: string, size = 128): string {
+    const g = buildDecor(HALL_DECOR[slot], variant, true);
+    // rugs lie flat: tilt them towards the camera so the pattern shows
+    if (HALL_DECOR[slot] === 'rug') g.rotation.x = 0.9;
+    const url = studioShot(renderer, env, g, size);
+    disposeDecor(g);
+    return url;
   }
 
   // ---------- showcases (6.2) ----------
