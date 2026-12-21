@@ -16,6 +16,9 @@ export const TIP_HAND = 'hand';
 /** The shop tour (6.4): its first card was shown / the whole tour is over. */
 export const TIP_SHOP_START = 'tour:shop1';
 export const TIP_SHOP = 'tour:shop';
+/** Р.4: the hand showed the goal card (it opens the shop) and the helper bubble (it opens the helpers). */
+export const TIP_GOAL = 'tip:goal';
+export const TIP_HELPERS = 'tip:helpers';
 /** The «Новое» card of a layer was shown (profile.tipsSeen). */
 export const introTip = (id: string) => `intro:${id}`;
 

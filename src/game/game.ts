@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
-  type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_HAND, TIP_SHOP, TIP_SHOP_START,
+  goals, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
 import { Sound } from '../audio/sound';
@@ -40,6 +40,10 @@ export function safeStorage(): Storage | null {
 }
 
 const RARITY_ORDER = ['common', 'rare', 'epic'];
+/** Cleaning streak (Р.4): a new word every STREAK_STEP s of cleaning; a pause of STREAK_GAP s ends it; up to ×3. */
+const STREAK_STEP = 2.5;
+const STREAK_GAP = 0.8;
+const STREAK_MAX = 3;
 
 export class Game {
   private saves = new SaveService(safeStorage());
@@ -207,14 +211,18 @@ export class Game {
     await this.offerOffline();
   }
 
-  /** HUD areas the item must stay clear of (Б13): the corner helper widget and the goals row. */
+  /** HUD areas the item must stay clear of (Б13): the helper bubble, and the free band for framing (Р.4). */
   private updateHudZones() {
     const r = this.root.getBoundingClientRect();
     const zone = (sel: string) => {
       const b = this.root.querySelector(sel)!.getBoundingClientRect();
       return { left: b.left - r.left, top: b.top - r.top, right: b.right - r.left, bottom: b.bottom - r.top };
     };
-    this.stage.setHudZones([zone('#helper-widget'), zone('#goals')]);
+    // Р.4: the item is centred in the free band between the goal card and the item name; the bubble pushes it back
+    const goal = zone('#goals');
+    const info = zone('#item-info');
+    const top = goal.bottom > goal.top ? goal.bottom + 8 : zone('#hud .top').bottom + 8;
+    this.stage.setHudZones([zone('#helper-widget')], { top, bottom: info.top - 6 });
   }
 
   private silhouettes = new Map<string, string | null>();
@@ -274,6 +282,8 @@ export class Game {
     item.uniforms.uDull.value = canPolish(c.n) ? 1 : 0;
     this.cleaner.reset(item.raster, itemLayers(def), dirt.amounts, dirt.stickers, dirt.cracks);
     this.teach = null;
+    this.streakT = this.streakLevel = this.streakP = 0;
+    this.streakLog = [];
     this.ui.refresh();
     this.updateHudZones(); // goals may have changed height (two-line names)
     this.stage.setItem(item, sizeCm, radiusCm);
@@ -869,6 +879,12 @@ export class Game {
       polish: this.phase === 'polish' || this.phase === 'choose' ? { share: this.polishShare, hand: this.polishHand, price: currentPrice(this.state) } : null,
       dull: this.item?.uniforms.uDull.value ?? 0,
       puttyStroke: this.puttyStroke,
+      /** Cleaning streak words shown on this item (Р.4: 1 «Хорошо», 2 «Отлично», 3 «Блестяще!») and the tip hand. */
+      streak: this.streakLog,
+      tip: this.tipShown,
+      /** The goals (`kind:id`; the card shows the first) and what the first one costs. */
+      goals: goals(this.state).map((g) => `${g.kind}:${g.id}`),
+      goalNeed: goals(this.state)[0]?.need ?? 0,
       /** WebGL frames drawn so far (stays still while another tab is in front). */
       renders: this.stage.renders,
       shopRenders: this.shop?.renders ?? 0,
@@ -1206,6 +1222,60 @@ export class Game {
     this.ui.renderStore(true);
     this.markTip(TIP_SHOP);
     await this.ui.tourCard(t('tour.shop_done'), t('tour.shop3'), this.furniturePic('bench', 1));
+  }
+
+  // ---------- cleaning streak and the new places (Р.4) ----------
+
+  private streakP = 0;
+  private streakGain = 0;
+  private streakT = 0;
+  private streakLevel = 0;
+
+  /**
+   * «Хорошо» → «Отлично» → «Блестяще!»: every STREAK_STEP seconds of cleaning without a pause (the finger down and
+   * the progress growing) — a word near the item, nothing else; a pause of STREAK_GAP ends the streak.
+   */
+  private streakFrame(dt: number) {
+    this.streakGain -= dt;
+    if (this.input.cleaning && this.streakGain > 0) this.streakT += dt;
+    else if (this.streakGain < -STREAK_GAP) {
+      this.streakT = 0;
+      this.streakLevel = 0;
+    }
+    const level = Math.min(STREAK_MAX, Math.floor(this.streakT / STREAK_STEP));
+    if (level > this.streakLevel) {
+      this.streakLevel = level;
+      this.ui.streak(level, this.itemPx.x + this.itemPx.r * 0.45, this.itemPx.y - this.itemPx.r * 0.55);
+      this.logStreak(level);
+    }
+  }
+
+  /** e2e: the streak levels reached on this item. */
+  private streakLog: number[] = [];
+  private logStreak(level: number) {
+    if (this.streakLog.length < 32) this.streakLog.push(level);
+  }
+
+  private tipShown: 'goal' | 'helpers' | null = null;
+  private tipT = 0;
+
+  /** The hand shows the goal card once it is ready, then the helper bubble once a helper is affordable. */
+  private tipFrame(dt: number) {
+    this.tipT -= dt;
+    if (this.tipT > 0) return;
+    this.tipT = 0.4;
+    const seen = this.data.profile.tipsSeen;
+    const busy = this.sheetOpen || this.ui.modalOpen || this.phase !== 'clean' || !!this.teach || !this.handTipSeen();
+    let want: 'goal' | 'helpers' | null = null;
+    if (!busy) {
+      const g = goals(this.state)[0];
+      if (!seen.includes(TIP_GOAL) && g && g.kind !== 'album' && g.have >= g.need) want = 'goal';
+      else if (!seen.includes(TIP_HELPERS) && this.ui.canHelp) want = 'helpers';
+    }
+    if (want !== this.tipShown) {
+      this.tipShown = want;
+      this.ui.tipHand(want);
+    }
   }
 
   private markTip(id: string) {
@@ -1578,6 +1648,11 @@ export class Game {
         this.ui.refresh();
         this.save();
       },
+      tipDone: (kind) => {
+        this.markTip(kind === 'goal' ? TIP_GOAL : TIP_HELPERS);
+        this.tipShown = null;
+        this.ui.tipHand(null);
+      },
       toggleSound: () => {
         this.sound.unlock();
         this.data.profile.muted = !this.data.profile.muted;
@@ -1868,6 +1943,7 @@ export class Game {
     }
 
     this.ui.drawHelper(dt);
+    this.tipFrame(dt);
 
     // cleaning: scrub-in-place while holding, sound by finger speed, progress
     if (this.phase === 'clean') {
@@ -1892,6 +1968,8 @@ export class Game {
         this.progressTimer = 0;
         this.painted = false;
         const p = this.cleaner.computeProgress();
+        if (p > this.streakP + 0.0004) this.streakGain = STREAK_GAP;
+        this.streakP = p;
         this.ui.setProgress(p);
         if (p >= AUTO_FINISH) void this.finish();
       }
@@ -1902,6 +1980,7 @@ export class Game {
         const d = this.cleaner.dirtiestDirection();
         if (d) this.stage.faceDirection(d);
       }
+      this.streakFrame(dt);
       this.rustleT -= dt;
       this.puttyT -= dt;
       this.peelT -= dt;

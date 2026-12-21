@@ -16,8 +16,10 @@ import { CustomerBubble, DecorSlot, DecorTile, OrderCard, OrderWait, REP_ICON, R
 import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
 
 export interface UiActions {
-  /** Sound off in the header (player profile, not progress). */
+  /** Sound off (settings window; player profile, not progress). */
   isMuted(): boolean;
+  /** The player tapped the place a tip pointed at (Р.4: the goal opens the shop, the bubble the helpers). */
+  tipDone(kind: 'goal' | 'helpers'): void;
   selectTool(id: string): void;
   buyTool(id: string): void;
   upgradeTool(id: string): void;
@@ -86,10 +88,13 @@ export class Ui {
   private helperCtx!: CanvasRenderingContext2D;
   private helperT = 0;
   private hwBarPct = -1;
+  /** Some helper or helper level is affordable (the bubble's dot; the helpers tip). */
+  canHelp = false;
+  private streakTimer = 0;
   private coinsShown = 0;
   private goalsKey = '';
   private modal!: Modal;
-  private el!: Record<'coins' | 'rate' | 'shine' | 'goals' | 'tools' | 'hw' | 'hwTitle' | 'hwSub' | 'hwBar' | 'cursor' | 'shopBtn' | 'helpersBtn' | 'sheetBody', HTMLElement>;
+  private el!: Record<'coins' | 'rate' | 'shine' | 'goals' | 'tools' | 'hw' | 'hwSub' | 'hwBar' | 'cursor' | 'sheetBody', HTMLElement>;
 
   constructor(private root: HTMLElement, private a: UiActions, private getState: () => GameState) {
     this.build();
@@ -106,20 +111,23 @@ export class Ui {
             <div class="pill shine" id="shine-pill" aria-label="${t('hud.shine')}"><span class="ico">${ICONS.shine}</span><b id="shine">0</b></div>
           </div>
           <div class="top-actions">
-            <button class="icon-btn" id="btn-sound" aria-label="${t('hud.sound')}"></button>
+            <button class="icon-btn" id="btn-settings" aria-label="${t('hud.settings')}">${ICONS.gear}</button>
           </div>
         </header>
         <div id="hud-left" class="ws">
           <div id="goals"></div>
           <button id="helper-widget" aria-label="${t('hud.helpers')}">
-            <canvas width="128" height="96"></canvas>
-            <div class="hw-text"><b id="hw-title"></b><small id="hw-sub"></small></div>
-            <div class="bar"><i id="hw-bar"></i></div>
+            <span class="hw-face"><canvas width="128" height="96"></canvas><i class="hw-ring" id="hw-bar"></i></span>
+            <span class="hw-dot" aria-hidden="true"></span>
+            <small id="hw-sub"></small>
           </button>
         </div>
+        <div id="streak" class="ws" aria-live="polite"></div>
+        <div id="tip-hand" class="hidden" aria-hidden="true"><div class="hand">${ICONS.hand}</div><p class="tip-text"></p></div>
         <div id="item-info" class="ws">
-          <div class="item-line"><span id="item-name"></span><span id="item-badge" class="badge"></span></div>
-          <div class="progress-row"><div class="progress"><i id="progress-fill"></i></div><span id="progress-text">0%</span></div>
+          <span id="item-badge" class="ribbon"></span>
+          <div class="item-line"><span id="item-name"></span></div>
+          <div class="progress-row"><div class="progress"><i id="progress-fill"></i><span class="p-star" aria-hidden="true">★</span></div><span id="progress-text">0%</span></div>
         </div>
         <div id="tools" class="ws"></div>
         <div id="polish-bar" class="ws hidden">
@@ -127,10 +135,6 @@ export class Ui {
           <button id="polish-btn" class="btn primary"></button>
           <button id="polish-done" class="btn primary"></button>
         </div>
-        <nav id="nav" class="ws">
-          <button data-sheet="shop">${ICONS.shop}<span>${t('nav.shop')}</span></button>
-          <button data-sheet="helpers">${ICONS.helper}<span>${t('nav.helpers')}</span></button>
-        </nav>
         <section id="store" class="hidden" aria-labelledby="store-name">
           <div id="store-bar">
             <button class="icon-btn" id="store-prev" aria-label="${t('store.prev')}">${CHEVRON_L}</button>
@@ -176,21 +180,19 @@ export class Ui {
       goals: $('#goals', this.root),
       tools: $('#tools', this.root),
       hw: $('#helper-widget', this.root),
-      hwTitle: $('#hw-title', this.root),
       hwSub: $('#hw-sub', this.root),
       hwBar: $('#hw-bar', this.root),
       cursor: $('#cursor', this.root),
-      shopBtn: $('[data-sheet="shop"]', this.root),
-      helpersBtn: $('[data-sheet="helpers"]', this.root),
       sheetBody: $('#sheet-body', this.root),
     };
     this.el.goals.addEventListener('click', (e) => {
       const g = (e.target as HTMLElement).closest<HTMLElement>('.goal');
       if (!g) return;
+      this.a.tipDone('goal');
       if (g.dataset.kind === 'album') this.setTab('collection');
       else this.openSheet(g.dataset.kind === 'helper' ? 'helpers' : 'shop');
     });
-    $('#btn-sound', this.root).addEventListener('click', () => this.a.toggleSound());
+    $('#btn-settings', this.root).addEventListener('click', () => void this.showSettings());
     for (const [id, v] of [['sell-now', 'sell'], ['polish-btn', 'polish'], ['polish-done', 'done']] as const) {
       $(`#${id}`, this.root).addEventListener('click', () => {
         const p = this.polishPick;
@@ -201,7 +203,10 @@ export class Ui {
     }
     this.root.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.addEventListener('click', () => this.setTab(b.dataset.tab as TabId)));
     $('#screen-body', this.root).addEventListener('click', (e) => this.onSheetClick(e));
-    $('#helper-widget', this.root).addEventListener('click', () => this.openSheet('helpers'));
+    $('#helper-widget', this.root).addEventListener('click', () => {
+      this.a.tipDone('helpers');
+      this.openSheet('helpers');
+    });
     $('#store-prev', this.root).addEventListener('click', () => this.a.shopHall(this.storeHall - 1));
     $('#store-next', this.root).addEventListener('click', () => this.a.shopHall(this.storeHall + 1));
     $('#store-actions', this.root).addEventListener('click', (e) => {
@@ -231,7 +236,6 @@ export class Ui {
     });
     $('#sheet-close', this.root).addEventListener('click', () => this.closeSheet());
     $('#sheet-backdrop', this.root).addEventListener('click', () => this.closeSheet());
-    this.root.querySelectorAll<HTMLButtonElement>('#nav button').forEach((b) => b.addEventListener('click', () => this.openSheet(b.dataset.sheet as SheetKind)));
     $('#tools', this.root).addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-tool]');
       if (!b) return;
@@ -255,9 +259,6 @@ export class Ui {
   /** Full HUD update — after purchases, sales, item changes, selections. */
   refresh() {
     const s = this.getState();
-    const muted = this.a.isMuted();
-    $('#btn-sound', this.root).innerHTML = muted ? ICONS.soundOff : ICONS.soundOn;
-    $('#btn-sound', this.root).classList.toggle('off', muted);
     const ac = albumCount(s);
     $('#album-count', this.root).textContent = `${ac.have}/${ac.total}`;
 
@@ -275,16 +276,14 @@ export class Ui {
       })
       .join('');
 
-    // helper widget title
-    // the widget shows the strongest helper (5.2); its sheet lists them all
+    // the helper bubble (Р.4) shows the strongest helper (5.2) and the income; its sheet lists them all
     const top = strongestHelper(s.helpers);
     this.el.hw.classList.toggle('locked', !top);
     this.el.hw.dataset.helper = top?.id ?? HELPERS[0].id;
-    if (top) this.el.hwTitle.textContent = t('hud.helper_level', { name: nm('helper_short', top.id), level: s.helpers[top.id] });
-    else {
-      this.el.hwTitle.textContent = nm('helper_short', HELPERS[0].id);
-      this.el.hwSub.innerHTML = `${ICONS.coin}${fmt(HELPERS[0].unlockCost)}`;
-    }
+    const title = top ? t('hud.helper_level', { name: nm('helper_short', top.id), level: s.helpers[top.id] }) : nm('helper_short', HELPERS[0].id);
+    this.el.hw.title = title;
+    this.el.hw.setAttribute('aria-label', `${t('hud.helpers')}: ${title}`);
+    if (!top) this.el.hwSub.innerHTML = `${ICONS.coin}${fmt(HELPERS[0].unlockCost)}`;
     this.goalsKey = '';
     this.refreshLight();
     if (this.sheet) this.renderSheet(false);
@@ -305,8 +304,9 @@ export class Ui {
     if (rate > 0) this.el.hwSub.textContent = rateText;
     this.el.hw.classList.toggle('afford', rate === 0 && s.economy.coins >= HELPERS[0].unlockCost);
 
-    // goals: rebuilt only when the goal itself changes; progress updated in place
-    const gs = goals(s);
+    // the goal card (Р.4: one card — the next purchase, else the next album card); rebuilt only when the goal itself
+    // changes, progress updated in place
+    const gs = goals(s).slice(0, 1);
     const key = gs.map((g) => g.kind + g.id + g.need).join('|');
     if (key !== this.goalsKey) {
       this.goalsKey = key;
@@ -315,7 +315,7 @@ export class Ui {
           const icon = g.kind === 'tool' ? toolSprite(g.id) : g.kind === 'helper' ? ICONS.helper : ICONS.album;
           const title = nm(g.kind === 'album' ? 'item' : g.kind, g.id);
           const short = g.kind === 'album' ? title : nm(g.kind === 'tool' ? 'tool_short' : 'helper_short', g.id);
-          return `<div class="goal" data-kind="${g.kind}" data-id="${g.id}" title="${title}"><span class="gi">${icon}</span><div class="gt"><span>${short}</span><div class="gp"><div class="bar"><i></i></div><b></b></div></div></div>`;
+          return `<div class="goal" data-kind="${g.kind}" data-id="${g.id}" title="${title}"><span class="gi">${icon}</span><div class="gt"><div class="gh"><em class="g-tag">${t('hud.goal')}</em><span>${short}</span></div><div class="gp"><div class="bar"><i></i></div><b></b></div></div></div>`;
         })
         .join('');
     }
@@ -330,11 +330,9 @@ export class Ui {
 
     // affordable marks
     this.el.tools.querySelectorAll<HTMLElement>('.tool.locked').forEach((b) => b.classList.toggle('afford', s.economy.coins >= Number(b.dataset.cost)));
-    const next = TOOLS.find((t) => !s.toolsOwned.includes(t.id));
-    const canShop = (next && s.economy.coins >= next.cost) || SKINS.some((k) => !k.collection && !s.skinsOwned.includes(k.id) && s.economy.coins >= k.cost);
     const canHelp = HELPERS.some((h) => s.economy.coins >= helperCost(h, s.helpers[h.id] ?? 0));
-    this.el.shopBtn.classList.toggle('dot', !!canShop);
-    this.el.helpersBtn.classList.toggle('dot', canHelp);
+    this.el.hw.classList.toggle('dot', canHelp);
+    this.canHelp = canHelp;
     if (this.sheet) {
       this.renderSheet(false);
       this.updatePriceButtons(s.economy.coins);
@@ -349,12 +347,55 @@ export class Ui {
 
   setItem(id: string, rarity: RarityId, golden: boolean, sizeCm?: number) {
     $('#item-name', this.root).innerHTML = `${nm('item', id)}${sizeCm ? ` <small class="size">${t('hud.item_size', { cm: sizeCm })}</small>` : ''}`;
+    // the rarity ribbon (Р.4: every rarity, the golden find in gold)
     const b = $('#item-badge', this.root);
     const r = rarityById(rarity);
     b.textContent = golden ? t('hud.golden_find') : nm('rarity', r.id);
-    b.style.background = golden ? 'linear-gradient(90deg,#ffd84d,#ffb627)' : r.color;
-    b.classList.toggle('hidden', !golden && rarity === 'common');
+    b.className = `ribbon ${golden ? 'golden' : r.id === 'common' ? '' : r.id}`;
     $('#item-info', this.root).classList.toggle('golden', golden);
+  }
+
+  /** Settings (Р.4, the gear in the header): sound on / off. */
+  async showSettings() {
+    const row = () => `<button class="btn set-row ${this.a.isMuted() ? '' : 'mint'}" id="set-sound"><span class="lbl">${t('hud.sound')}</span><b>${t(this.a.isMuted() ? 'settings.off' : 'settings.on')}</b></button>`;
+    const p = this.modal.open({ cls: 'settings', title: t('hud.settings'), body: `<div class="set-list">${row()}</div>`, buttons: [{ id: 'settings-ok', html: t('common.done'), kind: 'primary' }] });
+    this.root.querySelector('.set-list')?.addEventListener('click', (e) => {
+      if (!(e.target as HTMLElement).closest('#set-sound')) return;
+      this.a.toggleSound();
+      (this.root.querySelector('.set-list') as HTMLElement).innerHTML = row();
+    });
+    await p;
+  }
+
+  /**
+   * Cleaning streak splash (Р.4): «Хорошо» → «Отлично» → «Блестяще!» with «серия ×N», near the item's top right.
+   * Only a word on the screen: no coins, no economy.
+   */
+  streak(level: number, x: number, y: number) {
+    const el = $('#streak', this.root);
+    const word = level >= 3 ? 'streak.brilliant' : level === 2 ? 'streak.great' : 'streak.good';
+    el.innerHTML = `<b class="splash">${t(word)}</b>${level >= 2 ? `<span class="series">${t('streak.series', { n: level })}</span>` : ''}`;
+    el.style.left = `${Math.round(x)}px`;
+    el.style.top = `${Math.round(y)}px`;
+    el.classList.remove('show');
+    void el.offsetWidth; // restart the animation
+    el.classList.add('show');
+    clearTimeout(this.streakTimer);
+    this.streakTimer = window.setTimeout(() => el.classList.remove('show'), 1500);
+  }
+
+  /** The hand that shows a new place (Р.4): the goal card or the helper bubble; null hides it. */
+  tipHand(kind: 'goal' | 'helpers' | null) {
+    const h = $('#tip-hand', this.root);
+    h.classList.toggle('hidden', !kind);
+    if (!kind) return;
+    const target = $(kind === 'goal' ? '#goals .goal' : '#helper-widget', this.root);
+    const r = target.getBoundingClientRect();
+    const root = this.root.getBoundingClientRect();
+    h.dataset.kind = kind;
+    h.style.left = `${Math.round(r.left - root.left + (kind === 'goal' ? 36 : r.width / 2))}px`;
+    h.style.top = `${Math.round(r.top - root.top + r.height * 0.6)}px`;
+    (h.querySelector('.tip-text') as HTMLElement).textContent = t(kind === 'goal' ? 'tip.goal' : 'tip.helpers');
   }
 
   setProgress(p: number) {
@@ -480,7 +521,7 @@ export class Ui {
     const pct = Math.min(100, Math.round(p * 100));
     if (pct !== this.hwBarPct) {
       this.hwBarPct = pct;
-      this.el.hwBar.style.width = `${pct}%`;
+      this.el.hwBar.style.setProperty('--p', String(pct));
     }
     drawBench(g, W);
     const on = lvl > 0;

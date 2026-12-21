@@ -20,8 +20,10 @@ const PLANK_CM = 14;
 export const KEY_COLOR = 0xffdcb8;
 /** Strength of the studio reflections (metals must not go black). */
 export const ENV_INTENSITY = 1.25;
-/** Item height on screen (share of the canvas height, before the HUD zones push the camera back). */
+/** Item height on screen (share of the canvas height) when no HUD band is set. */
 const ITEM_SCREEN_H = 0.6;
+/** Item height as a share of the free band between the top HUD and the item name (Р.4). */
+const ITEM_BAND_H = 0.86;
 // scratch objects: the per-frame code allocates nothing
 const corner = new THREE.Vector3();
 const tmpV = new THREE.Vector3();
@@ -73,6 +75,8 @@ export class Stage {
   private turnTo: { yaw: number; pitch: number } | null = null;
   /** Screen rects (canvas px) of HUD the item must not sit under — the item is framed to stay clear of them. */
   private hudZones: { left: number; top: number; right: number; bottom: number }[] = [];
+  /** Free band (canvas px) between the top HUD and the item name: the item is centred in it (lens shift). */
+  private band = { top: 0, bottom: 0 };
 
   constructor(canvas: HTMLCanvasElement) {
     // ?quality=low: no MSAA, no shadows — for e2e on software WebGL (CI); game logic is identical
@@ -175,8 +179,16 @@ export class Stage {
     this.height = h;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.applyBand();
     this.fitCamera();
+  }
+
+  /** Lens shift: the point the camera looks at lands in the middle of the free band, not of the screen. */
+  private applyBand() {
+    const { top, bottom } = this.band;
+    if (bottom - top > 40 && this.height > 1) this.camera.setViewOffset(this.width, this.height, 0, this.height / 2 - (top + bottom) / 2, this.width, this.height);
+    else this.camera.clearViewOffset();
+    this.camera.updateProjectionMatrix();
   }
 
   /**
@@ -204,25 +216,32 @@ export class Stage {
 
   /**
    * Frame the item by its bounding box (not the sphere), so long thin things (hammer, lamp) are not tiny:
-   * height ~60% of the screen (55–65 % with the size factor; HUD zones push it back), width up to ~80%.
+   * height ~86 % of the free band between the top HUD and the item name (Р.4; without a band ~60 % of the screen),
+   * width up to ~80 %; the helper bubble pushes it back.
    */
   private fitCamera() {
     const t = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const size = this.item ? this.item.box.getSize(new THREE.Vector3()) : new THREE.Vector3(1.4, 1.4, 1.4);
     const halfH = (size.y / 2) * 1.05;
     const halfW = (Math.hypot(size.x, size.z) / 2) * 0.85;
-    const byBox = Math.max(halfH / (ITEM_SCREEN_H * t), halfW / (0.8 * t * this.camera.aspect));
+    const bandH = this.band.bottom - this.band.top;
+    const share = bandH > 40 && this.height > 1 ? (ITEM_BAND_H * bandH) / this.height : ITEM_SCREEN_H;
+    const byBox = Math.max(halfH / (share * t), halfW / (0.8 * t * this.camera.aspect));
     // never so close that rotating swings the item far out of the frame
     const bySphere = Math.max(1 / (0.75 * t), 1 / (1.05 * t * this.camera.aspect));
     this.baseDist = Math.max(byBox, bySphere * 0.75);
-    // step back until the item's projected box (initial pose) clears the HUD zones (corner helper widget, goals)
+    // step back until the item's projected box (initial pose) clears the HUD zones (the helper bubble)
     if (this.item && this.hudZones.length) {
       for (let i = 0; i < 30 && this.hudOverlap(); i++) this.baseDist *= 1.04;
     }
   }
 
-  setHudZones(z: { left: number; top: number; right: number; bottom: number }[]) {
+  setHudZones(z: { left: number; top: number; right: number; bottom: number }[], band?: { top: number; bottom: number }) {
     this.hudZones = z;
+    if (band) {
+      this.band = band;
+      this.applyBand();
+    }
     this.fitCamera();
   }
 
@@ -446,7 +465,7 @@ export class Stage {
     const out = document.createElement('canvas');
     out.width = out.height = size;
     const g = out.getContext('2d')!;
-    g.fillStyle = '#24170f';
+    g.fillStyle = '#06140f';
     g.fillRect(0, 0, size, size);
     g.drawImage(src, c.x * sx - half, c.y * sx - half, half * 2, half * 2, 0, 0, size, size);
     return out.toDataURL('image/jpeg', 0.86);

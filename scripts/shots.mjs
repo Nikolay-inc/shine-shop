@@ -1449,7 +1449,7 @@ async function checkHelpersAndLevels(page, tag) {
     // a hash of the picture: different helpers draw different scenes
     let hash = 0;
     for (let i = 0; i < px.length; i += 97) hash = (hash * 31 + px[i]) | 0;
-    return { id: w.dataset.helper, title: w.querySelector('#hw-title').textContent, ink, hash };
+    return { id: w.dataset.helper, title: w.title, ink, hash };
   }, helpers);
   // a top-level bench earns more than a fresh bath → the bench is shown
   const a = await sceneOf({});
@@ -1509,9 +1509,105 @@ async function checkHelpersAndLevels(page, tag) {
   }, saved);
 }
 
+/**
+ * Р.4 workshop (01-workshop): no «Магазин» / «Помощники» row; the item sits in the free band between the goal card and
+ * its name; the gear opens the settings with the sound; the cleaning streak showed up on the first item; the hand shows
+ * the goal card once it is ready (a tap opens the shop) and then the helper bubble (a tap opens the helpers).
+ */
+async function checkWorkshop(page, tag, streak) {
+  if (await page.$('#nav')) failures.push(`[${tag}] workshop: the «Магазин / Помощники» row is still there`);
+  const lay = await page.evaluate(() => {
+    const d = window.__shine.debugInfo();
+    const g = document.querySelector('#goals').getBoundingClientRect();
+    const i = document.querySelector('#item-info').getBoundingClientRect();
+    return { y: d.y, r: d.r, top: g.bottom, bottom: i.top };
+  });
+  const mid = (lay.top + lay.bottom) / 2;
+  if (Math.abs(lay.y - mid) > (lay.bottom - lay.top) * 0.12) failures.push(`[${tag}] workshop: the item is not centred between the goal and its name (${JSON.stringify(lay)})`);
+  // the streak: a slow stroke back and forth over the dirty item for ~6 s — «Хорошо», «Отлично», in order; the
+  // passes of cleanItem are too quick for it (a player cleans for longer)
+  if (T === 1) {
+    // a snake over the points that hit the item (a thin item would let a fixed path slip onto empty space and turn it)
+    const path = await page.evaluate(() => {
+      const g = window.__shine;
+      const d = g.debugInfo();
+      const rows = [];
+      for (let j = -4; j <= 4; j++) {
+        const row = [];
+        for (let i = -6; i <= 6; i++) {
+          const x = d.x + (i / 6) * d.r * 0.9, y = d.y + (j / 4) * d.r * 0.8;
+          if (g.stage.pick(x, y)) row.push([x, y]);
+        }
+        if (row.length) rows.push(rows.length % 2 ? row.reverse() : row);
+      }
+      return rows.flat();
+    });
+    if (path.length > 2) {
+      await page.touchscreen.touchStart(...path[0]);
+      for (let k = 0; k < 220; k++) {
+        const i = k % (2 * path.length - 2);
+        const [x, y] = path[i < path.length ? i : 2 * path.length - 2 - i];
+        await page.touchscreen.touchMove(x, y);
+        await sleep(30);
+      }
+      await page.touchscreen.touchEnd();
+    }
+    const st = (await info(page)).streak;
+    if (st.length < 2 || st.some((l, k) => l !== k + 1)) failures.push(`[${tag}] workshop: cleaning streak ${JSON.stringify(st)} (first item: ${JSON.stringify(streak)})`);
+  }
+  // settings: the gear, the sound row toggles the profile, «Готово» closes
+  await page.click('#btn-settings');
+  await page.waitForSelector('.modal-card.settings #set-sound', { visible: true });
+  const m0 = await page.evaluate(() => window.__shine.data.profile.muted);
+  await page.click('#set-sound');
+  await sleep(150);
+  const m1 = await page.evaluate(() => [window.__shine.data.profile.muted, document.querySelector('#set-sound b').textContent]);
+  if (m1[0] === m0 || m1[1] !== (m1[0] ? 'Выкл.' : 'Вкл.')) failures.push(`[${tag}] settings: the sound row did not toggle (${m0} → ${JSON.stringify(m1)})`);
+  await page.click('#set-sound');
+  await smallText(page, `${tag} settings`);
+  await page.click('#settings-ok');
+  await sleep(300);
+  if (await page.$('#modal:not(.hidden) .modal-card.settings')) failures.push(`[${tag}] settings: «Готово» did not close the window`);
+  // the goal tip: the goal is ready → the hand on it; a tap opens the shop and the tip is done
+  await page.evaluate(() => {
+    const g = window.__shine;
+    g.state.economy.coins = g.debugInfo().goalNeed;
+    g.ui.refresh();
+  });
+  await page.waitForFunction(() => window.__shine.debugInfo().tip === 'goal', { timeout: 5000 * T }).catch(() => {});
+  const tip = await page.evaluate(() => {
+    const h = document.querySelector('#tip-hand');
+    const g = document.querySelector('#goals .goal').getBoundingClientRect();
+    const r = h.getBoundingClientRect();
+    return { tip: window.__shine.debugInfo().tip, visible: !h.classList.contains('hidden'), on: r.left >= g.left - 10 && r.left <= g.right && r.top >= g.top && r.top <= g.bottom + 10 };
+  });
+  if (tip.tip !== 'goal' || !tip.visible || !tip.on) failures.push(`[${tag}] workshop: no hand on the ready goal ${JSON.stringify(tip)}`);
+  await shot(page, `${tag}-01b-goal-tip.png`);
+  await page.click('#goals .goal');
+  await sleep(400);
+  const after = await page.evaluate(() => ({ sheet: document.querySelector('#sheet').classList.contains('hidden') ? '' : document.querySelector('#sheet').dataset.kind, tip: window.__shine.debugInfo().tip, seen: window.__shine.data.profile.tipsSeen.includes('tip:goal') }));
+  if (after.sheet !== 'shop' || after.tip || !after.seen) failures.push(`[${tag}] workshop: a tap on the goal ${JSON.stringify(after)}`);
+  await page.click('#sheet-close');
+  await sleep(300);
+  // the helpers tip: a helper is affordable → the hand on the bubble, a tap opens the helpers
+  await page.evaluate(() => {
+    window.__shine.state.economy.coins = Math.max(window.__shine.state.economy.coins, 200);
+    window.__shine.ui.refresh();
+  });
+  await page.waitForFunction(() => window.__shine.debugInfo().tip === 'helpers', { timeout: 5000 * T }).catch(() => {});
+  const dot = await page.evaluate(() => [window.__shine.debugInfo().tip, document.querySelector('#helper-widget').classList.contains('dot')]);
+  if (dot[0] !== 'helpers' || !dot[1]) failures.push(`[${tag}] workshop: no hand / dot on the helper bubble ${JSON.stringify(dot)}`);
+  await page.click('#helper-widget');
+  await sleep(400);
+  const h = await page.evaluate(() => [document.querySelector('#sheet').dataset.kind, window.__shine.debugInfo().tip, window.__shine.data.profile.tipsSeen.includes('tip:helpers')]);
+  if (h[0] !== 'helpers' || h[1] || !h[2]) failures.push(`[${tag}] workshop: a tap on the bubble ${JSON.stringify(h)}`);
+  await page.click('#sheet-close');
+  await sleep(300);
+}
+
 /** Б8, Б10, Б11, Б12: shop/helpers cards wrap by words, goals are not cut, album "next" = goal, one new-card notice. */
 async function checkTexts(page, tag, safe = false) {
-  const hudBad = await brokenText(page, '#helper-widget b, #helper-widget small, #item-info .item-line');
+  const hudBad = await brokenText(page, '#helper-widget small, #item-info .item-line, #goals .g-tag');
   if (hudBad.length) failures.push(`[${tag}] hud: ${hudBad.join('; ')}`);
   const goalsBad = await brokenText(page, '#goals .gt span');
   if (goalsBad.length) failures.push(`[${tag}] goals: ${goalsBad.join('; ')}`);
@@ -1549,8 +1645,8 @@ async function checkTexts(page, tag, safe = false) {
     await page.click('#sheet-close');
     await sleep(200);
   }
-  // album "next" card names the same item as the goal
-  const goalItem = await page.$eval('#goals .goal[data-kind="album"]', (e) => e.dataset.id).catch(() => null);
+  // album "next" card names the same item as the album goal (Р.4: the card shows it once everything is bought)
+  const goalItem = await page.evaluate(() => window.__shine.debugInfo().goals.find((g) => g.startsWith('album:'))?.slice(6) ?? null);
   await page.click('[data-tab="collection"]');
   await sleep(1500); // silhouette renders async
   await smallText(page, `${tag} album`);
@@ -1820,7 +1916,7 @@ async function checkV1Save(browser) {
       const g = window.__shine;
       return {
         version: g.data.version, coins: g.state.economy.coins, restored: g.state.restored, helpers: g.state.helpers,
-        tools: g.state.toolsOwned, muted: document.querySelector('#btn-sound').classList.contains('off'),
+        tools: g.state.toolsOwned, muted: g.data.profile.muted,
         hint: !!document.querySelector('#hint:not(.hidden)'),
       };
     });
@@ -1909,6 +2005,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
   if (T > 1 && !full) await page.evaluate(() => window.__shine.debugCleanAll());
   const first = await cleanItem(page, { shotAt: 0.4, shotName: `${tag}-02-cleaning.png` });
   report.items.push({ item: first.item, passes: first.passes });
+  report.streak = (await info(page)).streak;
   report.firstItemSeconds = Math.round((Date.now() - t0) / 1000);
   if (first.phase !== 'clean') {
     await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
@@ -1950,6 +2047,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     await checkOtherWindows(page, tag, safe);
   }
   if (full) {
+    await checkWorkshop(page, tag, report.streak);
     // give coins to look at shop / helpers / album states, then items with the brush
     await page.evaluate(() => {
       window.__shine.state.economy.coins += 400;

@@ -242,14 +242,17 @@ async function checkGoalNames(page: Page, lang: string): Promise<string[]> {
     async ({ albumAt, tools }) => {
       const g = (window as any).__shine;
       const s = g.state;
-      const keep = { restored: s.restored, toolsOwned: s.toolsOwned, coins: s.economy.coins };
+      const keep = { restored: s.restored, toolsOwned: s.toolsOwned, coins: s.economy.coins, helpers: s.helpers };
+      // Р.4: one goal card — the next purchase first; item names show there once every tool and helper is bought
+      const allTools = [...tools, 'putty'];
+      const maxed = { bench: 12, bath: 12, polisher: 12, blaster: 12 };
       const out: string[] = [];
       const style = document.createElement('style');
       document.head.append(style);
       // (no named helpers inside: tsx would wrap them in __name, which the page does not have)
-      const states: { owned: string[]; restored: number }[] = [
-        ...tools.map((_, i) => ({ owned: tools.slice(0, i), restored: albumAt[i % albumAt.length] })),
-        ...albumAt.map((r) => ({ owned: keep.toolsOwned, restored: r })),
+      const states: { owned: string[]; restored: number; helpers: Record<string, number> }[] = [
+        ...tools.map((_, i) => ({ owned: tools.slice(0, i), restored: albumAt[i % albumAt.length], helpers: keep.helpers })),
+        ...albumAt.map((r) => ({ owned: allTools, restored: r, helpers: maxed })),
       ];
       s.economy.coins = 99999;
       for (const font of ['', "Verdana, 'DejaVu Sans', sans-serif"]) {
@@ -257,6 +260,7 @@ async function checkGoalNames(page: Page, lang: string): Promise<string[]> {
         for (const st of states) {
           s.toolsOwned = st.owned;
           s.restored = st.restored;
+          s.helpers = st.helpers;
           g.ui.refresh();
           for (const span of document.querySelectorAll<HTMLElement>('#goals .gt span'))
             if (span.scrollWidth > span.clientWidth + 1) out.push(`${font ? 'wide font ' : ''}"${span.textContent}" ${span.scrollWidth} > ${span.clientWidth}`);
@@ -265,6 +269,7 @@ async function checkGoalNames(page: Page, lang: string): Promise<string[]> {
       style.remove();
       s.restored = keep.restored;
       s.toolsOwned = keep.toolsOwned;
+      s.helpers = keep.helpers;
       s.economy.coins = keep.coins;
       g.ui.refresh();
       return [...new Set(out)];
@@ -511,6 +516,12 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   await page.click('#confirm-cancel');
   await sleep(200);
   await openTab(page, 'workshop');
+  // settings (Р.4: the gear in the header)
+  await page.click('#btn-settings');
+  await sleep(400);
+  out.push(...(await audit(page, `${lang} settings`)));
+  await page.click('#settings-ok');
+  await sleep(200);
   // offline window
   // (5.3: items found and the capped time; the ×2 button switched on so its text is checked too)
   await page.evaluate(() => {
