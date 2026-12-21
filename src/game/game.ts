@@ -15,7 +15,7 @@ import { BRUSH_SCALE, DAB } from './brush';
 import { Cleaner } from './cleaner';
 import { Fx } from './fx';
 import { Input } from './input';
-import { makeDirt, type PreparedItem } from './itemPrep';
+import { makeDirt, shaderNoiseScale, type PreparedItem } from './itemPrep';
 import { setStickerUniforms, stickerAtlas } from './stickerArt';
 import { IntroPreview } from './introCard';
 import { ItemFactory } from './items';
@@ -256,7 +256,8 @@ export class Game {
     this.phase = 'loading';
     this.ui.setLoading(true);
     const { item, sizeCm, radiusCm } = await this.factory.build(def);
-    const dirt = makeDirt(item.raster, def.layers, c.n * 7919 + def.price, START_VIEW);
+    const dirt = makeDirt(item.raster, def.layers, c.n * 7919 + def.price, START_VIEW, radiusCm);
+    item.uniforms.uNoise.value = shaderNoiseScale(radiusCm);
     for (const tex of this.dirtTex) tex.dispose();
     this.dirtTex = [dirt.texture, dirt.texture2];
     const atlas = dirt.stickers.length ? stickerAtlas(c.n) : null;

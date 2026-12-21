@@ -131,8 +131,19 @@ async function cleanItem(page, { shotAt, shotName } = {}) {
     }
     // rotate the item: drag on empty space near the top-right (yaw, then tilt: top towards us, back, underside up,
     // back). The brush cleans one side of a wall only (Б18), so the bottom has to be turned up like a player would.
-    const W = page.viewport().width;
-    const sx = W - 30, sy = d.y - d.r - 20;
+    // the drag must start on empty canvas, not on the item (that would be a cleaning stroke) and not next to a HUD
+    // button (mobile Chrome moves a touch onto a clickable element within ~20 px): big items (Р.1 frames them at
+    // ~60 % of the screen) push the old top-right spot against the goals, so the first free spot of a few is taken
+    const [sx, sy] = await page.evaluate((d) => {
+      const W = innerWidth;
+      const spots = [[W - 30, d.y - d.r - 20], [W - 18, d.y], [18, d.y], [W - 18, d.y + d.r * 0.5], [18, d.y + d.r * 0.5], [W - 18, d.y - d.r * 0.5]];
+      const free = (x, y) => [[0, 0], [-26, 0], [26, 0], [0, -26], [0, 26]].every(([ox, oy]) => {
+        const e = document.elementFromPoint(Math.min(W - 1, Math.max(0, x + ox)), y + oy);
+        return !e || e.tagName === 'CANVAS';
+      });
+      for (const [x, y] of spots) if (y > 0 && free(x, y) && !window.__shine.stage.pick(x, y)) return [x, y];
+      return spots[0];
+    }, d);
     const tilt = TILTS[pass % TILTS.length];
     await page.touchscreen.touchStart(sx, sy);
     for (let k = 1; k <= 8; k++) await page.touchscreen.touchMove(sx - (tilt ? 0 : k * 9), sy + k * tilt);

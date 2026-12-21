@@ -13,6 +13,8 @@ export interface DirtUniforms {
   uGold: { value: number };
   uShine: { value: number };
   uSeed: { value: number };
+  /** Shader dirt noise scale: the item's real radius / 12 cm (itemPrep shaderNoiseScale), 1 by default. */
+  uNoise: { value: number };
   /** Sticker atlas (one row per design) and up to 3 stickers: centre, u / hw, v / hh, normal, atlas row. */
   uStkTex: { value: THREE.Texture | null };
   uStkC: { value: THREE.Vector3[] };
@@ -32,7 +34,7 @@ const v3s = () => Array.from({ length: MAX_STICKERS }, () => new THREE.Vector3()
 
 export function createDirtUniforms(): DirtUniforms {
   return {
-    uMask: { value: null }, uDirt: { value: null }, uMask2: { value: null }, uDirt2: { value: null }, uGold: { value: 0 }, uShine: { value: 0 }, uSeed: { value: 0 },
+    uMask: { value: null }, uDirt: { value: null }, uMask2: { value: null }, uDirt2: { value: null }, uGold: { value: 0 }, uShine: { value: 0 }, uSeed: { value: 0 }, uNoise: { value: 1 },
     uStkTex: { value: null }, uStkC: { value: v3s() }, uStkU: { value: v3s() }, uStkV: { value: v3s() }, uStkN: { value: v3s() },
     uStkRow: { value: [0, 0, 0] }, uStkCount: { value: 0 }, uPulse2: { value: new THREE.Vector3() }, uDull: { value: 0 },
   };
@@ -41,6 +43,7 @@ export function createDirtUniforms(): DirtUniforms {
 const NOISE = /* glsl */ `
 uniform sampler2D uMask;
 uniform sampler2D uDirt;
+uniform float uNoise;
 uniform sampler2D uMask2;
 uniform sampler2D uDirt2;
 uniform float uGold;
@@ -69,8 +72,8 @@ float ssFbm(vec3 p) { return ssNoise(p) * 0.5 + ssNoise(p * 2.03) * 0.3 + ssNois
 const DIRT = /* glsl */ `
 vec4 ssDirt = texture2D(uDirt, vMaskUv);
 vec4 ssMask = texture2D(uMask, vMaskUv);
-float ssA = ssFbm(vItemPos * 6.0 + uSeed);
-float ssB = ssFbm(vItemPos * 21.0 + uSeed * 1.7);
+float ssA = ssFbm(vItemPos * 6.0 * uNoise + uSeed);
+float ssB = ssFbm(vItemPos * 21.0 * uNoise + uSeed * 1.7);
 float ssLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.76, 0.28) * (0.55 + ssLum * 0.8), uGold * 0.75);
 float ssRust = clamp(ssDirt.g * (1.0 - smoothstep(0.0, 0.8, ssMask.g)) * (0.75 + 0.7 * ssB), 0.0, 1.0);

@@ -671,16 +671,107 @@ function dataTexture(data: Uint8Array, S: number) {
 /** Sticker half widths to try (item units, the item is ~2 across): big enough to grab, smaller if there is no room. */
 const STICKER_SIZES = [0.24, 0.19, 0.15, 0.12];
 
+/** Physical size of the dirt patterns (cm): the same blotches on a pocket watch and on a chest. */
+const DUST_NOISE_CM = 2.4;
+const RUST_NOISE_CM = 5;
+/** Noise frequency (per item unit) for a pattern of `cm` on an item of `radiusCm`, kept in a sane range. */
+export function noiseFreq(radiusCm: number, cm: number): number {
+  return THREE.MathUtils.clamp(radiusCm / cm, 0.8, 12);
+}
+/** Shader noise scale (dirtMaterial uNoise): 1 at the reference radius 12 cm. */
+export function shaderNoiseScale(radiusCm: number): number {
+  return THREE.MathUtils.clamp(radiusCm / 12, 0.3, 3);
+}
+
 /**
- * Dirt for an item's layers: dust over the whole surface and rust on its share of it (exact share via quantile);
- * cobwebs in the nooks, stickers on flat open spots (src/game/layerGen.ts).
+ * Signed curvature per texel from the raster normals: + convex (rims, bulges), − concave (seams, grooves, the
+ * inside of a bend), ~1 on the unit sphere. Neighbours across a UV seam are far apart in space and are skipped.
+ * Smoothed by two 3×3 passes over covered texels.
  */
-export function makeDirt(raster: Raster, layers: ItemLayers, seed: number, face?: [number, number, number]): DirtMap {
+export function surfaceCurvature(r: Raster): Float32Array {
+  const S = r.size;
+  const N = S * S;
+  let out = new Float32Array(N);
+  const nrm = r.nrm;
+  if (!nrm) return out;
+  const pos = r.pos;
+  const MAXD2 = 0.05 * 0.05;
+  const steps = [1, -1, S, -S];
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const k = y * S + x;
+      if (!r.covered[k]) continue;
+      let sum = 0, n = 0;
+      for (let d = 0; d < 4; d++) {
+        if ((d === 0 && x === S - 1) || (d === 1 && x === 0) || (d === 2 && y === S - 1) || (d === 3 && y === 0)) continue;
+        const j = k + steps[d];
+        if (!r.covered[j]) continue;
+        const dx = pos[j * 3] - pos[k * 3], dy = pos[j * 3 + 1] - pos[k * 3 + 1], dz = pos[j * 3 + 2] - pos[k * 3 + 2];
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 1e-12 || d2 > MAXD2) continue;
+        sum += ((nrm[j * 3] - nrm[k * 3]) * dx + (nrm[j * 3 + 1] - nrm[k * 3 + 1]) * dy + (nrm[j * 3 + 2] - nrm[k * 3 + 2]) * dz) / d2;
+        n++;
+      }
+      out[k] = n ? sum / n : 0;
+    }
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    const src = out;
+    out = new Float32Array(N);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const k = y * S + x;
+        if (!r.covered[k]) continue;
+        let sum = 0, n = 0;
+        for (let yy = Math.max(0, y - 1); yy <= Math.min(S - 1, y + 1); yy++) {
+          for (let xx = Math.max(0, x - 1); xx <= Math.min(S - 1, x + 1); xx++) {
+            const j = yy * S + xx;
+            if (r.covered[j]) { sum += src[j]; n++; }
+          }
+        }
+        out[k] = sum / n;
+      }
+    }
+  }
+  return out;
+}
+
+/** Where dirt settles, per texel: openness (seen from how many directions), up-facing, concave and convex. */
+interface DirtCues {
+  cavity: (k: number) => number;
+  up: (k: number) => number;
+  concave: (k: number) => number;
+  convex: (k: number) => number;
+}
+
+function dirtCues(r: Raster): DirtCues {
+  const curv = surfaceCurvature(r);
+  const open = Math.max(1, r.visTotal * 0.45); // a flat open surface sees about half the directions
+  return {
+    cavity: (k) => 1 - Math.min(1, r.visDirs[k] / open),
+    up: (k) => (r.nrm ? r.nrm[k * 3 + 1] : 0),
+    concave: (k) => THREE.MathUtils.smoothstep(-curv[k], 3, 20),
+    convex: (k) => THREE.MathUtils.smoothstep(curv[k], 3, 20),
+  };
+}
+
+/**
+ * Dirt for an item's layers. Dust covers everything (its look, R, is thicker on up-facing surfaces and in nooks,
+ * thinner on convex edges); rust takes exactly its share of the surface (quantile), preferring pores, seams and
+ * hollows. Noise scales with the item's real size (`radiusCm`). Cobwebs in the nooks, stickers on flat open spots,
+ * cracks on the open outer wall (src/game/layerGen.ts).
+ */
+export function makeDirt(raster: Raster, layers: ItemLayers, seed: number, face?: [number, number, number], radiusCm = 12): DirtMap {
   const rustShare = layers.rust ?? 0;
   const S = raster.size;
   const N = S * S;
   const so = (seed % 1000) * 0.37;
-  const rustAt = (k: number) => fbm(raster.pos[k * 3] * 2.4 + so, raster.pos[k * 3 + 1] * 2.4 + 7.1, raster.pos[k * 3 + 2] * 2.4 - so);
+  const cue = dirtCues(raster);
+  const fr = noiseFreq(radiusCm, RUST_NOISE_CM);
+  const fd = noiseFreq(radiusCm, DUST_NOISE_CM);
+  const p = raster.pos;
+  const rustAt = (k: number) =>
+    fbm(p[k * 3] * fr + so, p[k * 3 + 1] * fr + 7.1, p[k * 3 + 2] * fr - so) + 0.28 * cue.cavity(k) + 0.22 * cue.concave(k) - 0.12 * cue.convex(k);
   // threshold from the low-res sample (fast, statistically the same)
   const vals: number[] = [];
   for (let i = 0; i < raster.low.length; i++) if (raster.low[i] >= 0) vals.push(rustAt(raster.low[i]));
@@ -694,7 +785,13 @@ export function makeDirt(raster: Raster, layers: ItemLayers, seed: number, face?
     // hidden surfaces get dirt too (looks right if the ray test was conservative); they are only excluded from progress
     const r = rustShare > 0 ? THREE.MathUtils.smoothstep(rustAt(k), th - 0.015, th + 0.05) : 0;
     rust[k] = r;
-    const dust = 0.82 + 0.18 * fbm(raster.pos[k * 3] * 5 - so, raster.pos[k * 3 + 1] * 5, raster.pos[k * 3 + 2] * 5 + 3);
+    const up = cue.up(k);
+    const noise = fbm(p[k * 3] * fd - so, p[k * 3 + 1] * fd, p[k * 3 + 2] * fd + 3);
+    const dust = THREE.MathUtils.clamp(
+      0.72 + 0.26 * Math.max(up, 0) - 0.12 * Math.max(-up, 0) + 0.25 * cue.cavity(k) + 0.2 * cue.concave(k) - 0.3 * cue.convex(k) + 0.3 * (noise - 0.5),
+      0.28,
+      1,
+    );
     data[k * 4] = Math.round(dust * 255);
     data[k * 4 + 1] = Math.round(r * 255);
     data[k * 4 + 2] = 255;
