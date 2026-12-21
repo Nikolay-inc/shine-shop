@@ -1671,7 +1671,7 @@ button {
 .modal-card.furniture .modal-title {
   order: -1;
   margin-top: -6px;
-  padding-right: 44px;
+  padding: 0 44px 0 0;
 }
 .furn-kicker {
   order: -2;
@@ -1794,6 +1794,10 @@ button {
   padding-bottom: calc(var(--sp-pad) + var(--safe-b));
   text-align: left;
   animation: sheet-up 0.32s cubic-bezier(0.2, 1.2, 0.4, 1);
+}
+/* a left-aligned sheet: the title starts at the card's edge like its rows (mockups 12, 13), room for the cross only */
+.modal-card.showcase .modal-title {
+  padding: 0 44px 0 0;
 }
 @keyframes sheet-up {
   from {
@@ -2861,6 +2865,8 @@ button {
   align-items: center;
   gap: 4px;
   white-space: nowrap;
+  /* an inline-flex box sits on its picture's bottom edge: the price rose above the label (Р.6) */
+  vertical-align: middle;
 }
 .btn .ico {
   display: inline-block;

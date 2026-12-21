@@ -33,10 +33,11 @@ const WHOLE_SIDE_Z = -1.05;
 /** Halls are this far apart along x (fog hides the neighbours). */
 const HALL_STEP = 14;
 
-// the design scene's materials: lacquer greens, brass, ivory (wood → lacquer, dark → deep lacquer, light → lacquer 2)
+// the design scene's materials: lacquer greens, brass, ivory (wood → lacquer, dark → deep lacquer, light → lacquer 2);
+// no brown (Р.6): cardboard is sage, the pegboard and the piano are green lacquer
 const C = {
   wood: 0x0f3a2c, dark: 0x0e3428, light: 0x14503d, metal: 0x8a9096, brass: 0xe0ac4a, gold: 0xffd04a, cream: 0xf3ead2,
-  red: 0x8a2f28, green: 0x1f6a51, blue: 0x2f5f86, teal: 0x2fa07a, card: 0x9a7a52, black: 0x0b1a14, ivory: 0xfff4dc,
+  red: 0x8a2f28, green: 0x1f6a51, blue: 0x2f5f86, teal: 0x2fa07a, card: 0x8c9a7a, black: 0x0b1a14, ivory: 0xfff4dc,
 };
 const LACQUER = new Set<number>([C.wood, C.dark, C.light, C.green]);
 const BRASS = new Set<number>([C.brass, C.gold]);
@@ -150,7 +151,7 @@ const BUILD: Record<string, Build> = {
     b.glint(0.25, 1.9, 0.1);
   },
   pegboard(b) {
-    b.box(1.4, 0.9, 0.05, 0, 1.7, 0, 0x8a6a48);
+    b.box(1.4, 0.9, 0.05, 0, 1.7, 0, 0x245e4a);
     b.box(0.08, 0.5, 0.04, -0.45, 1.7, 0.05, C.black);
     b.box(0.35, 0.08, 0.04, -0.1, 1.85, 0.05, C.black);
     b.box(0.06, 0.45, 0.04, -0.03, 1.62, 0.05, C.black);
@@ -293,7 +294,7 @@ const BUILD: Record<string, Build> = {
     b.glint(0.25, 2.1, 0.2);
   },
   piano(b) {
-    b.box(1.5, 1.15, 0.55, 0, 0.575, -0.05, 0x2a1810, { rough: 0.45 });
+    b.box(1.5, 1.15, 0.55, 0, 0.575, -0.05, C.dark);
     b.box(1.4, 0.06, 0.25, 0, 0.75, 0.33, C.ivory, { rough: 0.4 });
     for (let i = 0; i < 9; i++) b.box(0.05, 0.03, 0.12, -0.6 + i * 0.15, 0.79, 0.28, C.black);
     b.cyl(0.03, 0.03, 0.18, -0.55, 1.24, 0, C.ivory, { minTier: 2, glow: 0.8 });
@@ -371,7 +372,7 @@ function applyTier(g: THREE.Object3D, tier: number) {
     const m = mesh.material as THREE.MeshStandardMaterial;
     const u = m.userData as { base: THREE.Color; rough: number; metal: number; glow: number; glass: boolean };
     if (tier === 0) {
-      m.color.copy(u.base).lerp(DUST, 0.6).multiplyScalar(0.8);
+      m.color.copy(u.base).lerp(DUST, 0.85).multiplyScalar(0.8); // grey and matte: no trace of red or brown (Р.6)
       m.roughness = 1;
       m.metalness = 0;
       m.emissive.setRGB(0, 0, 0);

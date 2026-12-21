@@ -1709,6 +1709,11 @@ export class Game {
           this.sound.stopScrub();
           this.fx.beam = null;
           this.ui.showHint(false);
+          // the goal / helper hand points at workshop parts: it must not stay over the shop (tipFrame brings it back)
+          if (this.tipShown) {
+            this.tipShown = null;
+            this.ui.tipHand(null);
+          }
         }
         // the store / collection / profile screens are HTML over the paused canvas: no fps window spans the pause
         this.qWin.hidden = true;

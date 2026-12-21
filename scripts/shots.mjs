@@ -1635,6 +1635,14 @@ async function checkWorkshop(page, tag, streak) {
   await page.waitForFunction(() => window.__shine.debugInfo().tip === 'helpers', { timeout: 5000 * T }).catch(() => {});
   const dot = await page.evaluate(() => [window.__shine.debugInfo().tip, document.querySelector('#helper-widget').classList.contains('dot')]);
   if (dot[0] !== 'helpers' || !dot[1]) failures.push(`[${tag}] workshop: no hand / dot on the helper bubble ${JSON.stringify(dot)}`);
+  // the hand points at workshop parts: another tab hides it, coming back shows it again (Р.6: it stayed over the shop)
+  await page.click('#tabs [data-tab=profile]');
+  await sleep(300);
+  const away = await page.evaluate(() => [window.__shine.debugInfo().tip, document.querySelector('#tip-hand').classList.contains('hidden')]);
+  if (away[0] || !away[1]) failures.push(`[${tag}] workshop: the tip hand stayed on another tab ${JSON.stringify(away)}`);
+  await page.click('#tabs [data-tab=workshop]');
+  await page.waitForFunction(() => window.__shine.debugInfo().tip === 'helpers', { timeout: 5000 * T }).catch(() => {});
+  if ((await page.evaluate(() => window.__shine.debugInfo().tip)) !== 'helpers') failures.push(`[${tag}] workshop: the tip hand did not come back on the workshop tab`);
   await page.click('#helper-widget');
   await sleep(400);
   const h = await page.evaluate(() => [document.querySelector('#sheet').dataset.kind, window.__shine.debugInfo().tip, window.__shine.data.profile.tipsSeen.includes('tip:helpers')]);
