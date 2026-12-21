@@ -548,7 +548,11 @@ async function checkShop(page, tag, safe) {
     await shot(page, `${tag}-furniture.png`);
     const n0 = await page.evaluate(() => window.__shine.log.events.length);
     await page.click('#furn-buy');
-    await sleep(600);
+    await sleep(300);
+    // Р.7: dust → flash → the stars of the new tier over the piece
+    const rfx = await page.evaluate(() => ({ dust: document.querySelectorAll('.restore-fx .rf-dust').length, flash: document.querySelectorAll('.restore-fx .rf-flash').length, stars: document.querySelectorAll('.restore-fx .rf-star').length }));
+    if (rfx.dust < 6 || rfx.flash !== 1 || rfx.stars !== 1) failures.push(`[${tag}] shop: restoring the bench shows no dust / flash / star ${JSON.stringify(rfx)}`);
+    await sleep(300);
     const r = await page.evaluate((n0) => {
       const g = window.__shine;
       const ev = g.log.events.slice(n0);
@@ -1936,6 +1940,87 @@ async function checkNoWebgl() {
 }
 
 /** 2.3: a real v1 save (tests/fixtures) opens in the v2 build with its progress, sound setting and no hand hint. */
+/**
+ * Р.7 «reduce motion»: nothing moves by itself — no running endless animation but the teaching hands (#hint) and the
+ * spinner, the helper's scene and the shop's glints stand still, a sale makes the counter jump without flying coins;
+ * the sheet still takes 320 ms in the normal mode (checked here first).
+ */
+async function checkReducedMotion(browser) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(30_000 * T);
+  page.on('console', (m) => m.type() === 'error' && errors.push(`[reduced motion] ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`[reduced motion] ${e.message}`));
+  const endless = () =>
+    page.evaluate(() =>
+      document
+        .getAnimations()
+        .filter((a) => a.playState === 'running' && a.effect?.getTiming().iterations === Infinity)
+        .map((a) => a.effect.target)
+        .filter((el) => el && !el.closest('#hint') && !el.classList.contains('spinner'))
+        .map((el) => `${el.tagName.toLowerCase()}#${el.id}.${[...el.classList].join('.')}`),
+    );
+  try {
+    await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    await page.evaluateOnNewDocument(() => localStorage.clear());
+    await page.goto(URL_, { waitUntil: 'load', timeout: 60_000 * T });
+    await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+    // the normal mode first: a sheet slides in for 320 ms with an overshoot
+    await openSheet(page, 'shop');
+    await sleep(100);
+    const sheetT = await page.evaluate(() => [...document.querySelectorAll('#sheet, #sheet *')].map((e) => getComputedStyle(e)).find((c) => c.animationName === 'sheetIn')?.animationDuration ?? '');
+    if (sheetT !== '0.32s') failures.push(`[motion] the sheet slides in for «${sheetT}», not 320 ms`);
+    await page.click('#sheet-close');
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+    await page.evaluate(() => {
+      const g = window.__shine;
+      g.data.profile.tipsSeen.push('hand');
+      g.state.helpers.bench = 3;
+      g.state.economy.coins = 1e6;
+      g.ui.refresh();
+    });
+    await sleep(1200);
+    const h0 = await page.evaluate(() => window.__shine.ui.helperT);
+    await sleep(800);
+    const h1 = await page.evaluate(() => window.__shine.ui.helperT);
+    if (h0 !== h1) failures.push(`[reduced motion] the helper's scene still moves (${h0} → ${h1})`);
+    let moving = await endless();
+    if (moving.length) failures.push(`[reduced motion] workshop: endless animations ${moving.join(', ')}`);
+    await page.evaluate(() => window.__shine.debugCleanAll());
+    await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
+    await sleep(400);
+    moving = await endless();
+    if (moving.length) failures.push(`[reduced motion] before/after: endless animations ${moving.join(', ')}`);
+    await page.evaluate(() => {
+      window.__fly = { ico: 0, bump: 0 };
+      new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => n.classList?.contains('fly-ico') && window.__fly.ico++))).observe(document.body, { childList: true, subtree: true });
+      const pill = document.querySelector('#coins-pill');
+      new MutationObserver(() => pill.classList.contains('bump') && window.__fly.bump++).observe(pill, { attributes: true, attributeFilter: ['class'] });
+    });
+    await page.click('#sell-btn');
+    await sleep(1200);
+    const fly = await page.evaluate(() => window.__fly);
+    if (fly.ico || !fly.bump) failures.push(`[reduced motion] selling: coins still fly or the counter does not jump ${JSON.stringify(fly)}`);
+    // the shop: pulsing «+», the customer's bubble, glints
+    await page.evaluate(() => {
+      const g = window.__shine;
+      g.state.restored = Math.max(g.state.restored, 30);
+      g.state.economy.shine = 5000;
+      g.data.profile.tipsSeen.push('tip:shop', 'tip:shop_start');
+      g.state.freeRestore = false;
+    });
+    await page.click('#tabs [data-tab=store]');
+    await sleep(1500);
+    await page.evaluate(() => document.querySelector('#modal:not(.hidden) [data-modal]:not([data-modal=x])')?.click());
+    await sleep(600);
+    moving = await endless();
+    if (moving.length) failures.push(`[reduced motion] shop: endless animations ${moving.join(', ')}`);
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkV1Save(browser) {
   const v1 = readFileSync(new URL('../tests/fixtures/save-v1-helpers.json', import.meta.url), 'utf8');
   const want = JSON.parse(v1).state;
@@ -2070,8 +2155,19 @@ async function run(browser, vw, vh, tag, full, safe = false) {
         await writeFile(path.join(OUT, `${tag}-${name}.jpg`), Buffer.from(imgs[i].split(',')[1], 'base64'));
       }
     }
+    // Р.7: coins fly in an arc to the counter and the counter jumps
+    await page.evaluate(() => {
+      window.__fly = { ico: 0, bump: 0 };
+      new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => n.classList?.contains('fly-ico') && window.__fly.ico++))).observe(document.body, { childList: true, subtree: true });
+      const pill = document.querySelector('#coins-pill');
+      new MutationObserver(() => pill.classList.contains('bump') && window.__fly.bump++).observe(pill, { attributes: true, attributeFilter: ['class'] });
+    });
     await page.click('#sell-btn');
     await sleep(1500);
+    {
+      const fly = await page.evaluate(() => window.__fly);
+      if (fly.ico < 3 || !fly.bump) failures.push(`[${tag}] selling: no coins flying to the counter / no jump ${JSON.stringify(fly)}`);
+    }
     // Б12: the first item is always a new card — announced once, in the before/after window, no toast after
     const toast = await page.evaluate(() => window.__toastLog.join(' | '));
     if (!newLine) failures.push(`[${tag}] no "new card" line in the before/after window`);
@@ -2193,8 +2289,8 @@ if (isMain) {
     const a = await run(browser, 375, 667, '375x667', true);
     const b = await run(browser, 430, 932, '430x932', false, true);
     step('430x932 done', true); await checkNoWebgl();
-    step('no-webgl checked'); await checkV1Save(browser);
-    step('v1 save checked');
+    step('no-webgl checked'); await checkV1Save(browser); step('v1 save checked'); await checkReducedMotion(browser);
+    step('reduced motion checked');
     console.log(JSON.stringify({ a: { ...a, events: undefined }, b, eventTypes: [...new Set(a.events)] }, null, 2));
     console.log(errors.length ? `CONSOLE ERRORS:\n${errors.join('\n')}` : 'console: no errors');
     if (failures.length) console.log(`FAILURES:\n${failures.join('\n')}`);

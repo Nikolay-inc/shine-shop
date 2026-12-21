@@ -33,6 +33,12 @@
 }
 
 :root {
+  /* motion (README «Движение и звук»): interface 180–240 ms, a button press 80 ms, sheets 320 ms with a slight
+     overshoot; only transform and opacity move */
+  --t-ui: 220ms;
+  --t-press: 80ms;
+  --t-sheet: 320ms;
+  --ease-over: cubic-bezier(0.2, 1.25, 0.4, 1);
   /* «Вечерняя мастерская» (stage Р): colours from docs/design/README.md — only these; npm run i18n-check checks text */
   --bg-0: #06140f;
   --bg-1: #113a2d;
@@ -220,7 +226,7 @@ button {
   color: var(--mint-solid);
 }
 .pill.bump {
-  animation: bump 0.35s ease;
+  animation: bump var(--t-ui) ease-out;
 }
 @keyframes bump {
   40% {
@@ -548,6 +554,16 @@ button {
   }
   24% {
     transform: translate(-50%, -50%) rotate(-6deg) scale(1);
+  }
+  /* the burst sways (README «Движение и звук») */
+  36% {
+    transform: translate(-50%, -52%) rotate(-2deg) scale(1);
+  }
+  48% {
+    transform: translate(-50%, -54%) rotate(-8deg) scale(1);
+  }
+  60% {
+    transform: translate(-50%, -57%) rotate(-4deg) scale(1);
   }
   75% {
     opacity: 1;
@@ -1033,7 +1049,8 @@ button {
 /* floating coins */
 .coin-pop {
   position: absolute;
-  z-index: 30;
+  /* over the sheets and windows: an order's rewards fly while its sheet is open (Р.7) */
+  z-index: 60;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -1100,8 +1117,8 @@ button {
   font-size: var(--fs-caption);
   font-weight: 700;
   text-align: center;
-  animation: toastIn 0.3s ease;
-  transition: opacity 0.4s, transform 0.4s;
+  animation: toastIn var(--t-ui) ease-out;
+  transition: opacity var(--t-ui), transform var(--t-ui);
 }
 .toast.out {
   opacity: 0;
@@ -1793,7 +1810,7 @@ button {
   border-bottom: none;
   padding-bottom: calc(var(--sp-pad) + var(--safe-b));
   text-align: left;
-  animation: sheet-up 0.32s cubic-bezier(0.2, 1.2, 0.4, 1);
+  animation: sheet-up var(--t-sheet) var(--ease-over);
 }
 /* a left-aligned sheet: the title starts at the card's edge like its rows (mockups 12, 13), room for the cross only */
 .modal-card.showcase .modal-title {
@@ -2671,7 +2688,7 @@ button {
   border-radius: 26px 26px 0 0;
   box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.45);
   z-index: 41;
-  animation: sheetIn 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: sheetIn var(--t-sheet) var(--ease-over);
   padding-bottom: var(--safe-b);
 }
 @keyframes sheetIn {
@@ -2848,7 +2865,7 @@ button {
   font-weight: 800;
   font-size: var(--fs-body);
   white-space: nowrap;
-  transition: transform 80ms ease-out, box-shadow 80ms ease-out;
+  transition: transform var(--t-press) ease-out, box-shadow var(--t-press) ease-out;
 }
 .btn:active:not(.disabled):not([disabled]) {
   transform: translateY(3px);
@@ -3332,7 +3349,7 @@ ul.events code {
   padding: var(--sp-pad);
   box-shadow: 0 6px 0 var(--step), 0 14px 40px rgba(0, 0, 0, 0.5);
   text-align: center;
-  animation: pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+  animation: pop var(--t-ui) var(--ease-over);
 }
 .modal-x {
   position: absolute;
@@ -4193,5 +4210,99 @@ ul.events code {
 @media (min-height: 800px) {
   .modal-card.finish .ba {
     width: min(100%, 360px, 40vh);
+  }
+}
+
+/* Р.7 motion: rewards fly in an arc to their counters, a restored piece — dust, flash, stars */
+.fly-ico {
+  position: absolute;
+  z-index: 60;
+  left: 0;
+  top: 0;
+  width: 26px;
+  height: 26px;
+  pointer-events: none;
+  will-change: transform;
+}
+.fly-ico > *,
+.fly-ico .spr {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.coin-pop.rep-pop {
+  color: var(--text);
+}
+.coin-pop .rep-ico {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+}
+.rep-medal.bump,
+.pill.bump {
+  animation: bump var(--t-ui) ease-out;
+}
+.restore-fx {
+  position: absolute;
+  z-index: 31;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.restore-fx i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+}
+.rf-dust {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(196, 204, 198, 0.75), rgba(196, 204, 198, 0) 70%);
+}
+.rf-flash {
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 248, 225, 0.95), rgba(255, 216, 120, 0.45) 40%, rgba(255, 216, 120, 0) 70%);
+}
+.rf-star {
+  width: 30px;
+  height: 30px;
+  color: var(--brass-light);
+}
+.rf-star svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* «reduce motion» (Р.7): everything that moves by itself stands still — pulses, sways, rays and confetti (rules
+   above with each part), the «по карману» glow, the pointing hand; the streak only fades. Left moving: the teaching
+   hands of a new layer (#hint — they show the gesture itself) and the loading spinner. */
+@media (prefers-reduced-motion: reduce) {
+  /* «ready / affordable»: the ring stays lit instead of pulsing */
+  .goal.ready::after,
+  #helper-widget.afford .hw-face::after,
+  .tool.afford::after {
+    animation: none;
+    opacity: 1;
+  }
+  #tip-hand .hand {
+    animation: none;
+  }
+  #streak.show {
+    animation: streak-fade 1.5s ease-out both;
+  }
+}
+@keyframes streak-fade {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  12%,
+  75% {
+    opacity: 1;
   }
 }

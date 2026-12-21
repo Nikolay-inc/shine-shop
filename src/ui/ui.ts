@@ -14,6 +14,10 @@ import { spriteImg, toolSprite } from './sprites';
 import { Modal, type ModalButton } from './modal';
 import { CustomerBubble, DecorSlot, DecorTile, OrderCard, OrderWait, REP_ICON, ReputationBar, ShowcaseSlot, StoreButton, TierChip, TierStars, amount, rewardChip, spriteIco } from './shopParts';
 import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
+import { reducedMotion } from './motion';
+
+/** A filled star (restore stars, Р.7). */
+const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" fill="currentColor"/></svg>';
 
 export interface UiActions {
   /** Sound off (settings window; player profile, not progress). */
@@ -496,7 +500,8 @@ export class Ui {
 
   drawHelper(dt: number) {
     const s = this.getState();
-    this.helperT += dt;
+    // «reduce motion»: the helper's scene stands still, its ring still shows the cycle (Р.7)
+    if (!reducedMotion()) this.helperT += dt;
     const c = this.helperCanvas;
     const g = this.helperCtx;
     const W = c.width, H = c.height;
@@ -531,31 +536,130 @@ export class Ui {
   }
 
   private pop(kind: 'coin' | 'shine', x: number, y: number, amount: number, big: boolean) {
-    const el = document.createElement('div');
-    el.className = `coin-pop ${kind === 'shine' ? 'shine-pop' : ''} ${big ? 'big' : ''}`;
-    el.innerHTML = `${kind === 'shine' ? ICONS.shine : ICONS.coin}+${fmt(amount)}`;
-    el.style.left = `${x}px`;
-    el.style.top = `${y}px`;
-    this.root.appendChild(el);
-    const pillSel = kind === 'shine' ? '#shine-pill' : '#coins-pill';
-    const target = $(pillSel, this.root).getBoundingClientRect();
+    const pill = $(kind === 'shine' ? '#shine-pill' : '#coins-pill', this.root);
+    this.flyTo(pill, kind === 'shine' ? ICONS.shine : ICONS.coin, `coin-pop ${kind === 'shine' ? 'shine-pop' : ''} ${big ? 'big' : ''}`, `+${fmt(amount)}`, x, y, big ? 6 : 3);
+  }
+
+  /**
+   * Reputation from an order flies to its medal (Р.7): the one in the orders sheet when it is open again, else the
+   * shop's; without either on screen only the amount shows.
+   */
+  repPop(x: number, y: number, amount: number) {
+    const medal = this.root.querySelector<HTMLElement>('#modal:not(.hidden) .rep-medal') ?? this.root.querySelector<HTMLElement>('#store-actions .rep-medal');
+    this.flyTo(medal, REP_ICON, 'coin-pop rep-pop big', `+${fmt(amount)}`, x, y, 3);
+  }
+
+  /**
+   * The amount pops up where it was earned and fades; `n` copies of the icon fly in an arc to `target` (README
+   * «Движение и звук»: coins fly in an arc to the counter, the counter jumps). With «reduce motion» only the amount
+   * shows and the counter jumps.
+   */
+  private flyTo(target: HTMLElement | null, icon: string, cls: string, text: string, x: number, y: number, n: number) {
+    const still = reducedMotion();
+    const label = document.createElement('div');
+    label.className = cls;
+    label.innerHTML = `${icon}${text}`;
+    label.style.left = `${x}px`;
+    label.style.top = `${y}px`;
+    this.root.appendChild(label);
+    label.animate(
+      still
+        ? [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }]
+        : [
+            { transform: 'translate(-50%,-50%) scale(0.6)', opacity: 0 },
+            { transform: 'translate(-50%,-110%) scale(1.1)', opacity: 1, offset: 0.2 },
+            { transform: 'translate(-50%,-150%) scale(1)', opacity: 1, offset: 0.7 },
+            { transform: 'translate(-50%,-170%) scale(1)', opacity: 0 },
+          ],
+      { duration: 1000, easing: 'ease-out' },
+    ).onfinish = () => label.remove();
+    const bump = () => {
+      if (!target) return;
+      target.classList.remove('bump');
+      void target.offsetWidth;
+      target.classList.add('bump');
+    };
+    const tr = target?.getBoundingClientRect();
+    if (still || !tr || !tr.width) {
+      setTimeout(bump, 300);
+      return;
+    }
     const rootR = this.root.getBoundingClientRect();
-    const dx = target.left - rootR.left + 30 - x;
-    const dy = target.top - rootR.top + 16 - y;
-    el.animate(
+    const tx = tr.left - rootR.left + Math.min(22, tr.width / 2);
+    const ty = tr.top - rootR.top + tr.height / 2;
+    for (let i = 0; i < n; i++) {
+      const el = document.createElement('div');
+      el.className = 'fly-ico';
+      el.innerHTML = icon;
+      this.root.appendChild(el);
+      // a quadratic arc: from a point around the amount, up over the straight line, to the counter
+      const sx = x + (Math.random() - 0.5) * 50, sy = y + (Math.random() - 0.5) * 30;
+      const cx = (sx + tx) / 2 + (Math.random() - 0.5) * 80, cy = Math.min(sy, ty) - 70 - Math.random() * 60;
+      const frames: Keyframe[] = [];
+      for (let k = 0; k <= 10; k++) {
+        const u = k / 10, t = u * u * (3 - 2 * u), v = 1 - t;
+        const px = v * v * sx + 2 * v * t * cx + t * t * tx;
+        const py = v * v * sy + 2 * v * t * cy + t * t * ty;
+        frames.push({ transform: `translate(${px}px,${py}px) translate(-50%,-50%) scale(${k === 0 ? 0.4 : 1 - 0.35 * t})`, opacity: k === 0 ? 0 : 1 });
+      }
+      const delay = 180 + i * 70;
+      el.animate(frames, { duration: 650, delay, fill: 'both' }).onfinish = () => {
+        el.remove();
+        if (i === 0 || i === n - 1) bump();
+      };
+    }
+  }
+
+  /**
+   * A piece of furniture restored (Р.7): a dust cloud, a flash, then the stars of its new tier. The scene changes
+   * the piece under the flash (`onFlash`). With «reduce motion» only the flash, and the piece changes at once.
+   */
+  restoreFx(x: number, y: number, tier: number, onFlash: () => void) {
+    const still = reducedMotion();
+    const wrap = document.createElement('div');
+    wrap.className = 'restore-fx';
+    wrap.style.left = `${x}px`;
+    wrap.style.top = `${y}px`;
+    const flashAt = still ? 0 : 420;
+    let html = '<i class="rf-flash"></i>';
+    if (!still) for (let i = 0; i < 10; i++) html += '<i class="rf-dust"></i>';
+    for (let i = 0; i < tier; i++) html += `<i class="rf-star">${STAR_SVG}</i>`;
+    wrap.innerHTML = html;
+    this.root.appendChild(wrap);
+    wrap.querySelectorAll<HTMLElement>('.rf-dust').forEach((d, i) => {
+      const a = (i / 10) * Math.PI * 2 + Math.random() * 0.4, r = 46 + Math.random() * 30;
+      d.animate(
+        [
+          { transform: 'translate(-50%,-50%) scale(0.5)', opacity: 0.9 },
+          { transform: `translate(calc(-50% + ${Math.cos(a) * r}px), calc(-50% + ${Math.sin(a) * r * 0.7}px)) scale(1.6)`, opacity: 0 },
+        ],
+        { duration: 600, easing: 'ease-out', fill: 'both' },
+      );
+    });
+    wrap.querySelector<HTMLElement>('.rf-flash')!.animate(
       [
-        { transform: 'translate(-50%,-50%) scale(0.6)', opacity: 0 },
-        { transform: 'translate(-50%,-120%) scale(1.1)', opacity: 1, offset: 0.25 },
-        { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.6)`, opacity: 0.2 },
+        { transform: 'translate(-50%,-50%) scale(0.3)', opacity: 0 },
+        { transform: 'translate(-50%,-50%) scale(1)', opacity: 0.95, offset: 0.35 },
+        { transform: 'translate(-50%,-50%) scale(1.6)', opacity: 0 },
       ],
-      { duration: big ? 1100 : 900, easing: 'cubic-bezier(.4,0,.2,1)' },
-    ).onfinish = () => el.remove();
-    setTimeout(() => {
-      const pill = $(pillSel, this.root);
-      pill.classList.remove('bump');
-      void pill.offsetWidth;
-      pill.classList.add('bump');
-    }, big ? 1000 : 820);
+      { duration: 420, delay: flashAt, easing: 'ease-out', fill: 'both' },
+    );
+    setTimeout(onFlash, flashAt + 120);
+    wrap.querySelectorAll<HTMLElement>('.rf-star').forEach((st, i) => {
+      const dx = (i - (tier - 1) / 2) * 34;
+      st.animate(
+        still
+          ? [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }]
+          : [
+              { transform: 'translate(-50%,-50%) scale(0)', opacity: 0 },
+              { transform: `translate(calc(-50% + ${dx}px), calc(-50% - 54px)) scale(1.25)`, opacity: 1, offset: 0.25 },
+              { transform: `translate(calc(-50% + ${dx}px), calc(-50% - 50px)) scale(1)`, opacity: 1, offset: 0.75 },
+              { transform: `translate(calc(-50% + ${dx}px), calc(-50% - 70px)) scale(1)`, opacity: 0 },
+            ],
+        { duration: 1300, delay: flashAt + 160 + i * 120, easing: 'ease-out', fill: 'both' },
+      );
+    });
+    setTimeout(() => wrap.remove(), flashAt + 160 + tier * 120 + 1400);
   }
 
   toast(html: string) {

@@ -933,11 +933,12 @@ export class Game {
     this.teach = null;
     this.fx.flap = null;
     if (this.item) this.item.uniforms.uPulse2.value.set(0, 0, 0);
-    this.sound.chime(c.golden);
     this.stage.turnToAngles(this.beforeAngles.yaw, this.beforeAngles.pitch); // "after" shot from the same angle as "before"
     this.stage.setZoom(1);
     const center = this.stage.toScreen(this.stage.pivot.position);
+    // the finish (README «Движение и звук»): sparks → the chime → the window with rays and confetti
     this.fx.sparkle(center.x, center.y, this.itemRadiusPx(), c.golden);
+    setTimeout(() => this.sound.chime(c.golden), 280);
     this.save();
     await wait(1250);
     // from item POLISH_FROM: «Отполировать · до +30 %» in the before/after window (Р.5); the first time its «Новое» card
@@ -1172,8 +1173,16 @@ export class Game {
     // the free first restore (6.4) spends nothing
     if (res.cost.shine) this.logEvent('spend_shine', { amount: res.cost.shine, what: `furniture:${id}` });
     this.logEvent('furniture_up', { id, tier: res.tier, shine: res.cost.shine, coins: res.cost.coins, ...(res.cost.shine ? {} : { free: true }) });
-    this.shop.sync(this.state.furniture, this.state.restored);
-    this.sound.chime(res.tier >= FURNITURE_MAX_TIER);
+    // dust → flash → stars of the new tier (Р.7); the piece changes under the flash, the chime with it
+    const tag = this.root.querySelector(`.furn-tag[data-furn="${id}"]`)?.getBoundingClientRect();
+    const rootR = this.root.getBoundingClientRect();
+    const fx = tag && tag.width ? tag.left + tag.width / 2 - rootR.left : rootR.width / 2;
+    const fy = tag && tag.width ? tag.top + tag.height / 2 - rootR.top - 30 : rootR.height * 0.45;
+    const shop = this.shop;
+    this.ui.restoreFx(fx, fy, res.tier, () => {
+      shop.sync(this.state.furniture, this.state.restored);
+      this.sound.chime(res.tier >= FURNITURE_MAX_TIER);
+    });
     this.ui.toast(t('toast.furniture', { name: tk(`furniture.${id}`), tier: tk(`tier.${res.tier}`) }));
     this.ui.refresh();
     this.ui.renderStore(true);
@@ -1533,12 +1542,15 @@ export class Game {
       this.logEvent('order_done', { order: o.id, customer: o.customer, kind: o.kind, coins: o.coins, shine: o.shine, rep: o.rep });
       this.logEvent('earn_shine', { amount: o.shine, source: 'orders', order: o.id });
       const r = this.root.getBoundingClientRect();
+      // coins, shine and reputation fly to their counters over the sheet, which comes back at once (Р.7)
       this.ui.coinPop(r.width / 2, r.height * 0.45, o.coins, true);
       setTimeout(() => this.ui.shinePop(r.width / 2, r.height * 0.5, o.shine), 250);
+      setTimeout(() => this.ui.repPop(r.width / 2, r.height * 0.55, o.rep), 500);
       for (let i = 0; i < 4; i++) setTimeout(() => this.sound.coin(i), 300 + i * 70);
       this.ui.toast(t('toast.order_done', { who: tk(`customer.${o.customer}`) }));
       this.noteReputation(rep0);
       this.ui.refresh();
+      this.ui.renderStore(true);
       this.save();
     }
     this.ui.renderStore(true);

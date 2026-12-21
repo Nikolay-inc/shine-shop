@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { DECOR_SLOTS, DISPLAY_PLACES_MAX, FURNITURE, HALLS, HALL_DECOR, decorSlotKey, displayPlaceInfo, hallOpen, tierOf, type DisplayItem, type HallId } from '../core';
 import { SIGN_Y, buildDecor, disposeDecor } from './decorArt';
 import { KEY_COLOR } from './stage';
+import { reducedMotion } from '../ui/motion';
 
 /** The shop shares the workshop's studio reflections; the hall has more lit surfaces, so a bit less of them. */
 const SHOP_ENV_INTENSITY = 0.28;
@@ -769,8 +770,14 @@ export class ShopScene {
     this.key.position.set(this.camX + 0.6, ROOM_H - 0.1, 0.5);
     this.key.target.position.set(this.camX, 0.4, -2.6);
     this.key.target.updateMatrixWorld();
+    const still = reducedMotion(); // the glints stand still with «reduce motion» (Р.7)
     for (let i = 0; i < this.glints.length; i++) {
       const g = this.glints[i];
+      if (still) {
+        g.scale.setScalar(1);
+        g.rotation.y = i;
+        continue;
+      }
       const k = 0.6 + 0.6 * Math.max(0, Math.sin(this.time * 2.4 + i * 1.7));
       g.scale.setScalar(k);
       g.rotation.y = this.time * 1.5 + i;
