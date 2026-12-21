@@ -761,40 +761,13 @@ button {
   flex: 1 1 0;
   min-width: 0;
   min-height: 50px;
-  flex-direction: column;
-  gap: 0;
-  line-height: 1.15;
   white-space: normal;
   text-align: center;
-  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.25);
-}
-#polish-bar .btn small {
-  font-size: var(--fs-caption);
-  font-weight: 700;
-  opacity: 0.85;
-}
-#polish-bar .btn.pulse {
-  position: relative;
-}
-#polish-bar .btn.pulse::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border-radius: 15px;
-  border: 3px solid var(--brass-light);
-  opacity: 0;
-  animation: polish-pulse 1.4s ease-in-out infinite;
-  pointer-events: none;
 }
 @keyframes polish-pulse {
   50% {
     opacity: 1;
   }
-}
-#hud[data-mode='choose'] #polish-done,
-#hud[data-mode='polish'] #sell-now,
-#hud[data-mode='polish'] #polish-btn {
-  display: none;
 }
 #hud[data-mode] #tools {
   visibility: hidden;
@@ -1088,13 +1061,6 @@ button {
 .coin-pop.shine-pop {
   color: var(--mint-light);
 }
-.finish-shine {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--fs-caption);
-  font-weight: 800;
-}
 .shine-amt {
   display: inline-flex;
   align-items: center;
@@ -1113,22 +1079,27 @@ button {
 
 #toasts {
   position: absolute;
-  top: calc(104px + var(--safe-t));
-  left: 100px;
-  right: 10px;
+  /* under the goal card (Р.4), centred */
+  top: calc(160px + var(--safe-t));
+  left: 12px;
+  right: 12px;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 6px;
   pointer-events: none;
   z-index: 25;
 }
 .toast {
-  padding: 8px 12px;
-  border-radius: 12px;
+  max-width: 340px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  border: 2px solid var(--card-border);
   background: var(--card-solid);
-  box-shadow: var(--shadow);
+  box-shadow: 0 4px 0 var(--step), 0 8px 20px rgba(0, 0, 0, 0.35);
   font-size: var(--fs-caption);
+  font-weight: 700;
+  text-align: center;
   animation: toastIn 0.3s ease;
   transition: opacity 0.4s, transform 0.4s;
 }
@@ -2585,6 +2556,7 @@ button {
   letter-spacing: 0.04em;
 }
 .stub {
+  margin-top: 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2598,12 +2570,13 @@ button {
   margin: 0;
 }
 .stub-ico {
-  width: 72px;
-  height: 72px;
-  padding: 14px;
+  width: 76px;
+  height: 76px;
+  padding: 16px;
   border-radius: 50%;
-  background: var(--card-2);
-  color: var(--brass-solid);
+  background: var(--brass);
+  color: var(--on-color);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 4px 0 var(--brass-step);
 }
 
 /* «Новое» card: live preview of the new layer with a hand doing the gesture */
@@ -2709,14 +2682,39 @@ button {
   padding: 14px 14px 6px 18px;
 }
 .sheet-head h2 {
+  flex: 1 1 auto;
+  min-width: 0;
   margin: 0;
-  font-size: var(--fs-title);
+  /* the title shares the row with the coins and the cross: it gets smaller on narrow phones */
+  font-size: clamp(19px, 5.6cqw, 30px);
+  line-height: 1.15;
+}
+/* coins in the sheet head (03-shop): a big coin over the edge of a dark pill */
+.sheet-coins {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 10px;
+  padding: 3px 14px 3px 4px;
+  border-radius: 999px;
+  border: 2px solid var(--pill-border);
+  background: var(--pill);
+  font-size: var(--fs-body);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.sheet-coins .ico {
+  width: 30px;
+  height: 30px;
 }
 .sheet-head .icon-btn {
+  flex: none;
   box-shadow: none;
   background: var(--card-2);
-  width: 36px;
-  height: 36px;
+  border: 2px solid var(--brass-solid);
+  color: var(--brass-light);
+  width: 40px;
+  height: 40px;
 }
 #sheet-body {
   overflow-y: auto;
@@ -2957,8 +2955,9 @@ button {
 }
 
 .album-head {
-  margin: 4px 4px 8px;
-  font-size: 14px;
+  margin: 14px 4px 6px;
+  font-size: var(--fs-caption);
+  color: var(--text-2);
 }
 .legend {
   display: flex;
@@ -2975,125 +2974,122 @@ button {
   border-radius: 50%;
   margin-right: 3px;
 }
-.album {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-.acard {
-  background: var(--card);
-  border-radius: 14px;
-  padding: 8px 6px;
-  text-align: center;
-  border: 2px solid var(--rc, var(--card-border));
-  box-shadow: 0 5px 0 var(--step);
-}
-.acard-ico {
-  width: 34px;
-  height: 34px;
-  margin: 0 auto 4px;
-  color: var(--rc, var(--brass-solid));
-}
-.acard b {
-  display: block;
-  font-size: var(--fs-caption);
-  line-height: 1.15;
-}
-.acard small {
-  display: block;
-  font-size: var(--fs-caption);
-  color: var(--text-2);
-}
-.acard small.gold {
-  color: var(--brass-light);
-  font-weight: 800;
-}
-.acard.next {
-  background: var(--card-2);
-  border: 2px dashed var(--pill-border);
-}
-.acard-sil {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 4px;
-  color: var(--text-2);
-}
-.acard-sil img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-button.acard {
-  font: inherit;
-  color: inherit;
-  width: 100%;
-  cursor: pointer;
-}
-.acard-pic {
-  width: 64px;
-  height: 64px;
-  margin: 0 auto 4px;
-  border-radius: 10px;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--card-2);
-}
-.acard-pic img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.acard-pic .acard-ico {
-  margin: 0;
-}
+/* set tabs (04-collection): a row of pills that scrolls sideways, the shown set is brass and scrolled into view */
 .col-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0 0 8px;
+  gap: 8px;
+  margin: 0 -14px 12px;
+  padding: 2px 14px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
 }
-/* all five on screen: 3 + 2 on a phone, one row when it fits */
+.col-tabs::-webkit-scrollbar {
+  display: none;
+}
 .col-tab {
-  flex: 1 1 28%;
+  flex: none;
+  scroll-snap-align: start;
+  white-space: nowrap;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 2px;
-  padding: 6px 10px;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 4px 14px;
   border: 2px solid var(--pill-border);
-  border-radius: 12px;
+  border-radius: 999px;
   background: var(--card-2);
   font: inherit;
   font-size: var(--fs-caption);
-  color: var(--text-2);
+  font-weight: 800;
+  color: var(--text);
   line-height: 1.15;
   text-align: center;
-  white-space: normal;
+  box-shadow: 0 3px 0 var(--step);
   cursor: pointer;
 }
 .col-tab b {
   font-weight: 800;
-  color: var(--text);
+  color: var(--brass-light);
+  font-variant-numeric: tabular-nums;
 }
 .col-tab b svg,
 .col-tab b .spr {
+  display: block;
   width: 16px;
   height: 16px;
   color: var(--mint-solid);
 }
 .col-tab.on {
-  background: var(--card);
-  border-color: var(--brass-solid);
-  color: var(--text);
+  background: var(--brass);
+  border-color: transparent;
+  color: var(--on-color);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 3px 0 var(--brass-step);
 }
-.col-reward {
+.col-tab.on b {
+  color: var(--on-color);
+}
+.col-tab.on b svg {
+  color: var(--on-color);
+}
+/* the set's chest: reward, bar, N/12 */
+.col-reward.card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 10px 14px 10px 10px;
+  border-radius: 20px;
+}
+.col-chest {
+  flex: none;
+  width: 64px;
+  height: 64px;
+}
+.col-chest .spr {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.col-reward-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   font-size: var(--fs-caption);
-  color: var(--text-2);
-  margin: 0 0 8px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+.col-reward-main .progress {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid var(--card-border);
+  background: var(--pill);
+  overflow: hidden;
+}
+.col-reward-main .progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--mint);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45);
+}
+.col-count {
+  flex: none;
+  font-size: var(--fs-number);
+  font-weight: 800;
+  color: var(--brass-light);
+  font-variant-numeric: tabular-nums;
+}
+.col-count svg {
+  display: block;
+  width: 28px;
+  height: 28px;
+  color: var(--mint-solid);
 }
 .col-reward .nobr,
 .modal-card.collection-done .nobr,
@@ -3111,14 +3107,7 @@ button.acard {
   vertical-align: -0.14em;
 }
 .col-reward.done {
-  color: var(--mint-solid);
-  font-weight: 700;
-}
-.col-reward.done svg,
-.col-reward.done .spr {
-  width: 1em;
-  height: 1em;
-  vertical-align: -0.12em;
+  border-color: var(--mint-solid);
 }
 .skin-reward {
   display: block;
@@ -3126,15 +3115,138 @@ button.acard {
   color: var(--text-2);
   line-height: 1.15;
 }
-.album + .legend {
-  margin-top: 10px;
+/* album cards: a 3 px frame of the rarity colour, the picture, the name, a strip with the rarity at the bottom */
+.album {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 10px;
+}
+.acard {
+  --rc: var(--card-border);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  padding: 8px 0 0;
+  border-radius: 16px;
+  border: 3px solid var(--rc);
+  background: var(--card);
+  text-align: center;
+  box-shadow: 0 5px 0 var(--step);
+}
+.acard.r-common {
+  --rc: var(--r-common);
+}
+.acard.r-rare {
+  --rc: var(--r-rare);
+}
+.acard.r-epic {
+  --rc: var(--r-epic);
+}
+.acard.golden {
+  --rc: var(--r-gold);
+}
+button.acard {
+  font: inherit;
+  color: inherit;
+  width: 100%;
+  cursor: pointer;
+}
+.acard-pic {
+  width: 78%;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.acard-pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.acard-ico {
+  display: block;
+  width: 34px;
+  height: 34px;
+  color: var(--brass-solid);
+}
+.acard b {
+  display: block;
+  padding: 0 6px;
+  font-size: var(--fs-caption);
+  font-weight: 800;
+  line-height: 1.15;
+  flex: 1;
+}
+.acard small {
+  display: block;
+  font-size: var(--fs-caption);
+  color: var(--text-2);
+}
+/* the strip at the bottom: the rarity on its colour, «через N» / «позже» on a dark one */
+.acard .acard-strip {
+  align-self: stretch;
+  padding: 3px 4px;
+  background: var(--rc);
+  color: var(--on-color);
+  font-weight: 800;
+  line-height: 1.2;
+}
+/* (no upper case in the strip: «ЗВИЧАЙНИЙ», «ТРАПЛЯЄТЬСЯ» do not fit a card a third of a 375 px screen wide) */
+.acard.next .acard-strip,
+.acard.locked .acard-strip {
+  background: rgba(3, 18, 12, 0.5);
+  color: var(--text-2);
+}
+.acard .new-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 0 7px;
+  background: var(--signal);
+  color: var(--on-signal);
+  font-size: var(--fs-caption);
+  font-weight: 800;
+  z-index: 1;
+}
+.acard-count {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--pill);
+  color: var(--brass-light);
+  font-size: var(--fs-caption);
+  font-weight: 800;
+  z-index: 1;
+}
+.acard.next {
+  border-style: dashed;
+  border-color: var(--pill-border);
+  background: var(--card-2);
+}
+.acard-sil img {
+  object-fit: contain;
 }
 .acard.locked {
   background: rgba(3, 18, 12, 0.45);
+  border-color: rgba(207, 227, 217, 0.12);
   box-shadow: none;
 }
-.acard.locked .acard-ico {
+.acard.locked .acard-ico,
+.acard.next .acard-ico,
+.acard-sil > svg {
+  width: 34px;
+  height: 34px;
   color: var(--text-2);
+}
+.album + .album-head {
+  margin-top: 14px;
 }
 
 table.stats {
@@ -3142,13 +3254,22 @@ table.stats {
   border-collapse: collapse;
   font-size: var(--fs-caption);
 }
+/* statistics in a card (Р.5): thin mint rules between rows, values in brass */
+.card.stats-card {
+  padding: 4px 14px;
+}
 table.stats td {
-  padding: 5px 4px;
-  border-bottom: 1px solid #ecdcc3;
+  padding: 7px 2px;
+  border-bottom: 1px solid rgba(159, 245, 212, 0.12);
+}
+table.stats tr:last-child td {
+  border-bottom: 0;
 }
 table.stats td:last-child {
   text-align: right;
-  font-weight: 700;
+  font-weight: 800;
+  color: var(--brass-light);
+  font-variant-numeric: tabular-nums;
 }
 .chips {
   display: flex;
@@ -3158,9 +3279,10 @@ table.stats td:last-child {
 }
 .chip {
   font-size: var(--fs-caption);
-  padding: 3px 8px;
+  padding: 3px 10px;
   border-radius: 999px;
-  background: var(--card-2);
+  border: 1px solid var(--pill-border);
+  background: var(--pill);
 }
 ul.events {
   list-style: none;
@@ -3170,7 +3292,7 @@ ul.events {
 }
 ul.events li {
   padding: 3px 0;
-  border-bottom: 1px dashed #ecdcc3;
+  border-bottom: 1px dashed rgba(159, 245, 212, 0.14);
   overflow-wrap: anywhere;
 }
 ul.events code {
@@ -3264,72 +3386,134 @@ ul.events code {
   background: var(--card);
   box-shadow: 0 0 0 3px var(--r-gold-solid), 0 0 24px rgba(241, 178, 62, 0.45), 0 5px 0 var(--step);
 }
-.ba {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+/* the coin sits inline with the sum: a long sum («+48,2 тыс. монет») wraps centered under it, not beside it */
+/* «С возвращением!» (Р.5, 05-return): a chest on rays over the card, the big sum, a row per source */
+.modal-card.offline {
+  overflow: visible;
+  margin-top: 96px;
+  padding-top: 64px;
 }
-.ba figure {
-  flex: 1;
+.modal-card.offline .modal-img {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -112px;
+  width: auto;
+  height: 170px;
   margin: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.modal-card.offline .finish-fx {
+  inset: -60px -40px 0;
+  z-index: 0;
+}
+.modal-card.offline .finish-fx .rays {
+  top: 55%;
+  width: 520px;
+  height: 520px;
+  margin: -260px 0 0 -260px;
+}
+.modal-card.offline .modal-title {
+  position: relative;
+  font-size: var(--fs-number);
+}
+.modal-card.offline .modal-sub {
   position: relative;
 }
-.ba img {
-  width: 100%;
-  aspect-ratio: 1;
-  object-fit: cover;
-  border-radius: 14px;
+.ret-chest {
+  position: relative;
+  width: 170px;
+  height: 170px;
+}
+.ret-chest .spr {
   display: block;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+  width: 100%;
+  height: 100%;
 }
-.ba figcaption {
-  position: absolute;
-  left: 8px;
-  top: 8px;
-  font-size: var(--fs-caption);
-  font-weight: 800;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--pill);
-}
-.ba-arrow {
-  font-size: 20px;
-  font-weight: 900;
-  color: var(--brass-solid);
-}
-.new-card {
+.offline-sum {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  font-size: var(--fs-caption);
-  font-weight: 800;
-  color: var(--brass-solid);
-}
-.new-card svg,
-.new-card .spr {
-  width: 20px;
-  height: 20px;
-}
-/* the coin sits inline with the sum: a long sum («+48,2 тыс. монет») wraps centered under it, not beside it */
-.offline-sum {
-  text-align: center;
-  font-size: 30px;
-  font-weight: 900;
-  line-height: 1.15;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: clamp(30px, 11cqw, 44px);
+  line-height: 1.1;
+  color: var(--brass-light);
+  text-shadow: 0 3px 0 #6b3f08;
 }
 .offline-sum .ico {
-  display: inline-block;
-  width: 34px;
-  height: 34px;
-  margin-right: 6px;
-  vertical-align: -6px;
+  display: block;
+  width: 1.05em;
+  height: 1.05em;
 }
 .offline-items {
-  margin: 4px 0 0;
+  margin: 0;
   text-align: center;
   font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--text-2);
+}
+.ret-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+.ret-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 14px 6px 8px;
+  border-radius: 16px;
+  background: var(--pill);
+}
+.ret-ico {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 8px;
+  border-radius: 50%;
+  background: var(--mint-solid);
+  color: var(--on-color);
+}
+.ret-ico.bath {
+  background: #8fc6ff;
+}
+.ret-ico.polisher {
+  background: var(--brass-solid);
+}
+.ret-ico.blaster {
+  background: var(--signal);
+}
+.ret-ico.display {
+  background: var(--rep);
+}
+.ret-ico svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.ret-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  line-height: 1.2;
+}
+.ret-val {
+  flex: none;
+  font-size: var(--fs-body);
   font-weight: 800;
+  color: var(--brass-light);
+  font-variant-numeric: tabular-nums;
+}
+.ret-val.shine {
+  flex: 0 1 auto;
+  text-align: right;
+  color: var(--mint-light);
 }
 
 #loading {
@@ -3421,9 +3605,6 @@ ul.events code {
   }
   #item-info {
     bottom: calc(148px + var(--safe-b));
-  }
-  .ba img {
-    max-height: 30vh;
   }
 }
 
@@ -3556,4 +3737,455 @@ ul.events code {
 /* «Налаштування» in Unbounded 800 is wider than the window on 375 px */
 .modal-card.settings .modal-title {
   font-size: var(--fs-number);
+}
+
+/* «Как новенькие!» (Р.5, 02-before-after): no card — rays and confetti on the backdrop, the item in the middle */
+#modal:has(> .modal-card.finish) {
+  background: radial-gradient(120% 80% at 50% 38%, rgba(20, 74, 55, 0.96), rgba(6, 20, 15, 0.97) 70%);
+}
+.modal-card.finish {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  overflow-x: hidden;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px var(--sp-pad);
+}
+.modal-card.finish .modal-title {
+  font-size: var(--fs-title);
+  color: var(--brass-light);
+  text-shadow: 0 3px 0 #6b3f08, 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+.finish-fx {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+.finish-fx .rays {
+  position: absolute;
+  left: 50%;
+  top: 36%;
+  width: 760px;
+  height: 760px;
+  margin: -380px 0 0 -380px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(rgba(159, 245, 212, 0.13) 0deg 9deg, transparent 9deg 22.5deg);
+  -webkit-mask-image: radial-gradient(circle, #000 18%, transparent 68%);
+  mask-image: radial-gradient(circle, #000 18%, transparent 68%);
+  animation: rays-turn 40s linear infinite;
+}
+.modal-card.finish.golden .rays {
+  background: repeating-conic-gradient(rgba(255, 214, 102, 0.2) 0deg 9deg, transparent 9deg 22.5deg);
+}
+@keyframes rays-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.finish-fx .cf {
+  position: absolute;
+  top: -20px;
+  width: 9px;
+  height: 14px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: confetti 2.6s cubic-bezier(0.3, 0.6, 0.6, 1) 0.15s 1 forwards;
+}
+.cf.c0 { left: 12%; background: var(--r-epic); animation-delay: 0.1s; }
+.cf.c1 { left: 26%; background: var(--mint-solid); animation-delay: 0.35s; }
+.cf.c2 { left: 40%; background: var(--brass-solid); animation-delay: 0.05s; }
+.cf.c3 { left: 55%; background: var(--signal); animation-delay: 0.5s; }
+.cf.c4 { left: 68%; background: var(--r-rare); animation-delay: 0.2s; }
+.cf.c5 { left: 80%; background: var(--mint-solid); animation-delay: 0.6s; }
+.cf.c6 { left: 90%; background: var(--brass-solid); animation-delay: 0.3s; }
+.cf.c7 { left: 34%; background: var(--r-rare); animation-delay: 0.75s; }
+@keyframes confetti {
+  0% {
+    opacity: 1;
+    transform: translateY(0) rotate(0);
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(78vh) rotate(540deg);
+  }
+}
+/* the item after cleaning; the «До» circle on its corner; the curtain compares the two pictures */
+.modal-card.finish .ba {
+  position: relative;
+  width: min(100%, 360px, 34vh);
+  aspect-ratio: 1;
+  border-radius: 24px;
+  touch-action: none;
+}
+.ba-after,
+.ba-before {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 24px;
+  display: block;
+}
+.ba-after,
+.ba-before-layer {
+  /* the picture fades into the rays: the item floats, as on the mockup */
+  -webkit-mask-image: radial-gradient(closest-side, #000 70%, transparent 100%);
+  mask-image: radial-gradient(closest-side, #000 70%, transparent 100%);
+}
+.ba-before-layer {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 calc(100% - var(--x)) 0 0 round 24px);
+  display: none;
+}
+.ba-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--x);
+  width: 0;
+  display: none;
+}
+.ba-handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -2px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--brass-light);
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.5);
+}
+.ba-handle i {
+  position: absolute;
+  top: 50%;
+  left: -18px;
+  width: 36px;
+  height: 36px;
+  margin-top: -18px;
+  border-radius: 50%;
+  background: var(--brass);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 3px 0 var(--brass-step);
+}
+.ba-circle {
+  position: absolute;
+  left: -6px;
+  top: -6px;
+  width: 92px;
+  height: 92px;
+  padding: 0;
+  border: 4px solid var(--brass-solid);
+  border-radius: 50%;
+  background: var(--card-solid);
+  box-shadow: 0 4px 0 var(--step), 0 6px 16px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.ba-circle img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.ba-circle span {
+  position: absolute;
+  left: 50%;
+  bottom: -14px;
+  transform: translateX(-50%);
+  padding: 1px 12px;
+  border-radius: 999px;
+  border: 2px solid var(--brass-solid);
+  background: var(--card-solid);
+  color: var(--brass-light);
+  font-size: var(--fs-caption);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 1.3px;
+  white-space: nowrap;
+}
+.ba-switch {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  display: none;
+  gap: 8px;
+}
+.ba-switch .btn {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: var(--fs-caption);
+  background: var(--card-solid);
+}
+.ba[data-mode='curtain'] .ba-before-layer,
+.ba[data-mode='curtain'] .ba-handle {
+  display: block;
+}
+.ba[data-mode='curtain'] .ba-switch {
+  display: flex;
+}
+.ba[data-mode='curtain'] .ba-circle {
+  display: none;
+}
+.modal-card.finish > .ribbon {
+  margin-top: 4px;
+}
+.finish-name {
+  margin: 0;
+  font-size: var(--fs-number);
+  font-weight: 800;
+  line-height: 1.2;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+/* rewards as chips: coins, shine, «Новая! N/12» */
+.finish-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.chip-r {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 3px 12px 3px 5px;
+  border-radius: 999px;
+  border: 2px solid var(--card-border);
+  background: var(--card-solid);
+  font-size: var(--fs-body);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chip-r .ico,
+.chip-r > svg,
+.chip-r > .spr {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.chip-r.new-card {
+  padding-left: 10px;
+  border-color: var(--brass-solid);
+  box-shadow: 0 0 12px rgba(241, 178, 62, 0.3);
+}
+.chip-r.new-card > svg,
+.chip-r.new-card > .spr {
+  width: 22px;
+  height: 22px;
+  color: var(--brass-light);
+}
+.modal-card.finish .modal-actions {
+  width: 100%;
+}
+/* «Отполировать · до +30 %» under the buttons: a dashed brass outline */
+.modal-card.finish #polish-btn {
+  order: 1;
+  width: 100%;
+}
+.btn.dashed {
+  background: transparent;
+  border: 2px dashed var(--brass-solid);
+  color: var(--brass-light);
+  box-shadow: none;
+}
+.btn.dashed:active:not(.disabled):not([disabled]) {
+  box-shadow: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .finish-fx .rays,
+  .finish-fx .cf {
+    animation: none;
+  }
+}
+
+/* pill tabs (03-shop): a dark track, the active tab is a mint pill */
+.pill-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin: 4px 0 14px;
+  border-radius: 999px;
+  background: var(--pill);
+}
+.pill-tab {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-body);
+  font-weight: 800;
+  cursor: pointer;
+}
+.pill-tab.on {
+  background: var(--mint);
+  color: var(--on-color);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 3px 0 var(--mint-step);
+}
+/* shop / helpers tiles: two columns, a badge, a medallion, the name, stars or lines, the action at the bottom */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 12px;
+  align-items: stretch;
+}
+.card.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 16px 10px 12px;
+  text-align: center;
+  border-radius: 20px;
+}
+.card.tile.next {
+  border-color: var(--brass-solid);
+  box-shadow: 0 5px 0 var(--step), 0 0 16px rgba(241, 178, 62, 0.22);
+}
+.tile-medal.card-ico {
+  width: 76px;
+  height: 76px;
+  padding: 12px;
+  border-radius: 50%;
+  background: var(--card-2);
+  box-shadow: 0 4px 0 var(--step);
+}
+.tile-medal.brass {
+  background: var(--brass);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 4px 0 var(--brass-step);
+}
+.tile-medal.blue {
+  background: radial-gradient(circle at 40% 30%, #7fb4ff, #3a6fd0);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45), 0 4px 0 #24478c;
+}
+.tile-medal.dashed {
+  background: transparent;
+  border: 3px dashed rgba(241, 178, 62, 0.45);
+  box-shadow: none;
+}
+.tile-medal.helper-ico.brass {
+  color: var(--on-color);
+}
+.card.tile .card-main {
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 auto;
+}
+.card.tile .card-main b {
+  font-size: var(--fs-body);
+  font-weight: 800;
+  line-height: 1.2;
+}
+.card.tile .card-main small.lock-line {
+  justify-content: center;
+}
+.card.tile .card-act {
+  max-width: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.card.tile .card-act .btn {
+  width: 100%;
+  min-height: 46px;
+}
+.card.tile .card-act .tag,
+.card.tile .card-act .tool-max,
+.card.tile .card-act .skin-reward {
+  justify-content: center;
+  text-align: center;
+  margin: 0;
+}
+.tile-badge {
+  position: absolute;
+  top: -10px;
+  left: 12px;
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-size: var(--fs-caption);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--on-color);
+}
+.tile-badge.mint {
+  background: var(--mint-solid);
+}
+.tile-badge.signal {
+  left: auto;
+  right: 12px;
+  background: var(--signal);
+  color: var(--on-signal);
+}
+.lvl-stars .tier-stars i {
+  width: 18px;
+  height: 18px;
+}
+.lvl-pill {
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--pill);
+  color: var(--brass-light);
+  font-size: var(--fs-caption);
+  font-weight: 800;
+}
+/* the bar towards the price of the next purchase: brass fill on a dark track, filled in place on payouts */
+.tile-bar {
+  display: block;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid var(--card-border);
+  background: var(--pill);
+  overflow: hidden;
+}
+.tile-bar i {
+  display: block;
+  height: 100%;
+  width: var(--p);
+  border-radius: inherit;
+  background: var(--brass);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45);
+}
+
+/* «Коллекция собрана!»: the new skin on slow rays, as in the before/after window */
+.modal-card.collection-done .modal-img {
+  position: relative;
+}
+.modal-card.collection-done .finish-fx {
+  inset: -50px -120px;
+  z-index: 0;
+}
+.modal-card.collection-done .finish-fx .rays {
+  top: 50%;
+  width: 300px;
+  height: 300px;
+  margin: -150px 0 0 -150px;
+}
+.modal-card.collection-done .col-done-ico {
+  position: relative;
+}
+
+@media (min-height: 800px) {
+  .modal-card.finish .ba {
+    width: min(100%, 360px, 40vh);
+  }
 }

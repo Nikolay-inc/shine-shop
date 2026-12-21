@@ -1,7 +1,7 @@
 // HTML/CSS interface over the canvas: HUD, goals, helper widget, tabs (workshop / store / collection / profile),
 // sheets on the workshop (shop, helpers), modals.
 import {
-  COLLECTIONS, HELPERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
+  COLLECTIONS, HELPERS, RARITIES, SKINS, itemById, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
   TOOL_MAX_LEVEL,
   FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, hallFurniture, hallOpen, hallProgress, tierOf, helperIncome,
   DECOR_KINDS, HALL_DECOR, decorPrice, decorVariants, decorOwned, decorPlaced, furnitureCostFor, type DecorKind, type DecorResult, type HallId,
@@ -10,7 +10,7 @@ import {
   layerRate, rarityById, offlineCap, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS } from './icons';
-import { toolSprite } from './sprites';
+import { spriteImg, toolSprite } from './sprites';
 import { Modal, type ModalButton } from './modal';
 import { CustomerBubble, DecorSlot, DecorTile, OrderCard, OrderWait, REP_ICON, ReputationBar, ShowcaseSlot, StoreButton, TierChip, TierStars, amount, rewardChip, spriteIco } from './shopParts';
 import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
@@ -131,8 +131,6 @@ export class Ui {
         </div>
         <div id="tools" class="ws"></div>
         <div id="polish-bar" class="ws hidden">
-          <button id="sell-now" class="btn"></button>
-          <button id="polish-btn" class="btn primary"></button>
           <button id="polish-done" class="btn primary"></button>
         </div>
         <section id="store" class="hidden" aria-labelledby="store-name">
@@ -163,7 +161,7 @@ export class Ui {
       <div id="hint" class="hidden"><div class="hand">${ICONS.hand}</div><div class="trail"></div></div>
       <div id="sheet-backdrop" class="hidden"></div>
       <section id="sheet" class="hidden" role="dialog" aria-modal="true">
-        <div class="sheet-head"><h2 id="sheet-title"></h2><button class="icon-btn" id="sheet-close" aria-label="${t('common.close')}">${ICONS.close}</button></div>
+        <div class="sheet-head"><h2 id="sheet-title"></h2><span class="sheet-coins"><span class="ico">${ICONS.coin}</span><b id="sheet-coins"></b></span><button class="icon-btn" id="sheet-close" aria-label="${t('common.close')}">${ICONS.close}</button></div>
         <div id="sheet-body"></div>
       </section>
       <div id="toasts"></div>
@@ -193,14 +191,12 @@ export class Ui {
       else this.openSheet(g.dataset.kind === 'helper' ? 'helpers' : 'shop');
     });
     $('#btn-settings', this.root).addEventListener('click', () => void this.showSettings());
-    for (const [id, v] of [['sell-now', 'sell'], ['polish-btn', 'polish'], ['polish-done', 'done']] as const) {
-      $(`#${id}`, this.root).addEventListener('click', () => {
-        const p = this.polishPick;
-        this.polishPick = null;
-        if (v !== 'polish') this.setPolishMode('');
-        p?.(v);
-      });
-    }
+    $('#polish-done', this.root).addEventListener('click', () => {
+      const p = this.polishPick;
+      this.polishPick = null;
+      this.setPolishMode('');
+      p?.('done');
+    });
     this.root.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.addEventListener('click', () => this.setTab(b.dataset.tab as TabId)));
     $('#screen-body', this.root).addEventListener('click', (e) => this.onSheetClick(e));
     $('#helper-widget', this.root).addEventListener('click', () => {
@@ -336,6 +332,7 @@ export class Ui {
     if (this.sheet) {
       this.renderSheet(false);
       this.updatePriceButtons(s.economy.coins);
+      $('#sheet-coins', this.root).textContent = fmt(s.economy.coins);
     }
   }
 
@@ -406,27 +403,17 @@ export class Ui {
 
   // ---------- polishing (3.4) ----------
 
-  private polishPick: ((v: 'polish' | 'sell' | 'done') => void) | null = null;
+  private polishPick: ((v: 'done') => void) | null = null;
   private polishPct = -1;
   private polishPrice = -1;
 
   /** HUD mode under the item: the clean palette, the polish choice or the rag. */
-  private setPolishMode(mode: '' | 'choose' | 'polish') {
+  private setPolishMode(mode: '' | 'polish') {
     const hud = $('#hud', this.root);
     if (mode) hud.dataset.mode = mode;
     else delete hud.dataset.mode;
     $('#polish-bar', this.root).classList.toggle('hidden', !mode);
     $('#item-info', this.root).classList.toggle('polishing', mode === 'polish');
-  }
-
-  /** After the auto-finish: «Продать сразу» (base price) or «Отполировать» (up to +30 %). `highlight` — the first time. */
-  choosePolish(base: number, bonusPct: number, highlight: boolean): Promise<'polish' | 'sell'> {
-    $('#sell-now', this.root).innerHTML = `${t('polish.sell_now')} <span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(base)}</span>`;
-    const pb = $('#polish-btn', this.root);
-    pb.innerHTML = `${t('polish.polish')} <small>${t('polish.bonus', { pct: bonusPct })}</small>`;
-    pb.classList.toggle('pulse', highlight);
-    this.setPolishMode('choose');
-    return new Promise((res) => (this.polishPick = (v) => res(v === 'polish' ? 'polish' : 'sell')));
   }
 
   /** The rag: resolves on «Готово» (or when the game ends it at full shine via endPolish). */
@@ -588,28 +575,79 @@ export class Ui {
 
   /** "До/после" card with price; resolves when the player taps "Продать" (no cross: the item has to be sold). */
   /** Before/after; from the sales hall on (6.2) also «На витрину». Resolves 'display' for it, else 'sell'. */
-  async showFinish(opts: { before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; shine: number; isNew: boolean; display?: boolean; order?: boolean }): Promise<'sell' | 'display' | 'order'> {
+  /**
+   * «Как новенькие!» (Р.5, 02-before-after): rays and confetti behind, the item after cleaning in the middle, the «До»
+   * circle (a tap opens the curtain: drag to compare, «До» / «После» buttons for accessibility), the rarity ribbon, the
+   * name, rewards as chips and the buttons: «Продать · N», «На витрину», «В заказ», «Отполировать · до +30 %».
+   */
+  async showFinish(opts: {
+    before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; shine: number; isNew: boolean;
+    display?: boolean; order?: boolean; polish?: { pct: number; first: boolean };
+  }): Promise<'sell' | 'display' | 'order' | 'polish'> {
+    const s = this.getState();
     const r = rarityById(opts.rarity);
+    const col = itemById(opts.id).collection;
+    const prog = collectionProgress(s, col);
+    if (opts.isNew) this.markNewCard(opts.id);
     const buttons: ModalButton[] = [];
-    if (opts.order) buttons.push({ id: 'order-btn', html: t('finish.order') });
-    if (opts.display) buttons.push({ id: 'display-btn', html: t('finish.display') });
-    buttons.push({ id: 'sell-btn', kind: 'primary', big: true, html: `${t('finish.sell')} <span class="ico">${ICONS.coin}</span>${fmt(opts.price)}` });
+    if (opts.order) buttons.push({ id: 'order-btn', kind: 'dark', html: t('finish.order') });
+    if (opts.display) buttons.push({ id: 'display-btn', kind: 'mint', html: t('finish.display') });
+    buttons.push({ id: 'sell-btn', kind: 'primary', big: true, html: `<span class="btn-txt">${t('finish.sell')} <span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(opts.price)}</span></span>` });
+    const confetti = Array.from({ length: 8 }, (_, i) => `<i class="cf c${i}"></i>`).join('');
+    const ribbon = `<span class="ribbon ${opts.golden ? 'golden' : r.id === 'common' ? '' : r.id}">${opts.golden ? t('hud.golden_find') : nm('rarity', r.id)}</span>`;
+    const chips = [
+      `<span class="chip-r"><span class="ico">${ICONS.coin}</span>+${fmt(opts.price)}</span>`,
+      `<span class="chip-r finish-shine"><span class="ico">${ICONS.shine}</span>+${fmt(opts.shine)}</span>`,
+      opts.isNew ? `<span class="chip-r new-card">${ICONS.album}${t('finish.new_chip', { n: prog.have, total: prog.total })}</span>` : '',
+    ].join('');
     const res = await this.modal.open({
       cls: `finish ${opts.golden ? 'golden' : ''}`,
       closable: false,
       title: opts.golden ? t('finish.golden_title') : t('finish.title'),
-      subtitle: `${nm('item', opts.id)} <span class="badge rar" style="background:${opts.golden ? 'var(--r-gold)' : r.color}">${opts.golden ? '×5' : nm('rarity', r.id)}</span>`,
       body: `
-        <div class="ba">
-          <figure><img src="${opts.before}" alt="${t('finish.before')}"/><figcaption>${t('finish.before')}</figcaption></figure>
-          <div class="ba-arrow">→</div>
-          <figure><img src="${opts.after}" alt="${t('finish.after')}"/><figcaption>${t('finish.after')}</figcaption></figure>
+        <div class="finish-fx" aria-hidden="true"><div class="rays"></div>${confetti}</div>
+        <div class="ba" data-mode="after" style="--x:50%">
+          <img class="ba-after" src="${opts.after}" alt="${t('finish.after')}"/>
+          <div class="ba-before-layer"><img class="ba-before" src="${opts.before}" alt="${t('finish.before')}"/></div>
+          <div class="ba-handle" aria-hidden="true"><i></i></div>
+          <button class="ba-circle" id="ba-open" aria-label="${t('finish.compare')}"><img src="${opts.before}" alt=""/><span>${t('finish.before')}</span></button>
+          <div class="ba-switch"><button class="btn" id="ba-before">${t('finish.before')}</button><button class="btn" id="ba-after">${t('finish.after')}</button></div>
         </div>
-        ${opts.isNew ? `<div class="new-card">${ICONS.album} ${t('finish.new_card')}</div>` : ''}
-        <div class="finish-shine">${t('finish.shine', { shine: shineHtml(opts.shine) })}</div>`,
+        ${ribbon}
+        <p class="finish-name">${nm('item', opts.id)}</p>
+        <div class="finish-chips">${chips}</div>
+        ${opts.polish ? `<button class="btn dashed ${opts.polish.first ? 'pulse' : ''}" id="polish-btn" data-modal="polish-btn"><span class="ico">${ICONS.shine}</span>${t('finish.polish', { pct: opts.polish.pct })}</button>` : ''}`,
       buttons,
+      after: (card) => this.wireCurtain(card),
     });
-    return res === 'display-btn' ? 'display' : res === 'order-btn' ? 'order' : 'sell';
+    return res === 'display-btn' ? 'display' : res === 'order-btn' ? 'order' : res === 'polish-btn' ? 'polish' : 'sell';
+  }
+
+  /** The «до/после» curtain: tap the «До» circle to open it, drag to move it; «До» / «После» buttons set it. */
+  private wireCurtain(card: HTMLElement) {
+    const ba = card.querySelector<HTMLElement>('.ba');
+    if (!ba) return;
+    const set = (x: number) => ba.style.setProperty('--x', `${Math.round(Math.min(100, Math.max(0, x)))}%`);
+    card.querySelector('#ba-open')?.addEventListener('click', () => {
+      ba.dataset.mode = 'curtain';
+      set(50);
+    });
+    card.querySelector('#ba-before')?.addEventListener('click', () => set(100));
+    card.querySelector('#ba-after')?.addEventListener('click', () => set(0));
+    let drag = false;
+    const move = (e: PointerEvent) => {
+      const r = ba.getBoundingClientRect();
+      set(((e.clientX - r.left) / r.width) * 100);
+    };
+    ba.addEventListener('pointerdown', (e) => {
+      if (ba.dataset.mode !== 'curtain' || (e.target as HTMLElement).closest('button')) return;
+      drag = true;
+      ba.setPointerCapture?.(e.pointerId);
+      move(e);
+    });
+    ba.addEventListener('pointermove', (e) => drag && move(e));
+    ba.addEventListener('pointerup', () => (drag = false));
+    ba.addEventListener('pointercancel', () => (drag = false));
   }
 
   /** A card of the shop tour (6.4): a picture, a title, one line, «Понятно». */
@@ -916,7 +954,7 @@ export class Ui {
     const sk = SKINS.find((k) => k.id === r.skin)!;
     await this.modal.open({
       cls: 'collection-done',
-      image: `<span class="col-done-ico">${toolSprite(this.getState().tool, sk.id)}</span>`,
+      image: `<div class="finish-fx" aria-hidden="true"><div class="rays"></div></div><span class="col-done-ico">${toolSprite(this.getState().tool, sk.id)}</span>`,
       title: t('collection_done.title'),
       text: t('collection_done.text', { name: tk(`collection.${r.id}`), n: collectionItems(r.id).length, coins: coinHtml(r.coins), shine: shineHtml(r.shine), skin: nm('skin', r.skin) }),
       buttons: [{ id: 'collection-ok', kind: 'primary', big: true, html: t('collection_done.ok') }],
@@ -944,21 +982,39 @@ export class Ui {
    * if it was reached); «Забрать» and, behind FLAGS.offlineDouble, «×2 за ролик». Closing it = «Забрать».
    * Resolves 'double' for the ×2 button, else 'collect'.
    */
-  async showOffline(p: { coins: number; seconds: number; items?: number; cap?: number; shine?: number }): Promise<'collect' | 'double'> {
+  /**
+   * «С возвращением!» (Р.5, 05-return): a chest on rays over the card, how long the helpers worked (and the cap), the
+   * big sum, how many items they restored, a row per helper and one for the showcases, «Забрать».
+   */
+  async showOffline(p: { coins: number; seconds: number; items?: number; cap?: number; shine?: number; displayCoins?: number }): Promise<'collect' | 'double'> {
+    const s = this.getState();
     const cap = p.cap ?? OFFLINE_CAP_SECONDS;
     const capped = p.seconds >= cap;
     const items = p.items ?? 0;
     const buttons: ModalButton[] = [];
-    if (FLAGS.offlineDouble) buttons.push({ id: 'double-btn', html: t('offline.double', { mul: OFFLINE_AD_MUL }) });
+    if (FLAGS.offlineDouble) buttons.push({ id: 'double-btn', kind: 'mint', html: t('offline.double', { mul: OFFLINE_AD_MUL }) });
     buttons.push({ id: 'collect-btn', kind: 'primary', big: true, html: t('offline.collect') });
+    // the helpers' part split by what each earns now (the reward is one sum: this is how it came about)
+    const working = HELPERS.filter((h) => (s.helpers[h.id] ?? 0) > 0).map((h) => ({ id: h.id, rate: helperRate(h, s.helpers[h.id]) }));
+    const total = working.reduce((a, h) => a + h.rate, 0);
+    let left = Math.max(0, Math.floor(p.coins - (p.displayCoins ?? 0)));
+    const rows = working.map((h, i) => {
+      const n = i === working.length - 1 ? left : Math.round((Math.floor(p.coins - (p.displayCoins ?? 0)) * h.rate) / total);
+      left -= n;
+      return `<div class="ret-row"><span class="ret-ico helper-ico ${h.id}">${ICONS[`helper_${h.id}` as keyof typeof ICONS] ?? ICONS.helper}</span><span class="ret-name">${nm('helper', h.id)}</span><b class="ret-val">+${fmt(n)}</b></div>`;
+    });
+    if (p.shine || p.displayCoins) {
+      const vals = [p.displayCoins ? `+${fmt(p.displayCoins)}` : '', p.shine ? t('offline.shine_n', { n: p.shine }) : ''].filter(Boolean);
+      rows.push(`<div class="ret-row"><span class="ret-ico display">${ICONS.store}</span><span class="ret-name">${t('offline.display')}</span><b class="ret-val shine">${vals.join(' · ')}</b></div>`);
+    }
     const r = await this.modal.open({
       cls: 'offline',
-      image: ICONS.helper,
+      image: `<div class="finish-fx" aria-hidden="true"><div class="rays"></div></div><div class="ret-chest">${spriteImg('chest')}</div>`,
       title: t('offline.title'),
-      body: `<div class="offline-sum"><span class="ico">${ICONS.coin}</span>${t('offline.coins', { coins: fmt(p.coins), n: Math.floor(p.coins) })}</div>
+      subtitle: capped ? t('offline.worked_cap', { time: nobr(fmtDuration(Math.min(p.seconds, cap))), cap: nobr(fmtDuration(cap)) }) : t('offline.worked', { time: nobr(fmtDuration(p.seconds)) }),
+      body: `<div class="offline-sum"><span class="ico">${ICONS.coin}</span><span class="nobr">+${fmt(p.coins)}</span></div>
         ${items > 0 ? `<p class="offline-items">${t('offline.items', { n: items })}</p>` : ''}
-        ${p.shine ? `<p class="offline-items">${t('offline.shine', { shine: shineHtml(p.shine) })}</p>` : ''}
-        <p class="modal-text">${capped ? t('offline.worked_cap', { time: nobr(fmtDuration(Math.min(p.seconds, cap))), cap: nobr(fmtDuration(cap)) }) : t('offline.worked', { time: nobr(fmtDuration(p.seconds)) })}</p>`,
+        ${rows.length ? `<div class="ret-rows">${rows.join('')}</div>` : ''}`,
       buttons,
     });
     return r === 'double-btn' ? 'double' : 'collect';
@@ -1006,6 +1062,7 @@ export class Ui {
 
   openSheet(kind: SheetKind) {
     this.sheet = kind;
+    if (kind === 'shop') this.shopTab = 'tools'; // the goal and a locked tool open the shop on its tools
     this.sheetStamp = '';
     $('#sheet', this.root).classList.remove('hidden');
     $('#sheet-backdrop', this.root).classList.remove('hidden');
@@ -1033,6 +1090,7 @@ export class Ui {
     if (this.sheet) this.closeSheet();
     if (tab !== 'store') this.exitDecor();
     const changed = tab !== this.tab;
+    if (changed && this.tab === 'collection') this.newCards.clear();
     this.tab = tab;
     $('#hud', this.root).classList.toggle('away', tab !== 'workshop');
     this.root.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
@@ -1056,6 +1114,12 @@ export class Ui {
     $('#screen-title', this.root).textContent = t(`tab.${tab}`);
     $('#screen-body', this.root).innerHTML =
       tab === 'collection' ? this.albumHtml(s) : tab === 'profile' ? this.profileHtml() : '';
+    // the shown set's tab in view (the row scrolls sideways on phones)
+    const on = this.root.querySelector<HTMLElement>('#screen-body .col-tab.on');
+    if (on) {
+      const row = on.parentElement!;
+      row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2);
+    }
   }
 
   // ---------- the shop (6.1) ----------
@@ -1210,7 +1274,7 @@ export class Ui {
 
   /** Profile: name / language / volume come in later steps; statistics moved here from the header. */
   private profileHtml(): string {
-    return `<div class="stub"><div class="stub-ico">${ICONS.profile}</div><p>${t('profile.soon')}</p></div>
+    return `<div class="stub card"><div class="stub-ico">${ICONS.profile}</div><p>${t('profile.soon')}</p></div>
       <h3>${t('sheet.stats')}</h3>${this.statsHtml()}`;
   }
 
@@ -1219,11 +1283,12 @@ export class Ui {
     const kind = this.sheet!;
     // re-render only when something relevant changed (avoids flicker while helpers earn)
     // the set of actions: owned / selected / levels (affordability changes are applied in place, see updatePriceButtons)
-    const stamp = JSON.stringify([kind, s.toolsOwned, s.tool, s.toolLevels, s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored))]);
+    const stamp = JSON.stringify([kind, this.shopTab, s.toolsOwned, s.tool, s.toolLevels, s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored))]);
     if (!force && stamp === this.sheetStamp) return;
     this.sheetStamp = stamp;
     this.sheetRenders++;
     $('#sheet-title', this.root).textContent = t(`sheet.${kind}`);
+    $('#sheet-coins', this.root).textContent = fmt(s.economy.coins);
     const body = $('#sheet-body', this.root);
     const scroll = body.scrollTop;
     body.innerHTML = kind === 'shop' ? this.shopHtml(s) : this.helpersHtml(s);
@@ -1242,6 +1307,9 @@ export class Ui {
 
   /** Price buttons switch primary/disabled in place — the element under the finger is never replaced. */
   private updatePriceButtons(coins: number) {
+    this.el.sheetBody.querySelectorAll<HTMLElement>('.tile-bar[data-cost]').forEach((b) => {
+      b.style.setProperty('--p', `${Math.min(100, (coins / Number(b.dataset.cost)) * 100).toFixed(1)}%`);
+    });
     this.el.sheetBody.querySelectorAll<HTMLButtonElement>('button.buy[data-cost]').forEach((b) => {
       const ok = coins >= Number(b.dataset.cost);
       if (b.classList.contains('primary') === ok) return;
@@ -1252,78 +1320,122 @@ export class Ui {
     });
   }
 
+  /** The shop sheet's tab (Р.5, 03-shop): tools or skins. */
+  shopTab: 'tools' | 'skins' = 'tools';
+
+  /** A bar towards a price, updated in place on payouts (updatePriceButtons). */
+  private costBar(cost: number, coins: number): string {
+    return `<span class="tile-bar" data-cost="${cost}" style="--p:${Math.min(100, (coins / cost) * 100).toFixed(1)}%"><i></i></span>`;
+  }
+
+  /** A shop / helpers tile: badge, medallion, name and lines, then the action. */
+  private tile(o: { cls?: string; badge?: string; medal: string; medalCls?: string; main: string; act: string; attrs?: string }): string {
+    return `<div class="card tile ${o.cls ?? ''}" ${o.attrs ?? ''}>
+      ${o.badge ?? ''}<div class="card-ico tile-medal ${o.medalCls ?? ''}">${o.medal}</div>
+      <div class="card-main">${o.main}</div>
+      <div class="card-act">${o.act}</div>
+    </div>`;
+  }
+
   private shopHtml(s: GameState): string {
+    const tabs = (['tools', 'skins'] as const)
+      .map((id) => `<button class="pill-tab${this.shopTab === id ? ' on' : ''}" role="tab" aria-selected="${this.shopTab === id}" data-action="shop-tab" data-id="${id}">${t(`shop.${id}`)}</button>`)
+      .join('');
+    const head = `<div class="pill-tabs" role="tablist">${tabs}</div>`;
+    return head + (this.shopTab === 'tools' ? this.toolsHtml(s) : this.skinsHtml(s));
+  }
+
+  private toolsHtml(s: GameState): string {
     const skin = SKINS.find((k) => k.id === s.skin)!;
     const newest = newestTool(s).id;
+    const coins = s.economy.coins;
     const tools = TOOLS.map((tool, i) => {
       const owned = s.toolsOwned.includes(tool.id);
-      const level = toolLevel(s, tool.id);
+      const level = Math.max(1, toolLevel(s, tool.id));
       const prevOwned = i === 0 || s.toolsOwned.includes(TOOLS[i - 1].id);
-      const action = owned
-        ? s.tool === tool.id
-          ? `<span class="tag">${t('shop.in_hand')}</span>`
-          : `<button class="btn" data-action="select-tool" data-id="${tool.id}">${t('shop.take')}</button>`
-        : prevOwned
-          ? this.priceBtn(tool.cost, s.economy.coins, 'buy-tool', tool.id)
-          : this.lockedPriceBtn(tool.cost);
+      const inHand = owned && s.tool === tool.id;
+      const next = !owned && prevOwned;
+      const lt = leveledTool(tool, level);
       const layers = layerRate('rust', tool) >= 1 ? t('shop.layers_rust') : t('shop.layers_dust');
+      const stars = owned ? `<span class="lvl-stars" role="img" aria-label="${t('shop.level', { level, max: TOOL_MAX_LEVEL })}">${new TierStars(level, TOOL_MAX_LEVEL).html()}</span>` : '';
       const lockLine = !owned && !prevOwned ? `<small class="lock-line">${ICONS.lock}${t('shop.locked_after', { tool: nm('tool_gen', TOOLS[i - 1].id) })}</small>` : '';
-      const lt = leveledTool(tool, Math.max(1, level));
-      const stats = t('shop.tool_stats', { level: Math.max(1, level), max: TOOL_MAX_LEVEL, radius: Math.round(lt.radius * 100), strength: fmtDec(lt.strength) });
-      // levels (5.2): only the newest tool goes up; the next tool stays the big step
-      let up = '';
-      if (owned && tool.id === newest) {
-        const cost = toolLevelCost(tool, level);
-        up = isFinite(cost)
-          ? `<div class="card-up">${this.priceBtn(cost, s.economy.coins, 'upgrade-tool', tool.id, `${t('shop.upgrade')} `)}</div>`
-          : `<small class="tool-max">${t('shop.tool_max')}</small>`;
-      }
-      return `<div class="card row tool-card ${owned ? 'owned' : ''}">
-        <div class="card-ico">${toolSprite(tool.id, skin.id, owned ? '' : 'off')}</div>
-        <div class="card-main"><b>${nm('tool', tool.id)}</b><small>${stats}</small><small>${layers}</small>${lockLine}</div>
-        <div class="card-act">${action}${up}</div>
-      </div>`;
+      const main = `<b>${nm('tool', tool.id)}</b>${stars}<small>${t('shop.tool_power', { radius: Math.round(lt.radius * 100), strength: fmtDec(lt.strength) })}</small><small>${layers}</small>${lockLine}`;
+      let act: string;
+      if (owned) {
+        // levels (5.2): only the newest tool goes up; the next tool stays the big step
+        const cost = tool.id === newest ? toolLevelCost(tool, toolLevel(s, tool.id)) : Infinity;
+        const up = tool.id !== newest ? '' : isFinite(cost) ? this.priceBtn(cost, coins, 'upgrade-tool', tool.id, `${t('shop.upgrade')} `) : `<small class="tool-max">${t('shop.tool_max')}</small>`;
+        act = (inHand ? '' : `<button class="btn" data-action="select-tool" data-id="${tool.id}">${t('shop.take')}</button>`) + up;
+      } else act = next ? this.costBar(tool.cost, coins) + this.priceBtn(tool.cost, coins, 'buy-tool', tool.id) : this.lockedPriceBtn(tool.cost);
+      return this.tile({
+        cls: `tool-card ${owned ? 'owned' : ''}${next ? ' next' : ''}${inHand ? ' hand' : ''}${!owned && !prevOwned ? ' locked' : ''}`,
+        badge: inHand ? `<span class="tile-badge mint">${t('shop.in_hand')}</span>` : next ? `<span class="tile-badge signal">${t('shop.soon')}</span>` : '',
+        medal: toolSprite(tool.id, skin.id, owned || next ? '' : 'off'),
+        medalCls: inHand ? 'brass' : next ? 'blue' : owned ? '' : 'dashed',
+        main,
+        act,
+      });
     }).join('');
     // special tools (the putty brush): in the shop once their item number is reached, never "in hand"
     const special = SPECIAL_TOOLS.filter((tool) => s.toolsOwned.includes(tool.id) || specialAvailable(tool, s.restored)).map((tool) => {
       const owned = s.toolsOwned.includes(tool.id);
-      const action = owned ? `<span class="tag">${t('shop.owned')}</span>` : this.priceBtn(tool.cost, s.economy.coins, 'buy-tool', tool.id);
-      return `<div class="card row ${owned ? 'owned' : ''}">
-        <div class="card-ico">${toolSprite(tool.id, skin.id, owned ? '' : 'off')}</div>
-        <div class="card-main"><b>${nm('tool', tool.id)}</b><small>${t('shop.special')}</small><small>${t('shop.layers_crack')}</small></div>
-        <div class="card-act">${action}</div>
-      </div>`;
+      return this.tile({
+        cls: owned ? 'owned' : 'next',
+        badge: owned ? '' : `<span class="tile-badge signal">${t('shop.special')}</span>`,
+        medal: toolSprite(tool.id, skin.id),
+        medalCls: owned ? '' : 'blue',
+        main: `<b>${nm('tool', tool.id)}</b><small>${t('shop.layers_crack')}</small>`,
+        act: owned ? `<span class="tag">${ICONS.check}${t('shop.owned')}</span>` : this.costBar(tool.cost, coins) + this.priceBtn(tool.cost, coins, 'buy-tool', tool.id),
+      });
     }).join('');
+    return `<div class="tiles">${tools}${special}</div>`;
+  }
+
+  private skinsHtml(s: GameState): string {
     const skins = SKINS.map((k) => {
       const owned = s.skinsOwned.includes(k.id);
+      const on = s.skin === k.id;
       const act = owned
-        ? s.skin === k.id
-          ? `<span class="tag">${t('shop.selected')}</span>`
+        ? on
+          ? `<span class="tag">${ICONS.check}${t('shop.selected')}</span>`
           : `<button class="btn" data-action="select-skin" data-id="${k.id}">${t('shop.select')}</button>`
         : k.collection
           ? `<small class="skin-reward">${t('shop.skin_reward', { name: tk(`collection.${k.collection}`) })}</small>`
           : this.priceBtn(k.cost, s.economy.coins, 'buy-skin', k.id);
-      return `<div class="card skin ${s.skin === k.id ? 'owned' : ''}"><div class="card-ico">${toolSprite(s.tool, k.id)}</div><b>${nm('skin', k.id)}</b>${act}</div>`;
+      return this.tile({
+        cls: `skin ${on ? 'owned hand' : ''}`,
+        medal: toolSprite(s.tool, k.id),
+        medalCls: on ? 'brass' : owned ? '' : 'dashed',
+        main: `<b>${nm('skin', k.id)}</b>`,
+        act,
+      });
     }).join('');
-    return `<h3>${t('shop.tools')}</h3>${tools}${special}<h3>${t('shop.skins')}</h3><div class="skins">${skins}</div>`;
+    return `<div class="tiles">${skins}</div>`;
   }
 
   private helpersHtml(s: GameState): string {
-    return HELPERS.map((h) => {
+    const coins = s.economy.coins;
+    const tiles = HELPERS.map((h) => {
       const lvl = s.helpers[h.id] ?? 0;
       const cost = helperCost(h, lvl);
       const rate = helperRate(h, lvl);
       const nextRate = helperRate(h, lvl + 1);
-      const act = !isFinite(cost) ? `<span class="tag">${t('helpers.max')}</span>` : this.priceBtn(cost, s.economy.coins, 'buy-helper', h.id, `${t(lvl ? 'helpers.faster' : 'helpers.buy')} `);
-      const name = lvl ? t('helpers.level', { name: nm('helper', h.id), level: lvl }) : nm('helper', h.id);
-      return `<div class="card row ${lvl ? 'owned' : ''}">
-        <div class="card-ico helper-ico ${h.id}">${ICONS[`helper_${h.id}` as keyof typeof ICONS] ?? ICONS.helper}</div>
-        <div class="card-main"><b>${name}</b>
-          <small>${lvl ? t('helpers.now', { rate: fmtRate(rate), cycle: fmtDec(helperCycle(h, lvl)) }) : t('helpers.desc')}</small>
-          ${isFinite(cost) ? `<small>${t('helpers.next', { rate: fmtRate(nextRate) })}</small>` : ''}</div>
-        <div class="card-act">${act}</div>
-      </div>`;
-    }).join('') + `<p class="muted center">${t('helpers.note', { time: fmtDuration(offlineCap(s)) })}</p>`;
+      const act = !isFinite(cost)
+        ? `<span class="tag">${t('helpers.max')}</span>`
+        : (lvl ? '' : this.costBar(cost, coins)) + this.priceBtn(cost, coins, 'buy-helper', h.id, `${t(lvl ? 'helpers.faster' : 'helpers.buy')} `);
+      const main = `<b>${nm('helper', h.id)}</b>
+        ${lvl ? `<span class="lvl-pill">${t('helpers.lvl', { level: lvl, max: h.maxLevel })}</span>` : ''}
+        <small>${lvl ? t('helpers.now', { rate: fmtRate(rate), cycle: fmtDec(helperCycle(h, lvl)) }) : t('helpers.desc')}</small>
+        ${isFinite(cost) ? `<small>${t('helpers.next', { rate: fmtRate(nextRate) })}</small>` : ''}`;
+      return this.tile({
+        cls: lvl ? 'owned' : coins >= cost ? 'next' : '',
+        medal: ICONS[`helper_${h.id}` as keyof typeof ICONS] ?? ICONS.helper,
+        medalCls: `helper-ico ${h.id} ${lvl ? 'brass' : 'dashed'}`,
+        main,
+        act,
+      });
+    }).join('');
+    return `<div class="tiles">${tiles}</div><p class="muted center">${t('helpers.note', { time: fmtDuration(offlineCap(s)) })}</p>`;
   }
 
   /** The album tab shown: the player's pick, else the collection of the next card, else the first not complete. */
@@ -1332,6 +1444,9 @@ export class Ui {
     const next = nextLockedItem(s.restored);
     return next?.collection ?? COLLECTIONS.find((c) => !collectionProgress(s, c.id).done)?.id ?? COLLECTIONS[0].id;
   }
+
+  /** Cards restored for the first time this session and not yet seen in the album (the «NEW» badge). */
+  private newCards = new Set<string>();
 
   private albumHtml(s: GameState): string {
     const ac = albumCount(s);
@@ -1343,9 +1458,12 @@ export class Ui {
     }).join('');
     const p = collectionProgress(s, col);
     const skin = tk(`skin.${COLLECTIONS.find((c) => c.id === col)!.skin}`);
-    const reward = p.done
-      ? `<div class="col-reward done">${ICONS.check} ${t('album.collected', { skin })}</div>`
-      : `<div class="col-reward">${t('album.reward', { coins: coinHtml(collectionCoins(col)), skin })}</div>`;
+    // the set's chest (04-collection): the reward, a bar and N/12
+    const reward = `<div class="col-reward card${p.done ? ' done' : ''}">
+      <div class="col-chest">${spriteImg('chest')}</div>
+      <div class="col-reward-main"><span>${p.done ? t('album.collected', { skin }) : t('album.reward', { coins: coinHtml(collectionCoins(col)), skin })}</span>
+        <div class="progress"><i style="width:${((p.have / p.total) * 100).toFixed(1)}%"></i></div></div>
+      <b class="col-count">${p.done ? ICONS.check : `${p.have}/${p.total}`}</b></div>`;
     // the next item in line is the same one the goal names (nextLockedItem); it shows its name and silhouette
     const next = nextLockedItem(s.restored);
     const cards = collectionItems(col).map((it) => {
@@ -1353,25 +1471,31 @@ export class Ui {
       if (!e && next && it.id === next.id) {
         const sil = this.a.silhouette(it.id);
         const left = Math.max(0, it.unlockAt - s.restored);
-        return `<div class="acard next" data-id="${it.id}"><div class="acard-sil">${sil ? `<img src="${sil}" alt="">` : ICONS.lock}</div><b>${nm('item', it.id)}</b><small>${t('album.next_in', { n: left })}</small></div>`;
+        return `<div class="acard next" data-id="${it.id}"><div class="acard-pic acard-sil">${sil ? `<img src="${sil}" alt="">` : ICONS.lock}</div><b>${nm('item', it.id)}</b><small class="acard-strip">${t('album.next_in', { n: left })}</small></div>`;
       }
       if (!e) {
         const unlocked = it.unlockAt <= s.restored;
-        return `<div class="acard locked"><div class="acard-ico">${ICONS.lock}</div><b>${t('album.unknown')}</b><small>${t(unlocked ? 'album.already' : 'album.later')}</small></div>`;
+        return `<div class="acard locked"><div class="acard-pic acard-ico">${ICONS.lock}</div><b>${t('album.unknown')}</b><small class="acard-strip">${t(unlocked ? 'album.already' : 'album.later')}</small></div>`;
       }
       const r = rarityById(e.best);
-      const rarity = `<span style="color:${r.color}">${nm('rarity', r.id).toLocaleLowerCase()}</span>`;
+      const golden = e.golden > 0;
       const pic = this.a.thumb(it.id);
-      return `<button class="acard owned" style="--rc:${r.color}" data-action="view-item" data-id="${it.id}">
+      return `<button class="acard owned${golden ? ' golden' : ` r-${r.id}`}" data-action="view-item" data-id="${it.id}">
+        ${this.newCards.has(it.id) ? `<span class="new-badge">${t('album.new')}</span>` : ''}
+        ${e.count > 1 ? `<span class="acard-count">${t('album.times', { count: e.count })}</span>` : ''}
         <div class="acard-pic">${pic ? `<img src="${pic}" alt="">` : `<span class="acard-ico">${ICONS.sparkle}</span>`}</div><b>${nm('item', it.id)}</b>
-        <small>${t('album.count', { count: e.count, rarity })}</small>
-        ${e.golden ? `<small class="gold">${t('album.golden', { n: e.golden })}</small>` : ''}</button>`;
+        <small class="acard-strip">${golden ? t('album.golden_strip') : nm('rarity', r.id)}</small></button>`;
     }).join('');
     const legend =
       RARITIES.map((r) => `<span><i style="background:${r.color}"></i>${t('album.rarity_mul', { name: nm('rarity', r.id), mul: r.mul })}</span>`).join('') +
-      `<span><i style="background:#ffd84d"></i>${t('album.legend_golden')}</span>`;
-    return `<div class="album-head">${t('album.head', { have: ac.have, total: ac.total, restored: s.restored })}</div>
-      <div class="col-tabs" role="tablist">${tabs}</div>${reward}<div class="album" data-col="${col}">${cards}</div><div class="legend">${legend}</div>`;
+      `<span><i style="background:var(--r-gold)"></i>${t('album.legend_golden')}</span>`;
+    return `<div class="col-tabs" role="tablist">${tabs}</div>${reward}<div class="album" data-col="${col}">${cards}</div>
+      <div class="album-head">${t('album.head', { have: ac.have, total: ac.total, restored: s.restored })}</div><div class="legend">${legend}</div>`;
+  }
+
+  /** A card announced in the before/after window gets the «NEW» badge until the player leaves the album. */
+  markNewCard(id: string) {
+    this.newCards.add(id);
   }
 
   private statsHtml(): string {
@@ -1388,7 +1512,7 @@ export class Ui {
         return `<li><code>${hh}</code> <b>${e.type}</b> <span>${data}</span></li>`;
       })
       .join('');
-    return `<table class="stats">${rows}</table><div class="chips">${counts}</div>
+    return `<div class="card stats-card"><table class="stats">${rows}</table></div><div class="chips">${counts}</div>
       <button class="btn primary wide" data-action="copy-stats">${t('stats.copy')}</button>
       <h3>${t('stats.events')}</h3><ul class="events">${ev}</ul>
       <button class="btn danger wide" data-action="reset">${t('stats.reset')}</button>`;
@@ -1410,6 +1534,10 @@ export class Ui {
         break;
       case 'select-skin':
         this.a.selectSkin(id);
+        break;
+      case 'shop-tab':
+        this.shopTab = id as 'tools' | 'skins';
+        this.renderSheet(false);
         break;
       case 'album-col':
         this.albumCol = id as CollectionId;

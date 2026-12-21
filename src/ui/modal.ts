@@ -35,6 +35,8 @@ export interface ModalOpts {
   buttons: ModalButton[];
   /** Cross, backdrop tap and Escape close it (resolves null). Default true. */
   closable?: boolean;
+  /** Called with the card once its content is in place (wire controls that do not close the window). */
+  after?: (card: HTMLElement) => void;
 }
 
 export class Modal {
@@ -90,6 +92,7 @@ export class Modal {
     if (o.title) this.card.setAttribute('aria-labelledby', 'modal-title');
     else this.card.removeAttribute('aria-labelledby');
     this.root.classList.remove('hidden');
+    o.after?.(this.card);
     return new Promise((resolve) => (this.resolve = resolve));
   }
 

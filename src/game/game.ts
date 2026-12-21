@@ -41,6 +41,8 @@ export function safeStorage(): Storage | null {
 
 const RARITY_ORDER = ['common', 'rare', 'epic'];
 /** Cleaning streak (Р.4): a new word every STREAK_STEP s of cleaning; a pause of STREAK_GAP s ends it; up to ×3. */
+/** Size of the before/after pictures: the window shows them ~300 px wide on phones with 2× screens. */
+const FINISH_SHOT = 600;
 const STREAK_STEP = 2.5;
 const STREAK_GAP = 0.8;
 const STREAK_MAX = 3;
@@ -291,7 +293,7 @@ export class Game {
     this.ui.setItem(def.id, c.rarity, c.golden, sizeCm);
     this.ui.setProgress(0);
     this.ui.setLoading(false);
-    this.beforeShot = this.stage.snapshot();
+    this.beforeShot = this.stage.snapshot(FINISH_SHOT);
     this.beforeAngles = { yaw: this.stage.yaw, pitch: this.stage.pitch };
     this.syncCaches();
     resetQuality(this.quality);
@@ -906,6 +908,10 @@ export class Game {
     this.fx.beam = null;
     this.sound.scrub(0);
     this.finishT = 0;
+    if (this.tipShown) {
+      this.tipShown = null;
+      this.ui.tipHand(null);
+    }
     const c = this.state.current!;
     const def = itemById(c.itemId);
     const { isNew, collection } = completeItem(this.state);
@@ -934,33 +940,54 @@ export class Game {
     this.fx.sparkle(center.x, center.y, this.itemRadiusPx(), c.golden);
     this.save();
     await wait(1250);
-    // from item POLISH_FROM: polish (optional, up to +30 %) or sell right away
-    if (canPolish(c.n) && this.state.current === c) {
-      if (await this.polishStep(c)) {
-        this.stage.turnToAngles(this.beforeAngles.yaw, this.beforeAngles.pitch);
-        this.stage.setZoom(1);
-        await wait(700);
+    // from item POLISH_FROM: «Отполировать · до +30 %» in the before/after window (Р.5); the first time its «Новое» card
+    let canPolishNow = canPolish(c.n) && this.state.current === c;
+    let firstPolish = false;
+    if (canPolishNow) {
+      const tips = this.data.profile.tipsSeen;
+      firstPolish = !tips.includes(introTip('polish'));
+      if (firstPolish) {
+        await this.showIntro('polish');
+        tips.push(introTip('polish'));
+        this.save();
       }
     }
-    const after = this.stage.snapshot();
-    this.saveThumb(def.id, c, after);
-    this.ui.refresh();
+    let after = this.stage.snapshot(FINISH_SHOT);
     const orderSlot = matchingOrders(this.state)[0];
-    const finish = { before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), shine: currentShine(this.state), isNew, display: displayOpen(this.state), order: orderSlot !== undefined };
-    // sell, (6.2) put it on a showcase or (6.3) give it to an order; closing the showcase window goes back to before/after
+    // sell, polish, (6.2) put it on a showcase or (6.3) give it to an order; closing the showcase window goes back
     for (;;) {
+      this.phase = canPolishNow ? 'choose' : 'finishing';
+      this.ui.refresh();
+      const finish = {
+        before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), shine: currentShine(this.state), isNew,
+        display: displayOpen(this.state), order: orderSlot !== undefined, polish: canPolishNow ? { pct: Math.round(POLISH_MAX_BONUS * 100), first: firstPolish } : undefined,
+      };
       const choice = await this.ui.showFinish(finish);
+      if (choice === 'polish') {
+        canPolishNow = false;
+        if (await this.polishStep(c, firstPolish)) {
+          this.stage.turnToAngles(this.beforeAngles.yaw, this.beforeAngles.pitch);
+          this.stage.setZoom(1);
+          await wait(700);
+          after = this.stage.snapshot(FINISH_SHOT);
+        }
+        continue;
+      }
+      this.phase = 'finishing';
       if (choice === 'sell') {
+        this.saveThumb(def.id, c, after);
         this.sell(false);
         break;
       }
       if (choice === 'order' && orderSlot !== undefined) {
+        this.saveThumb(def.id, c, after);
         this.giveOrder(orderSlot);
         break;
       }
       const item = currentDisplayItem(this.state)!;
       const r = await this.ui.showShowcase(item, after, suggestPlace(this.state));
       if (r === null) continue;
+      this.saveThumb(def.id, c, after);
       if (r === 'sell') this.sell(false);
       else this.putDisplay(r.put);
       break;
@@ -1337,21 +1364,9 @@ export class Game {
    * «Отполировать» / «Продать сразу», then the rag: shine 0..100 % over the visible surface, the price grows with it.
    * Resolves true if the item was polished. The «Новое» card comes first, once.
    */
-  private async polishStep(c: NonNullable<GameState['current']>): Promise<boolean> {
-    const tips = this.data.profile.tipsSeen;
-    const first = !tips.includes(introTip('polish'));
-    if (first) {
-      await this.showIntro('polish');
-      tips.push(introTip('polish'));
-      this.save();
-    }
-    this.phase = 'choose';
+  /** The rag after «Отполировать» in the before/after window; true if it left some shine (polish_done). */
+  private async polishStep(c: NonNullable<GameState['current']>, first: boolean): Promise<boolean> {
     const base = basePrice(this.state);
-    const pick = await this.ui.choosePolish(base, Math.round(POLISH_MAX_BONUS * 100), first);
-    if (pick !== 'polish' || this.state.current !== c) {
-      this.phase = 'finishing';
-      return false;
-    }
     this.phase = 'polish';
     this.cleaner.polishReset();
     this.polishShare = 0;

@@ -243,6 +243,9 @@ async function checkSheetsAndQuality(page) {
   const btn = await page.$('#sheet-body [data-action="buy-tool"]');
   if (!btn) failures.push('no buy-tool button in the shop');
   else {
+    // (Р.5: tiles in two columns — the next tool may be below the fold of the sheet)
+    await btn.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+    await sleep(200);
     const box = await btn.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
@@ -370,7 +373,9 @@ async function checkOtherWindows(page, label, safe) {
   await smallText(page, `${label} offline`);
   if (safe) await checkSafeArea(page, `${label} offline`);
   // 5.3: the window says how many items the helpers restored and that the cap was reached; ×2 is hidden by the flag
-  const win = await page.evaluate(() => ({ text: document.querySelector('#modal').textContent, double: !!document.querySelector('#double-btn') }));
+  const win = await page.evaluate(() => ({ text: document.querySelector('#modal').textContent, double: !!document.querySelector('#double-btn'), rows: document.querySelectorAll('#modal .ret-row').length, chest: !!document.querySelector('#modal .ret-chest img'), helpers: Object.values(window.__shine.state.helpers).filter((l) => l > 0).length }));
+  // Р.5: a chest over the card and a row per working helper
+  if (!win.chest || win.rows !== win.helpers) failures.push(`[${label}] offline window: chest ${win.chest}, ${win.rows} rows for ${win.helpers} helpers`);
   if (!win.text.includes('Восстановили 321 предмет')) failures.push(`[${label}] offline window: no items line («${win.text.slice(0, 120)}»)`);
   if (!win.text.includes('максимум 2 ч')) failures.push(`[${label}] offline window: no cap («${win.text.slice(0, 160)}»)`);
   if (win.double) failures.push(`[${label}] offline window: «×2 за ролик» shown with the flag off`);
@@ -836,11 +841,7 @@ async function checkDecor(page, tag, safe) {
 async function checkShowcase(page, tag, safe) {
   const finish = async () => {
     await page.evaluate(() => window.__shine.debugCleanAll());
-    await page.waitForFunction(() => [...document.querySelectorAll('#sell-btn, #sell-now')].some((e) => e.offsetParent !== null), { timeout: 30000 * T });
-    if (await page.$eval('#sell-now', (e) => e.offsetParent !== null).catch(() => false)) {
-      await page.click('#sell-now');
-      await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
-    }
+    await page.waitForSelector('#sell-btn', { visible: true, timeout: 30000 * T });
     await sleep(300);
   };
   const saved = await page.evaluate(() => {
@@ -960,11 +961,7 @@ async function checkOrders(page, tag, safe) {
     return keep;
   });
   await page.evaluate(() => window.__shine.debugCleanAll());
-  await page.waitForFunction(() => [...document.querySelectorAll('#sell-btn, #sell-now')].some((e) => e.offsetParent !== null), { timeout: 30000 * T });
-  if (await page.$eval('#sell-now', (e) => e.offsetParent !== null).catch(() => false)) {
-    await page.click('#sell-now');
-    await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
-  }
+  await page.waitForSelector('#sell-btn', { visible: true, timeout: 30000 * T });
   await sleep(300);
   if (!(await page.$('#order-btn'))) failures.push(`[${tag}] orders: no «В заказ» in the before/after window`);
   else {
@@ -1103,10 +1100,51 @@ async function checkIntroCards(page, tag, safe) {
 }
 
 /**
- * 3.4: polishing. Item #50 (the vase): after the auto-finish the «Новое» card, then «Отполировать» / «Продать сразу»;
- * the rag raises the shine and the price (up to +30 %), the hand shows the rub and comes back after 8 s without shine;
- * «Готово» sells at the polished price and logs polish_done with the percent; the stats screen counts it.
- * The next item from #50 sold with «Продать сразу»: base price, no polish_done.
+ * Р.5: «Как новенькие!» — title, rarity ribbon, name, reward chips; the «До» circle opens the curtain, «До» / «После»
+ * move it to the ends, a drag puts it under the finger; the pictures differ (before ≠ after).
+ */
+async function checkFinish(page, tag) {
+  const label = `[${tag}] before/after`;
+  const w = await page.evaluate(() => {
+    const m = document.querySelector('#modal .modal-card.finish');
+    return {
+      title: m?.querySelector('.modal-title')?.textContent ?? '',
+      ribbon: !!m?.querySelector(':scope > .ribbon'),
+      name: m?.querySelector('.finish-name')?.textContent ?? '',
+      chips: m?.querySelectorAll('.chip-r').length ?? 0,
+      rays: !!m?.querySelector('.finish-fx .rays'),
+      same: m?.querySelector('.ba-before')?.src === m?.querySelector('.ba-after')?.src,
+    };
+  });
+  if (!/Как новенькие|Золотая находка/.test(w.title)) failures.push(`${label}: title «${w.title}»`);
+  if (!w.ribbon || !w.name || w.chips < 2 || !w.rays) failures.push(`${label}: window parts ${JSON.stringify(w)}`);
+  if (w.same) failures.push(`${label}: the «До» picture is the «После» picture`);
+  const x = () => page.$eval('#modal .ba', (e) => [e.dataset.mode, parseFloat(e.style.getPropertyValue('--x'))]);
+  await page.click('#ba-open');
+  await sleep(150);
+  let [mode] = await x();
+  if (mode !== 'curtain') failures.push(`${label}: the «До» circle did not open the curtain (${mode})`);
+  await page.click('#ba-before');
+  const full = (await x())[1];
+  await page.click('#ba-after');
+  const none = (await x())[1];
+  if (full !== 100 || none !== 0) failures.push(`${label}: «До» / «После» set the curtain to ${full} / ${none}`);
+  const r = await page.$eval('#modal .ba', (e) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; });
+  await page.touchscreen.touchStart(r.x + r.w * 0.8, r.y + r.h * 0.3);
+  for (let k = 1; k <= 6; k++) await page.touchscreen.touchMove(r.x + r.w * (0.8 - k * 0.09), r.y + r.h * 0.3);
+  await page.touchscreen.touchEnd();
+  const dragged = (await x())[1];
+  if (!(Math.abs(dragged - 26) < 8)) failures.push(`${label}: dragging the curtain to 26 % left it at ${dragged} %`);
+  await shot(page, `${tag}-03b-curtain.png`);
+  await smallText(page, `${tag} curtain`);
+}
+
+/**
+ * 3.4: polishing. Item #50 (the vase): after the auto-finish the «Новое» card, then the before/after window (Р.5) with
+ * «Отполировать · до +30 %» (pulses the first time) and «Продать» at the base price; the rag raises the shine and the
+ * price, the hand shows the rub and comes back after 8 s without shine; «Готово» goes back to the window, now without
+ * «Отполировать», at the polished price; selling logs polish_done with the percent; the stats screen counts it.
+ * The next item from #50 sold right away: base price, no polish_done, no pulse.
  */
 async function checkPolish(page, tag) {
   const label = `[${tag}] polish #50`;
@@ -1121,20 +1159,20 @@ async function checkPolish(page, tag) {
   if ((text.match(/<b>/g) ?? []).length !== 1) failures.push(`${label}: card text needs one highlighted word: ${text}`);
   await shot(page, `${tag}-polish-card.png`);
   await page.click('#intro-ok');
-  await page.waitForSelector('#polish-btn', { visible: true, timeout: 10000 * T });
+  await page.waitForSelector('#modal #polish-btn', { visible: true, timeout: 10000 * T });
   await sleep(300);
   const choose = await page.evaluate(() => ({
-    sell: document.querySelector('#sell-now')?.textContent ?? '',
+    sell: document.querySelector('#sell-btn')?.textContent ?? '',
     pulse: document.querySelector('#polish-btn')?.classList.contains('pulse'),
-    tools: getComputedStyle(document.querySelector('#tools')).visibility,
+    text: document.querySelector('#polish-btn')?.textContent ?? '',
     base: window.__shine.debugInfo().polish?.price,
   }));
   if (!choose.pulse) failures.push(`${label}: «Отполировать» is not highlighted the first time`);
-  if (!choose.sell.includes(String(choose.base))) failures.push(`${label}: «Продать сразу» does not show the price ${choose.base}: ${choose.sell}`);
-  if (choose.tools !== 'hidden') failures.push(`${label}: the tool palette shows over the polish buttons`);
+  if (!/Отполировать.*30/.test(choose.text)) failures.push(`${label}: the polish button reads «${choose.text}»`);
+  if (!choose.sell.includes(String(choose.base))) failures.push(`${label}: «Продать» does not show the base price ${choose.base}: ${choose.sell}`);
   await shot(page, `${tag}-polish-choose.png`);
   await smallText(page, `${tag} polish choose`);
-  let bad = await brokenText(page, '#polish-bar .btn');
+  let bad = await brokenText(page, '#modal .btn');
   if (bad.length) failures.push(`${label}: ${bad.join('; ')}`);
   await page.click('#polish-btn');
   await sleep(500);
@@ -1172,6 +1210,7 @@ async function checkPolish(page, tag) {
   if (bad.length) failures.push(`${label}: ${bad.join('; ')}`);
   if ((await info(page)).phase === 'polish') await page.click('#polish-done').catch(() => {}); // (full shine ends it by itself)
   await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
+  if (await page.$('#modal #polish-btn')) failures.push(`${label}: «Отполировать» is offered again after polishing`);
   const sold = await page.evaluate(() => {
     const g = window.__shine;
     const ev = g.log.events.filter((e) => e.type === 'polish_done');
@@ -1189,17 +1228,16 @@ async function checkPolish(page, tag) {
   if (!/Отполировано\s*1/.test(stats)) failures.push(`${label}: the stats screen does not count the polished item`);
   await page.click('[data-tab="workshop"]');
   await sleep(300);
-  // the next item: «Продать сразу» sells at the base price, without polish_done; the hand never shows again
+  // the next item: «Продать» right away sells at the base price, without polish_done; no card, no pulse
   await page.evaluate(() => window.__shine.debugCleanAll());
-  await page.waitForSelector('#sell-now', { visible: true, timeout: 30000 * T });
+  await page.waitForSelector('#modal #polish-btn', { visible: true, timeout: 30000 * T });
   if (await page.$('#modal .intro-anim')) failures.push(`${label}: the polish card shows a second time`);
+  if (await page.$eval('#polish-btn', (e) => e.classList.contains('pulse'))) failures.push(`${label}: «Отполировать» pulses the second time`);
   const base2 = (await info(page)).polish?.price;
-  await page.click('#sell-now');
-  await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
   const price2 = await page.$eval('#sell-btn', (e) => e.textContent);
-  if (!price2.includes(String(base2))) failures.push(`${label}: «Продать сразу» sold at «${price2}», expected ${base2}`);
+  if (!price2.includes(String(base2))) failures.push(`${label}: «Продать» without polishing shows «${price2}», expected ${base2}`);
   const n2 = await page.evaluate(() => window.__shine.log.events.filter((e) => e.type === 'polish_done').length);
-  if (n2 !== 1) failures.push(`${label}: «Продать сразу» logged polish_done`);
+  if (n2 !== 1) failures.push(`${label}: selling without polishing logged polish_done`);
   await page.click('#sell-btn');
   await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 60000 * T });
 }
@@ -1464,7 +1502,7 @@ async function checkHelpersAndLevels(page, tag) {
   if (scenes.size < 4) failures.push(`[${tag}] helper scenes look alike (${scenes.size} different of 4)`);
   await page.click('#helper-widget');
   await sleep(400);
-  const cards = await page.$$eval('#sheet-body .helper-ico', (els) => els.map((e) => [...e.classList].find((c) => c !== 'card-ico' && c !== 'helper-ico')));
+  const cards = await page.$$eval('#sheet-body .helper-ico', (els) => els.map((e) => [...e.classList].find((c) => !['card-ico', 'helper-ico', 'tile-medal', 'brass', 'dashed'].includes(c))));
   if (cards.join() !== 'bench,bath,polisher,blaster') failures.push(`[${tag}] helpers sheet from the widget: ${cards.join()}`);
   await page.click('#sheet-close');
   await sleep(300);
@@ -1490,7 +1528,7 @@ async function checkHelpersAndLevels(page, tag) {
       document.querySelector('#sheet-body [data-action="upgrade-tool"]').click();
       await new Promise((r) => setTimeout(r, 300));
       const card = document.querySelector('#sheet-body [data-action="upgrade-tool"]')?.closest('.card');
-      return { r: g.debugInfo().brushRadius, card: card?.querySelector('.card-main small')?.textContent ?? '' };
+      return { r: g.debugInfo().brushRadius, card: card?.querySelector('.lvl-stars')?.getAttribute('aria-label') ?? '' };
     };
     const a = await tap();
     const b = await tap();
@@ -1737,11 +1775,7 @@ async function checkCollections(page, tag, safe) {
   const before = await page.evaluate(() => ({ coins: window.__shine.state.economy.coins, shine: window.__shine.state.economy.shine, n: window.__shine.log.count('collection_done') }));
   await page.evaluate(() => window.__shine.debugAlmostCollection('sea'));
   await page.evaluate(() => window.__shine.debugCleanAll());
-  await page.waitForFunction(() => [...document.querySelectorAll('#sell-btn, #sell-now')].some((e) => e.offsetParent !== null), { timeout: 30000 * T });
-  if (await page.$eval('#sell-now', (e) => e.offsetParent !== null).catch(() => false)) {
-    await page.click('#sell-now');
-    await page.waitForSelector('#sell-btn', { visible: true, timeout: 20000 * T });
-  }
+  await page.waitForSelector('#sell-btn', { visible: true, timeout: 30000 * T });
   await sleep(300);
   // 5.1: the window shows the shine of the sale; selling it flies shine to the header
   const fin = await page.evaluate(() => ({
@@ -1750,7 +1784,7 @@ async function checkCollections(page, tag, safe) {
     earn: window.__shine.log.count('earn_shine'),
   }));
   const finShine = Number(fin.text.replace(/\D/g, ''));
-  if (!/Блеск/.test(fin.text) || !(finShine > 0)) failures.push(`[${tag}] before/after window: no shine line (${fin.text})`);
+  if (!(finShine > 0)) failures.push(`[${tag}] before/after window: no shine chip (${fin.text})`);
   await page.click('#sell-btn');
   if (!(await page.waitForSelector('.coin-pop.shine-pop', { timeout: 3000 * T }).then(() => true, () => false))) failures.push(`[${tag}] no shine flying to the header after the sale`);
   const got = await page.waitForSelector('#collection-ok', { visible: true, timeout: 10000 * T }).then(() => true, () => false);
@@ -1781,6 +1815,8 @@ async function checkCollections(page, tag, safe) {
   await sleep(300);
   await openSheet(page, 'shop');
   await sleep(400);
+  await page.click('[data-action="shop-tab"][data-id="skins"]');
+  await sleep(300);
   const shop = await page.evaluate(() => ({
     reward: document.querySelectorAll('#sheet-body .card.skin .skin-reward').length,
     buy: [...document.querySelectorAll('#sheet-body [data-action="buy-skin"]')].map((b) => b.dataset.id),
@@ -2014,13 +2050,14 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     await smallText(page, `${tag} before/after`);
     if (safe) await checkSafeArea(page, `${tag} before/after`);
     const newLine = await page.$('.new-card');
+    await checkFinish(page, tag);
     // record every toast that appears from now on (they fade out after ~2.7 s)
     await page.evaluate(() => {
       window.__toastLog = [];
       new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => window.__toastLog.push(n.textContent)))).observe(document.querySelector('#toasts'), { childList: true });
     });
     if (!CHECK) {
-      const imgs = await page.$$eval('.ba img', (els) => els.map((e) => e.src));
+      const imgs = await page.$$eval('.ba-before, .ba-after', (els) => [els.find((e) => e.classList.contains('ba-before')).src, els.find((e) => e.classList.contains('ba-after')).src]);
       for (const [i, name] of ['before', 'after'].entries()) {
         await writeFile(path.join(OUT, `${tag}-${name}.jpg`), Buffer.from(imgs[i].split(',')[1], 'base64'));
       }

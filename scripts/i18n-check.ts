@@ -202,7 +202,7 @@ async function audit(page: Page, label: string): Promise<string[]> {
       const where = el.id ? `#${el.id}` : `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`;
       if (el.scrollWidth > el.clientWidth + 1) out.push(`${where} "${text}" ${el.scrollWidth} > ${el.clientWidth}`);
       // (a horizontal scroller — decor kinds and tiles — may run past the screen: its rest is a swipe away)
-      else if ((r.left < app.left - 1 || r.right > app.right + 1) && !el.closest('#decor-tabs, #decor-tiles')) out.push(`${where} "${text}" off screen (${Math.round(r.left)}…${Math.round(r.right)})`);
+      else if ((r.left < app.left - 1 || r.right > app.right + 1) && !el.closest('#decor-tabs, #decor-tiles, .col-tabs')) out.push(`${where} "${text}" off screen (${Math.round(r.left)}…${Math.round(r.right)})`);
     }
     return out;
   });
@@ -309,6 +309,14 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   for (const sheet of ['shop', 'helpers']) {
     await openSheet(page, sheet);
     out.push(...(await audit(page, `${lang} ${sheet}`)));
+    // the shop's second tab: skins (Р.5)
+    if (sheet === 'shop') {
+      await page.click('[data-action="shop-tab"][data-id="skins"]');
+      await sleep(200);
+      out.push(...(await audit(page, `${lang} shop skins`)));
+      await page.click('[data-action="shop-tab"][data-id="tools"]');
+      await sleep(200);
+    }
     await closeSheet(page);
   }
   // item #35: the putty brush in the goal and in the shop
@@ -549,8 +557,13 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   });
   await page.waitForFunction(() => (window as any).__shine.state.current?.n === 50 && (window as any).__shine.debugInfo().phase === 'clean', { timeout: 30_000 * T });
   await page.evaluate(() => (window as any).__shine.debugCleanAll());
-  await page.waitForSelector('#sell-now', { visible: true, timeout: 30_000 * T });
+  await page.waitForSelector('#modal #polish-btn', { visible: true, timeout: 30_000 * T });
+  await sleep(300);
   out.push(...(await audit(page, `${lang} polish choice`)));
+  // the curtain of the before/after window, with its «До» / «После» buttons
+  await page.click('#ba-open');
+  await sleep(200);
+  out.push(...(await audit(page, `${lang} before/after curtain`)));
   await page.click('#polish-btn');
   await sleep(300);
   await page.evaluate(() => (window as any).__shine.ui.setPolish(0.87, 123456));

@@ -274,7 +274,7 @@ export class Stage {
   /** Dark silhouette of an item (album "next" card), rendered off-screen. */
   silhouette(meshes: THREE.Mesh[], box: THREE.Box3, size = 112): string {
     const scene = new THREE.Scene();
-    const mat = new THREE.MeshBasicMaterial({ color: 0x3b2616, side: THREE.DoubleSide });
+    const mat = new THREE.MeshBasicMaterial({ color: 0x041a12, side: THREE.DoubleSide }); // a dark green shadow of the item (README: no brown)
     const g = new THREE.Group();
     for (const m of meshes) g.add(new THREE.Mesh(m.geometry, mat));
     g.rotation.set(0.15, 0.55, 0, 'XYZ');
