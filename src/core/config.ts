@@ -307,9 +307,9 @@ export interface RarityDef {
 }
 
 export const RARITIES: RarityDef[] = [
-  { id: 'common', chance: 0.72, mul: 1, color: '#c9b8a0', shine: 1 },
-  { id: 'rare', chance: 0.2, mul: 1.5, color: '#6fb6ff', shine: 2 },
-  { id: 'epic', chance: 0.08, mul: 2.5, color: '#c58cff', shine: 4 },
+  { id: 'common', chance: 0.72, mul: 1, color: '#d9cdb8', shine: 1 },
+  { id: 'rare', chance: 0.2, mul: 1.5, color: '#8fc6ff', shine: 2 },
+  { id: 'epic', chance: 0.08, mul: 2.5, color: '#d9b8ff', shine: 4 },
 ];
 
 /**
@@ -351,7 +351,11 @@ export const OFFLINE_AD_MUL = 2;
  * Feature flags — changed at run time (later by Remote Config), so they live in one mutable object.
  * offlineDouble: the «×2 за ролик» button in the return window (the ad itself comes in stage 10).
  */
-export const FLAGS = { offlineDouble: false };
+export const FLAGS = {
+  offlineDouble: false,
+  /** The mint «+» on the coins pill (buying coins, stage 10); the button is built but hidden until then (Р.3). */
+  coinShop: false,
+};
 
 /** A pause without frames shorter than this is credited quietly as helper work; longer goes through the offline window. */
 export const OFFLINE_WINDOW_SECONDS = 60;

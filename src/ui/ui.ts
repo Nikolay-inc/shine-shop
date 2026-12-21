@@ -9,7 +9,8 @@ import {
   DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
   layerRate, rarityById, offlineCap, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
-import { ICONS, toolIcon } from './icons';
+import { ICONS } from './icons';
+import { toolSprite } from './sprites';
 import { Modal, type ModalButton } from './modal';
 import { CustomerBubble, DecorSlot, DecorTile, OrderCard, OrderWait, REP_ICON, ReputationBar, ShowcaseSlot, StoreButton, TierChip, TierStars, amount, rewardChip, spriteIco } from './shopParts';
 import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
@@ -101,7 +102,7 @@ export class Ui {
       <div id="hud">
         <header class="top">
           <div class="wallet">
-            <div class="pill coins" id="coins-pill" aria-label="${t('hud.coins')}"><span class="ico">${ICONS.coin}</span><b id="coins">0</b><small id="rate"></small></div>
+            <div class="pill coins" id="coins-pill" aria-label="${t('hud.coins')}"><span class="ico">${ICONS.coin}</span><b id="coins">0</b><small id="rate"></small>${FLAGS.coinShop ? `<button class="pill-plus" id="coin-shop" aria-label="${t('hud.coins')}">+</button>` : ''}</div>
             <div class="pill shine" id="shine-pill" aria-label="${t('hud.shine')}"><span class="ico">${ICONS.shine}</span><b id="shine">0</b></div>
           </div>
           <div class="top-actions">
@@ -118,7 +119,7 @@ export class Ui {
         </div>
         <div id="item-info" class="ws">
           <div class="item-line"><span id="item-name"></span><span id="item-badge" class="badge"></span></div>
-          <div class="progress"><i id="progress-fill"></i><span id="progress-text">0%</span></div>
+          <div class="progress-row"><div class="progress"><i id="progress-fill"></i></div><span id="progress-text">0%</span></div>
         </div>
         <div id="tools" class="ws"></div>
         <div id="polish-bar" class="ws hidden">
@@ -267,8 +268,9 @@ export class Ui {
       .map((t) => {
         const owned = s.toolsOwned.includes(t.id);
         return `<button data-tool="${t.id}" data-cost="${owned ? '' : t.cost}" class="tool ${s.tool === t.id ? 'active' : ''} ${owned ? '' : 'locked'}" aria-label="${nm('tool', t.id)}">
-          ${toolIcon(t.id, owned ? skin.color : '#b9a68f', owned ? skin.accent : '#6e5a45')}
-          ${owned ? '' : `<span class="price">${ICONS.coin}${fmt(t.cost)}</span>`}
+          ${toolSprite(t.id, skin.id, owned ? '' : 'off')}
+          ${owned ? '' : `<span class="tool-lock">${ICONS.lock}</span><span class="price">${ICONS.coin}${fmt(t.cost)}</span>`}
+          ${s.tool === t.id ? `<span class="tool-lvl" aria-hidden="true">${Array.from({ length: TOOL_MAX_LEVEL }, (_, i) => `<i class="${i < toolLevel(s, t.id) ? 'on' : ''}"></i>`).join('')}</span>` : ''}
         </button>`;
       })
       .join('');
@@ -310,7 +312,7 @@ export class Ui {
       this.goalsKey = key;
       this.el.goals.innerHTML = gs
         .map((g) => {
-          const icon = g.kind === 'tool' ? toolIcon(g.id, '#f4c27a', '#8a5a2b') : g.kind === 'helper' ? ICONS.helper : ICONS.album;
+          const icon = g.kind === 'tool' ? toolSprite(g.id) : g.kind === 'helper' ? ICONS.helper : ICONS.album;
           const title = nm(g.kind === 'album' ? 'item' : g.kind, g.id);
           const short = g.kind === 'album' ? title : nm(g.kind === 'tool' ? 'tool_short' : 'helper_short', g.id);
           return `<div class="goal" data-kind="${g.kind}" data-id="${g.id}" title="${title}"><span class="gi">${icon}</span><div class="gt"><span>${short}</span><div class="gp"><div class="bar"><i></i></div><b></b></div></div></div>`;
@@ -443,7 +445,7 @@ export class Ui {
 
   setCursorTool(id: string, skinId: string) {
     const sk = SKINS.find((k) => k.id === skinId)!;
-    $('#cursor', this.root).innerHTML = toolIcon(id, sk.color, sk.accent);
+    $('#cursor', this.root).innerHTML = toolSprite(id, sk.id);
   }
 
   /** The hand: `gesture` picks its motion — rub (to and fro), swipe (one long sweep), peel (press, then pull). */
@@ -555,7 +557,7 @@ export class Ui {
       cls: `finish ${opts.golden ? 'golden' : ''}`,
       closable: false,
       title: opts.golden ? t('finish.golden_title') : t('finish.title'),
-      subtitle: `${nm('item', opts.id)} <span class="badge" style="background:${opts.golden ? 'linear-gradient(90deg,#ffd84d,#ffb627)' : r.color}">${opts.golden ? '×5' : nm('rarity', r.id)}</span>`,
+      subtitle: `${nm('item', opts.id)} <span class="badge rar" style="background:${opts.golden ? 'var(--r-gold)' : r.color}">${opts.golden ? '×5' : nm('rarity', r.id)}</span>`,
       body: `
         <div class="ba">
           <figure><img src="${opts.before}" alt="${t('finish.before')}"/><figcaption>${t('finish.before')}</figcaption></figure>
@@ -873,7 +875,7 @@ export class Ui {
     const sk = SKINS.find((k) => k.id === r.skin)!;
     await this.modal.open({
       cls: 'collection-done',
-      image: `<span class="col-done-ico" style="color:${sk.color}">${toolIcon(this.getState().tool, sk.color, sk.accent)}</span>`,
+      image: `<span class="col-done-ico">${toolSprite(this.getState().tool, sk.id)}</span>`,
       title: t('collection_done.title'),
       text: t('collection_done.text', { name: tk(`collection.${r.id}`), n: collectionItems(r.id).length, coins: coinHtml(r.coins), shine: shineHtml(r.shine), skin: nm('skin', r.skin) }),
       buttons: [{ id: 'collection-ok', kind: 'primary', big: true, html: t('collection_done.ok') }],
@@ -1236,7 +1238,7 @@ export class Ui {
           : `<small class="tool-max">${t('shop.tool_max')}</small>`;
       }
       return `<div class="card row tool-card ${owned ? 'owned' : ''}">
-        <div class="card-ico">${toolIcon(tool.id, owned ? skin.color : '#c8b49c', owned ? skin.accent : '#6e5a45')}</div>
+        <div class="card-ico">${toolSprite(tool.id, skin.id, owned ? '' : 'off')}</div>
         <div class="card-main"><b>${nm('tool', tool.id)}</b><small>${stats}</small><small>${layers}</small>${lockLine}</div>
         <div class="card-act">${action}${up}</div>
       </div>`;
@@ -1246,7 +1248,7 @@ export class Ui {
       const owned = s.toolsOwned.includes(tool.id);
       const action = owned ? `<span class="tag">${t('shop.owned')}</span>` : this.priceBtn(tool.cost, s.economy.coins, 'buy-tool', tool.id);
       return `<div class="card row ${owned ? 'owned' : ''}">
-        <div class="card-ico">${toolIcon(tool.id, owned ? skin.color : '#c8b49c', owned ? skin.accent : '#6e5a45')}</div>
+        <div class="card-ico">${toolSprite(tool.id, skin.id, owned ? '' : 'off')}</div>
         <div class="card-main"><b>${nm('tool', tool.id)}</b><small>${t('shop.special')}</small><small>${t('shop.layers_crack')}</small></div>
         <div class="card-act">${action}</div>
       </div>`;
@@ -1260,7 +1262,7 @@ export class Ui {
         : k.collection
           ? `<small class="skin-reward">${t('shop.skin_reward', { name: tk(`collection.${k.collection}`) })}</small>`
           : this.priceBtn(k.cost, s.economy.coins, 'buy-skin', k.id);
-      return `<div class="card skin ${s.skin === k.id ? 'owned' : ''}"><div class="card-ico">${toolIcon(s.tool, k.color, k.accent)}</div><b>${nm('skin', k.id)}</b>${act}</div>`;
+      return `<div class="card skin ${s.skin === k.id ? 'owned' : ''}"><div class="card-ico">${toolSprite(s.tool, k.id)}</div><b>${nm('skin', k.id)}</b>${act}</div>`;
     }).join('');
     return `<h3>${t('shop.tools')}</h3>${tools}${special}<h3>${t('shop.skins')}</h3><div class="skins">${skins}</div>`;
   }

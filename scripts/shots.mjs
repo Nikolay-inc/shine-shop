@@ -71,6 +71,11 @@ export function chromeArgs(platform = process.platform) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** page.click that survives the element being re-rendered between lookup and click (shop tags, cards). */
+/** Opens a workshop sheet the way a set-up step needs it (the taps that open them are checked on their own). */
+async function openSheet(page, kind) {
+  await page.evaluate((k) => window.__shine.ui.openSheet(k), kind);
+}
+
 async function clickLive(page, sel) {
   for (let i = 0; ; i++) {
     try {
@@ -206,7 +211,7 @@ async function checkTimeAndSessions(page) {
 
   await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean', { timeout: 20000 * T });
   const a = await info(page);
-  await page.click('[data-sheet="shop"]');
+  await openSheet(page, 'shop');
   await sleep(2500);
   const b = await info(page);
   await page.click('#sheet-close');
@@ -221,7 +226,7 @@ async function checkSheetsAndQuality(page) {
     s.helpers.polisher = 9;
     s.economy.coins = 0;
   });
-  await page.click('[data-sheet="shop"]');
+  await openSheet(page, 'shop');
   await sleep(300);
   const r0 = (await info(page)).sheetRenders;
   const c0 = await page.evaluate(() => window.__shine.state.economy.coins);
@@ -327,7 +332,7 @@ async function checkSafeArea(page, label) {
   const bad = await page.evaluate(({ top, bottom }) => {
     const H = document.querySelector('#app').getBoundingClientRect().height;
     // a bottom sheet (the showcase window) runs its background under the home indicator: its buttons must not
-    const sel = '#hud .top > *, #goals, #helper-widget, #item-info, #tools, #nav, #tabs button, #toasts > *, #sheet .sheet-head, #sheet-body, #screen .screen-panel, #modal .modal-card, #modal .modal-card.showcase .modal-actions .btn';
+    const sel = '#hud .top > *, #goals, #helper-widget, #item-info, #tools, #tabs button, #toasts > *, #sheet .sheet-head, #sheet-body, #screen .screen-panel, #modal .modal-card, #modal .modal-card.showcase .modal-actions .btn';
     const out = [];
     for (const el of document.querySelectorAll(sel)) {
       const r = el.getBoundingClientRect();
@@ -657,6 +662,11 @@ async function checkShopTour(page, tag, safe) {
     return { d: Math.hypot(r.left - (q.left + q.width / 2), r.top - (q.top + q.height / 2)), hint: document.querySelector('#store-hint')?.textContent ?? '' };
   });
   if (!hand || hand.d > 60 || !/бесплатно/.test(hand.hint)) failures.push(`[${tag}] shop tour: the hand on the bench ${JSON.stringify(hand)}`);
+  // the three hall buttons stay in one row (mockup 10): two rows squeezed the room and the tags covered each other
+  {
+    const tops = await page.evaluate(() => [...document.querySelectorAll('.store-row .store-btn')].map((b) => Math.round(b.getBoundingClientRect().top)));
+    if (tops.length !== 3 || Math.max(...tops) - Math.min(...tops) > 2) failures.push(`[${tag}] shop: the hall buttons are not in one row (${tops})`);
+  }
   await shot(page, `${tag}-tour-hand.png`);
   await clickLive(page, '[data-furn="bench"]');
   await page.waitForSelector('#furn-buy', { visible: true, timeout: 5000 * T }).catch(() => {});
@@ -745,6 +755,13 @@ async function checkDecor(page, tag, safe) {
   if (m.slots.length !== 12 || m.kinds !== 5 || m.tiles.length !== 4 || m.tiles.some((x) => !x.img)) failures.push(`[${tag}] decor: ${m.slots.length} slots, ${m.kinds} kinds, tiles ${JSON.stringify(m.tiles)}`);
   for (const [i, s] of m.slots.entries())
     if (!s.hidden && (s.l < -2 || s.r > vp.width + 2 || s.t < m.barBottom - 24 || s.b > m.drawerTop + 24)) failures.push(`[${tag}] decor: slot ${i} off the room (${Math.round(s.l)},${Math.round(s.t)})`);
+  // two markers never cover each other (a covered «+» sat on brass and could not be read or tapped)
+  for (const [i, a] of m.slots.entries())
+    for (const [j, b] of m.slots.entries()) {
+      if (j <= i || a.hidden || b.hidden) continue;
+      const d = Math.hypot((a.l + a.r - b.l - b.r) / 2, (a.t + a.b - b.t - b.b) / 2);
+      if (d < (a.r - a.l) * 0.95) failures.push(`[${tag}] decor: slots ${i} and ${j} overlap (${Math.round(d)} px apart)`);
+    }
   await smallText(page, `${tag} decor`);
   if (safe) await checkSafeArea(page, `${tag} decor`);
   {
@@ -1321,7 +1338,7 @@ async function buyPutty(page, label) {
     g.ui.refresh();
     return { tool: g.state.tool };
   });
-  await page.click('[data-sheet="shop"]');
+  await openSheet(page, 'shop');
   await sleep(300);
   if (await page.$('[data-action="buy-tool"][data-id="putty"]')) failures.push(`${label}: the putty brush is in the shop before item #35`);
   await page.click('#sheet-close');
@@ -1333,7 +1350,10 @@ async function buyPutty(page, label) {
   });
   const goal = await page.$eval('#goals', (e) => e.textContent);
   if (!/Замазка/.test(goal)) failures.push(`${label}: the goal does not show the putty brush (${goal.trim()})`);
-  await page.click('[data-sheet="shop"]');
+  // Р.4: no «Магазин» button — a tap on the goal opens the shop
+  await page.click('#goals .goal[data-kind="tool"]');
+  await sleep(400);
+  if ((await page.$eval('#sheet', (e) => (e.classList.contains('hidden') ? '' : e.dataset.kind))) !== 'shop') failures.push(`${label}: a tap on the goal did not open the shop`);
   await sleep(300);
   const btn = await page.$('[data-action="buy-tool"][data-id="putty"]');
   if (!btn) failures.push(`${label}: no putty brush in the shop at item #35`);
@@ -1458,7 +1478,7 @@ async function checkHelpersAndLevels(page, tag) {
     g.state.economy.coins = 100000;
     g.ui.refresh();
   });
-  await page.click('[data-sheet="shop"]');
+  await openSheet(page, 'shop');
   await sleep(300);
   const ups = await page.$$eval('#sheet-body [data-action="upgrade-tool"]', (els) => els.map((e) => e.dataset.id));
   if (ups.join() !== 'brush') failures.push(`[${tag}] upgrade buttons: ${ups.join() || 'none'}, expected only the brush`);
@@ -1503,7 +1523,7 @@ async function checkTexts(page, tag, safe = false) {
     g.ui.refresh();
   });
   for (const sheet of ['shop', 'helpers']) {
-    await page.click(`[data-sheet="${sheet}"]`);
+    await openSheet(page, sheet);
     await sleep(300);
     await smallText(page, `${tag} ${sheet}`);
     if (safe) await checkSafeArea(page, `${tag} ${sheet}`);
@@ -1663,7 +1683,7 @@ async function checkCollections(page, tag, safe) {
   if (!(await page.$('#screen-body .col-tab[data-id="sea"].done')) || !(await page.$('#screen-body .col-reward.done'))) failures.push(`[${tag}] album does not show the sea collection as complete`);
   await page.click('[data-tab="workshop"]');
   await sleep(300);
-  await page.click('[data-sheet="shop"]').catch(() => {});
+  await openSheet(page, 'shop');
   await sleep(400);
   const shop = await page.evaluate(() => ({
     reward: document.querySelectorAll('#sheet-body .card.skin .skin-reward').length,
@@ -1934,13 +1954,13 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     await page.evaluate(() => {
       window.__shine.state.economy.coins += 400;
     });
-    await page.click('[data-sheet="shop"]');
+    await openSheet(page, 'shop');
     await sleep(400);
     await shot(page, `${tag}-04-shop.png`);
     await page.click('[data-action="buy-tool"]');
     await sleep(300);
     await page.click('#sheet-close');
-    await page.click('[data-sheet="helpers"]');
+    await page.click('#helper-widget');
     await sleep(300);
     await page.click('[data-action="buy-helper"]');
     await sleep(400);

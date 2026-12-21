@@ -15,7 +15,8 @@
     "e2e": "node scripts/e2e.mjs",
     "shots": "node scripts/shots.mjs",
     "i18n-check": "tsx scripts/i18n-check.ts",
-    "weight": "tsx scripts/weight.ts"
+    "weight": "tsx scripts/weight.ts",
+    "sprites": "node scripts/sprites.mjs"
   },
   "dependencies": {
     "three": "^0.170.0",

@@ -3,7 +3,9 @@
 //     a text for every data id, no unused keys, no Russian text in src/**/*.ts;
 //  2) Chrome (puppeteer-core, like e2e) opens the HUD, every sheet and every window — and the "needs WebGL" screen —
 //     at 375×667 on the pseudo-locale qps (English +40 %, accents, [brackets]) and on en and uk; fails if any text
-//     does not fit its box (scrollWidth > clientWidth) or leaves the screen.
+//     does not fit its box (scrollWidth > clientWidth) or leaves the screen, or is hard to read: every visible text
+//     against the pixels under it (a screenshot with the text hidden) needs contrast ≥ 4.5:1 (≥ 3:1 from 24 px), and
+//     its colour must come from the table in docs/design/README.md (Р.3).
 // Flags: --static (no browser), --langs qps,en (own list; ru is covered by npm run e2e), --url http://… (a running
 // server; otherwise a Vite dev server on a free port is started and stopped), --shots <dir> (a screenshot of every
 // audited state), --inject <css> (extra CSS on every page: to see that the check catches a broken layout).
@@ -35,7 +37,149 @@ const GPU_PLATFORM: string = process.env.E2E_GPU === 'swiftshader' ? 'linux' : p
 const T = GPU_PLATFORM === 'linux' ? 4 : 1;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Texts that do not fit their box or leave the play area; `label` says where. */
+/** Text colours allowed by docs/design/README.md: every hex in its colour table, plus the text on the signal colour. */
+const PALETTE: string[] = (() => {
+  const md = readFileSync(new URL('../docs/design/README.md', import.meta.url), 'utf8');
+  const table = md.slice(md.indexOf('## Цвета'), md.indexOf('## ', md.indexOf('## Цвета') + 5));
+  return [...new Set([...table.matchAll(/#[0-9a-fA-F]{6}\b/g)].map((m) => m[0].toLowerCase()))];
+})();
+
+interface TextRun {
+  where: string;
+  text: string;
+  color: [number, number, number, number];
+  size: number;
+  rects: { x: number; y: number; w: number; h: number }[];
+  /** Index in `window.__cn` (the text nodes, to see whether they moved while the screenshot was taken). */
+  el: number;
+}
+
+/**
+ * Contrast of every visible text with what is drawn under it: the page is shot once with all text made
+ * transparent, and each text run's colour (with its opacity) is compared with those pixels; the worst sample counts.
+ */
+async function contrast(page: Page): Promise<string[]> {
+  // tsx keeps function names with an __name helper the page does not have (a string is not transformed)
+  await page.evaluate('window.__name = window.__name || ((f) => f)');
+  // what lies on top of a text is found with elementFromPoint, so every element must take the hit for a moment
+  const hits = await page.addStyleTag({ content: '#app, #app * { pointer-events: auto !important; }' });
+  // looping animations (pulses) stop where they are: the boxes and the screenshot must show the same moment
+  const still = await page.addStyleTag({ content: '#app *, #app *::before, #app *::after { animation-play-state: paused !important; }' });
+  let runs: TextRun[] = await page.evaluate(() => {
+    const out: TextRun[] = [];
+    const nodes: { n: Text; x: number; y: number }[] = [];
+    (window as unknown as { __cn: typeof nodes }).__cn = nodes;
+    const vw = innerWidth, vh = innerHeight;
+    const walker = document.createTreeWalker(document.querySelector('#app')!, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement;
+      if (!el || !(n as Text).data.trim() || el.closest('#uv-report, .hidden, canvas, [aria-hidden=true]')) continue;
+      const cs = getComputedStyle(el);
+      if (cs.visibility !== 'visible') continue;
+      const fill = cs.webkitTextFillColor;
+      if (fill && /rgba\(.*,\s*0\)$/.test(fill)) continue; // gradient-filled splash text (Unbounded): checked by eye
+      let op = 1;
+      for (let a: Element | null = el; a; a = a.parentElement) op *= Number(getComputedStyle(a).opacity);
+      if (op < 0.05) continue;
+      const m = (fill && !/rgba\(.*,\s*0\)$/.test(fill) ? fill : cs.color).match(/[\d.]+/g)!.map(Number);
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      // the visible part: the screen and every scrolling / clipping box around the text
+      let cl = 0, ct = 0, cr = vw, cb = vh;
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        const st = getComputedStyle(a);
+        if (st.overflowX === 'visible' && st.overflowY === 'visible') continue;
+        const b = a.getBoundingClientRect();
+        cl = Math.max(cl, b.left); ct = Math.max(ct, b.top); cr = Math.min(cr, b.right); cb = Math.min(cb, b.bottom);
+      }
+      const rects = [...range.getClientRects()]
+        .map((r) => ({ x: Math.max(cl, r.left), y: Math.max(ct, r.top), w: Math.min(cr, r.right) - Math.max(cl, r.left), h: Math.min(cb, r.bottom) - Math.max(ct, r.top) }))
+        .filter((r) => r.w > 2 && r.h > 2);
+      // a line under a window, a sheet, a tab bar or a flying icon is not seen there: only the uncovered lines count
+      const seen = rects.filter((r) => {
+        const hit = document.elementFromPoint(r.x + r.w / 2, r.y + r.h / 2);
+        if (!hit || hit === el || el.contains(hit) || hit.contains(el)) return true;
+        if (hit.closest('img, canvas, svg')) return false;
+        for (let a: Element | null = hit; a && !a.contains(el); a = a.parentElement) {
+          const st = getComputedStyle(a);
+          const bg = st.backgroundColor.match(/[\d.]+/g);
+          if ((bg && (bg[3] === undefined || Number(bg[3]) > 0.3)) || st.backgroundImage !== 'none' || st.backdropFilter !== 'none') return false;
+        }
+        return true;
+      });
+      if (!seen.length) continue;
+      const raw = range.getClientRects()[0];
+      const i = nodes.push({ n: n as Text, x: raw.left, y: raw.top }) - 1;
+      const where = el.id ? `#${el.id}` : `${el.tagName.toLowerCase()}${el.classList.length ? '.' + [...el.classList].join('.') : ''}`;
+      out.push({ where, text: (n as Text).data.trim().slice(0, 30), color: [m[0], m[1], m[2], (m[3] ?? 1) * op], size: parseFloat(cs.fontSize), rects: seen, el: i });
+    }
+    return out;
+  });
+  await hits.evaluate((n) => n.remove());
+  if (!runs.length) return [];
+  const hide = await page.addStyleTag({ content: '#app, #app * { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; caret-color: transparent !important; }' });
+  await sleep(50);
+  const png = (await page.screenshot({ encoding: 'base64' })) as string;
+  await hide.evaluate((n) => n.remove());
+  await still.evaluate((n) => n.remove());
+  // labels that follow the 3D scene (shop tags, decor slots) may move while the screenshot is taken: a moved text
+  // cannot be matched with the pixels under it, it is checked on the screens where it stands still
+  const moved: boolean[] = await page.evaluate(() =>
+    (window as unknown as { __cn: { n: Text; x: number; y: number }[] }).__cn.map((c) => {
+      const range = document.createRange();
+      range.selectNodeContents(c.n);
+      const r = range.getClientRects()[0];
+      return !r || Math.abs(r.left - c.x) > 1.5 || Math.abs(r.top - c.y) > 1.5;
+    }),
+  );
+  runs = runs.filter((r) => !moved[r.el]);
+  return page.evaluate(
+    async (png, runs, palette) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${png}`;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const g = c.getContext('2d', { willReadFrequently: true })!;
+      g.drawImage(img, 0, 0);
+      const k = img.width / innerWidth;
+      const px = g.getImageData(0, 0, c.width, c.height).data;
+      const lin = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      const lum = (r: number, gg: number, b: number) => 0.2126 * lin(r) + 0.7152 * lin(gg) + 0.0722 * lin(b);
+      const hex = (r: number, gg: number, b: number) => '#' + [r, gg, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+      const out: string[] = [];
+      for (const r of runs) {
+        const [tr, tg, tb, ta] = r.color;
+        const col = hex(tr, tg, tb);
+        if (!palette.includes(col)) out.push(`${r.where} "${r.text}" colour ${col} is not in docs/design/README.md`);
+        let worst = Infinity, bgAt = '';
+        for (const q of r.rects) {
+          for (const fx of [0.15, 0.5, 0.85]) {
+            for (const fy of [0.3, 0.5, 0.7]) {
+              const x = Math.min(c.width - 1, Math.round((q.x + q.w * fx) * k));
+              const y = Math.min(c.height - 1, Math.round((q.y + q.h * fy) * k));
+              const i = (y * c.width + x) * 4;
+              const br = px[i], bg = px[i + 1], bb = px[i + 2];
+              const l1 = lum(tr * ta + br * (1 - ta), tg * ta + bg * (1 - ta), tb * ta + bb * (1 - ta));
+              const l2 = lum(br, bg, bb);
+              const cr = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+              if (cr < worst) { worst = cr; bgAt = `${hex(br, bg, bb)} at ${Math.round(x / k)},${Math.round(y / k)}`; }
+            }
+          }
+        }
+        const need = r.size >= 24 ? 3 : 4.5;
+        if (worst < need) out.push(`${r.where} "${r.text}" contrast ${worst.toFixed(2)} < ${need} (${col} on ${bgAt}, ${r.size}px)`);
+      }
+      return out;
+    },
+    png,
+    runs,
+    PALETTE,
+  );
+}
+
+/** Texts that do not fit their box, leave the play area or are hard to read; `label` says where. */
 async function audit(page: Page, label: string): Promise<string[]> {
   if (INJECT) await page.addStyleTag({ content: INJECT });
   // windows and sheets are measured where they end up, not mid-animation
@@ -62,6 +206,7 @@ async function audit(page: Page, label: string): Promise<string[]> {
     }
     return out;
   });
+  bad.push(...(await contrast(page)));
   if (SHOTS) {
     mkdirSync(SHOTS, { recursive: true });
     await page.screenshot({ path: `${SHOTS}/${label.replace(/[^\w-]+/g, '_')}.png` });
@@ -70,7 +215,8 @@ async function audit(page: Page, label: string): Promise<string[]> {
 }
 
 async function openSheet(page: Page, sheet: string) {
-  await page.click(`[data-sheet="${sheet}"]`);
+  // (Р.4: the shop opens from the goal or a locked tool, helpers from the bubble — e2e checks those taps)
+  await page.evaluate((k) => (window as unknown as { __shine: { ui: { openSheet(k: string): void } } }).__shine.ui.openSheet(k), sheet);
   await sleep(400);
 }
 
