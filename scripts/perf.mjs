@@ -1,5 +1,6 @@
 // Dev measurement: 30 s of continuous cleaning with helpers working; frame times and garbage collections.
-//   node scripts/perf.mjs [url] [--glow]   (needs a running server, e.g. npm run dev / preview)
+//   node scripts/perf.mjs [url] [--glow] [--size=WxH]   (needs a running server, e.g. npm run dev / preview)
+//   --size: viewport in CSS px, default 375x667
 //   --glow: the next tool is affordable, so its button (and the goal) pulse — measures the HUD animation cost
 // Frame time = time between requestAnimationFrame callbacks with the frame-rate limit off (macOS), so it
 // reflects the work per frame. GC = V8 --trace-gc lines from the renderer.
@@ -9,6 +10,7 @@ import { chromeArgs, findChrome } from './shots.mjs';
 const URL_ = process.argv.slice(2).find((a) => !a.startsWith('--')) ?? 'http://localhost:5173/';
 const SECONDS = 30;
 const GLOW = process.argv.includes('--glow');
+const [VW, VH] = (process.argv.find((a) => a.startsWith('--size='))?.slice(7) ?? '375x667').split('x').map(Number);
 const gcLines = [];
 // dumpio echoes all Chrome output into ours; keep only the result line
 for (const stream of [process.stdout, process.stderr]) {
@@ -24,7 +26,7 @@ const browser = await puppeteer.launch({
 browser.process().stdout.on('data', (b) => gcLines.push(...String(b).split('\n').filter((l) => /Scavenge|Mark-Compact|Mark-sweep|Minor Mark/.test(l))));
 browser.process().stderr.on('data', (b) => gcLines.push(...String(b).split('\n').filter((l) => /Scavenge|Mark-Compact|Mark-sweep|Minor Mark/.test(l))));
 const page = await browser.newPage();
-await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone)' });
+await page.emulate({ viewport: { width: VW, height: VH, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone)' });
 await page.evaluateOnNewDocument(() => localStorage.clear());
 await page.goto(URL_, { waitUntil: 'load' });
 await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60000 });

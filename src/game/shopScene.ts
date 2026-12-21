@@ -7,6 +7,10 @@
 import * as THREE from 'three';
 import { DECOR_SLOTS, DISPLAY_PLACES_MAX, FURNITURE, HALLS, HALL_DECOR, decorSlotKey, displayPlaceInfo, hallOpen, tierOf, type DisplayItem, type HallId } from '../core';
 import { SIGN_Y, buildDecor, disposeDecor } from './decorArt';
+import { KEY_COLOR } from './stage';
+
+/** The shop shares the workshop's studio reflections; the hall has more lit surfaces, so a bit less of them. */
+const SHOP_ENV_INTENSITY = 0.28;
 
 const ROOM_W = 5;
 const ROOM_D = 7;
@@ -561,7 +565,7 @@ export class ShopScene {
   constructor() {
     this.scene.background = new THREE.Color(0x06140f);
     this.scene.fog = new THREE.Fog(0x06140f, 16, 30);
-    this.key = new THREE.SpotLight(0xffd6a0, 38, 12, 0.85, 0.8, 1.4);
+    this.key = new THREE.SpotLight(KEY_COLOR, 38, 12, 0.85, 0.8, 1.4);
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(1024, 1024);
     this.key.shadow.bias = -0.0005;
@@ -772,7 +776,7 @@ export class ShopScene {
 
   render(renderer: THREE.WebGLRenderer, env: THREE.Texture | null) {
     this.scene.environment = env;
-    this.scene.environmentIntensity = 0.5;
+    this.scene.environmentIntensity = SHOP_ENV_INTENSITY;
     renderer.render(this.scene, this.camera);
     this.renders++;
   }
@@ -953,7 +957,7 @@ export class ShopScene {
 export function studioShot(renderer: THREE.WebGLRenderer, env: THREE.Texture | null, obj: THREE.Object3D, size = 160, extra: THREE.Object3D[] = []): string {
   const scene = new THREE.Scene();
   scene.environment = env;
-  scene.environmentIntensity = 0.5;
+  scene.environmentIntensity = 0.32; // the studio environment is brighter than the old room one: sprites keep their look
   const parent = obj.parent;
   scene.add(obj, ...extra);
   const box = new THREE.Box3().setFromObject(obj);

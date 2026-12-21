@@ -1,6 +1,6 @@
-// Three.js stage: workshop backdrop, pedestal, warm light with soft shadows, the item pivot, picking.
+// Three.js stage: green workshop backdrop, bench, neutral-warm key light with a soft shadow, the item pivot, picking.
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { StudioEnvironment } from './studioEnv';
 import { surfaceNormal, type PreparedItem } from './itemPrep';
 
 export interface Hit {
@@ -11,11 +11,17 @@ export interface Hit {
   normal: THREE.Vector3;
 }
 
+/** Height of the bench top the item rests on. */
 const PEDESTAL_TOP = 0;
-const ITEM_LIFT = 1.06; // initial centre height of the unit-sphere item (it then rests on the pedestal)
-/** Real-world references (cm) that convey the item's true size. */
-const PEDESTAL_RADIUS_CM = 18;
+const ITEM_LIFT = 1.06; // initial centre height of the unit-sphere item (it then rests on the bench)
+/** Real-world reference (cm) that conveys the item's true size: the width of a bench board. */
 const PLANK_CM = 14;
+/** ~4000 K: soft neutral-warm lamp (docs/design/README.md «Сцена и свет»). */
+export const KEY_COLOR = 0xffdcb8;
+/** Strength of the studio reflections (metals must not go black). */
+export const ENV_INTENSITY = 1.25;
+/** Item height on screen (share of the canvas height, before the HUD zones push the camera back). */
+const ITEM_SCREEN_H = 0.6;
 // scratch objects: the per-frame code allocates nothing
 const corner = new THREE.Vector3();
 const tmpV = new THREE.Vector3();
@@ -63,7 +69,6 @@ export class Stage {
   bob = 0;
   /** 0.62 (small item, more empty space around it) … 1 (large item fills the frame). */
   private fill = 1;
-  private pedestal = new THREE.Group();
   private tableMap: THREE.Texture | null = null;
   private turnTo: { yaw: number; pitch: number } | null = null;
   /** Screen rects (canvas px) of HUD the item must not sit under — the item is framed to stay clear of them. */
@@ -81,7 +86,7 @@ export class Stage {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.buildEnvironment();
-    this.scene.environmentIntensity = 0.5;
+    this.scene.environmentIntensity = ENV_INTENSITY;
     // GPU context loss (driver reset, tab in background on mobile): keep the page, wait for the browser to restore it
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault(); // allows webglcontextrestored (three.js does it too; kept explicit)
@@ -94,8 +99,8 @@ export class Stage {
       this.buildEnvironment();
       this.onContextChange?.(false);
     });
-    this.scene.background = new THREE.Color(0x24170f);
-    this.scene.fog = new THREE.Fog(0x24170f, 12, 26);
+    this.scene.background = new THREE.Color(0x06140f);
+    this.scene.fog = new THREE.Fog(0x06140f, 14, 28);
 
     this.buildWorkshop();
     this.pivot.position.set(0, PEDESTAL_TOP + ITEM_LIFT, 0);
@@ -103,9 +108,10 @@ export class Stage {
   }
 
   private buildWorkshop() {
-    // lights: warm key spot with soft shadow, warm rim, dim hemisphere fill
-    const key = new THREE.SpotLight(0xffd6a0, 70, 30, 0.42, 0.85, 1.6);
-    key.position.set(2.6, 7.5, 4.2);
+    // key: soft neutral-warm lamp (~4000 K) above-left with a soft shadow; weak neutral rim from behind;
+    // fill comes from the studio environment (and a faint hemisphere so the bench is not black)
+    const key = new THREE.SpotLight(KEY_COLOR, 85, 30, 0.42, 0.9, 1.6);
+    key.position.set(-2.8, 7.6, 4.0);
     key.target.position.set(0, ITEM_LIFT * 0.6, 0);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -115,49 +121,29 @@ export class Stage {
     key.shadow.camera.near = 3;
     key.shadow.camera.far = 16;
     this.scene.add(key, key.target);
-    const rim = new THREE.DirectionalLight(0xffb070, 1.0);
-    rim.position.set(-4, 3, -4);
+    const rim = new THREE.DirectionalLight(0xfff4e6, 0.7);
+    rim.position.set(4, 3.5, -4);
     this.scene.add(rim);
-    this.scene.add(new THREE.HemisphereLight(0xffe2bf, 0x2a1a10, 0.4));
+    this.scene.add(new THREE.HemisphereLight(0xfff4e6, 0x0b2a20, 0.2));
 
-    // back wall with workshop details (canvas texture, slightly blurred = depth of field feel)
+    // the workshop behind, blurred in advance
     const wall = new THREE.Mesh(
-      new THREE.PlaneGeometry(22, 16),
-      new THREE.MeshBasicMaterial({ map: workshopTexture(), color: 0xb09a88, fog: false }),
+      new THREE.PlaneGeometry(26, 19.5),
+      new THREE.MeshBasicMaterial({ map: backdropTexture(), fog: false, toneMapped: false }),
     );
-    wall.position.set(0, 3.2, -8);
+    wall.position.set(0, 3.6, -9);
     this.scene.add(wall);
 
-    // workbench top
-    this.tableMap = woodTexture();
+    // dark green bench; the key spot makes the pool of soft light under the item
+    this.tableMap = benchTexture();
     const table = new THREE.Mesh(
-      new THREE.PlaneGeometry(30, 14),
-      new THREE.MeshStandardMaterial({ map: this.tableMap, roughness: 0.75, metalness: 0, color: 0xc9a27e }),
+      new THREE.PlaneGeometry(30, 16),
+      new THREE.MeshStandardMaterial({ map: this.tableMap, roughness: 0.85, metalness: 0, envMapIntensity: 0.1, color: 0x8fa8a0 }),
     );
     table.rotation.x = -Math.PI / 2;
-    table.position.set(0, PEDESTAL_TOP - 0.62, -1);
+    table.position.set(0, PEDESTAL_TOP, -1);
     table.receiveShadow = true;
     this.scene.add(table);
-
-    // turntable pedestal
-    const V = (x: number, y: number) => new THREE.Vector2(x, y);
-    const wood = new THREE.MeshStandardMaterial({ color: 0x5a3720, roughness: 0.45, metalness: 0.05 });
-    const base = new THREE.Mesh(new THREE.LatheGeometry([V(0, -0.62), V(1.05, -0.62), V(1.1, -0.56), V(1.1, -0.5), V(0.92, -0.42), V(0.85, -0.12), V(0.98, -0.06), V(1.0, -0.02), V(0, -0.02)], 64), wood);
-    base.castShadow = true;
-    base.receiveShadow = true;
-    const felt = new THREE.Mesh(new THREE.CylinderGeometry(0.97, 0.97, 0.04, 64), new THREE.MeshStandardMaterial({ color: 0x6b2b24, roughness: 0.95 }));
-    felt.position.y = PEDESTAL_TOP;
-    felt.receiveShadow = true;
-    this.pedestal.add(base, felt);
-    this.scene.add(this.pedestal);
-
-    // a few blurry props on the bench for depth
-    const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.9, 24), new THREE.MeshStandardMaterial({ color: 0x8a6a40, roughness: 0.4, transparent: true, opacity: 0.55 }));
-    jar.position.set(-3.6, PEDESTAL_TOP - 0.17, -3.2);
-    const box = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.8, 0.9), new THREE.MeshStandardMaterial({ color: 0x4a3020, roughness: 0.8 }));
-    box.position.set(3.7, PEDESTAL_TOP - 0.22, -3.4);
-    box.rotation.y = 0.4;
-    this.scene.add(jar, box);
   }
 
   contextLost = false;
@@ -167,7 +153,9 @@ export class Stage {
   private buildEnvironment() {
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const old = this.scene.environment;
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const studio = new StudioEnvironment();
+    this.scene.environment = pmrem.fromScene(studio, 0.03).texture;
+    studio.dispose();
     old?.dispose();
     pmrem.dispose();
   }
@@ -216,14 +204,14 @@ export class Stage {
 
   /**
    * Frame the item by its bounding box (not the sphere), so long thin things (hammer, lamp) are not tiny:
-   * height up to ~52% of the screen (HUD lives above and below), width up to ~80%.
+   * height ~60% of the screen (55–65 % with the size factor; HUD zones push it back), width up to ~80%.
    */
   private fitCamera() {
     const t = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const size = this.item ? this.item.box.getSize(new THREE.Vector3()) : new THREE.Vector3(1.4, 1.4, 1.4);
     const halfH = (size.y / 2) * 1.05;
     const halfW = (Math.hypot(size.x, size.z) / 2) * 0.85;
-    const byBox = Math.max(halfH / (0.52 * t), halfW / (0.8 * t * this.camera.aspect));
+    const byBox = Math.max(halfH / (ITEM_SCREEN_H * t), halfW / (0.8 * t * this.camera.aspect));
     // never so close that rotating swings the item far out of the frame
     const bySphere = Math.max(1 / (0.75 * t), 1 / (1.05 * t * this.camera.aspect));
     this.baseDist = Math.max(byBox, bySphere * 0.75);
@@ -299,14 +287,12 @@ export class Stage {
     return c.toDataURL('image/png');
   }
 
-  /** Real scale: the pedestal and bench planks keep their real size relative to the item; small items get more room. */
+  /** Real scale: the bench boards keep their real width relative to the item; small items stay a bit smaller. */
   private applyScale(sizeCm: number, radiusCm: number) {
     const t = THREE.MathUtils.clamp(Math.log(sizeCm / 8) / Math.log(96 / 8), 0, 1);
-    this.fill = 0.72 + 0.28 * t;
-    const ped = THREE.MathUtils.clamp(PEDESTAL_RADIUS_CM / radiusCm, 1.0, 3.8);
-    this.pedestal.scale.set(ped, 1, ped);
+    this.fill = 0.92 + 0.08 * t;
     const plank = THREE.MathUtils.clamp(PLANK_CM / radiusCm, 0.25, 4);
-    this.tableMap?.repeat.set(30 / (6 * plank), 14 / (6 * plank));
+    this.tableMap?.repeat.set(30 / (6 * plank), 16 / (6 * plank));
   }
 
   /** How high the item centre must be for its rotated bounding box to rest on the pedestal. */
@@ -467,101 +453,107 @@ export class Stage {
   }
 }
 
-function woodTexture(): THREE.CanvasTexture {
+
+/** Bench top: dark green lacquer with fine long grain (its repeat follows the item's real size). */
+function benchTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 512;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#7a4f2e';
+  g.fillStyle = '#123f31';
   g.fillRect(0, 0, 512, 512);
-  for (let p = 0; p < 6; p++) {
-    const y0 = p * 86;
-    g.fillStyle = p % 2 ? '#80542f' : '#734929';
-    g.fillRect(0, y0, 512, 84);
-    g.strokeStyle = 'rgba(40,20,8,0.25)';
-    for (let i = 0; i < 18; i++) {
-      g.lineWidth = 1 + Math.random() * 1.5;
-      g.beginPath();
-      const yy = y0 + Math.random() * 84;
-      for (let x = 0; x <= 512; x += 16) g.lineTo(x, yy + Math.sin(x / 60 + i) * 3);
-      g.stroke();
-    }
-    g.fillStyle = 'rgba(20,10,4,0.6)';
-    g.fillRect(0, y0 + 84, 512, 2);
+  // boards 128 px wide, a slightly different shade each, thin dark seams
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle = ['#134233', '#113b2e', '#144536', '#103a2d'][i];
+    g.fillRect(0, i * 128, 512, 126);
+    g.fillStyle = 'rgba(3,18,12,0.55)';
+    g.fillRect(0, i * 128 + 126, 512, 2);
+  }
+  // long grain
+  for (let i = 0; i < 90; i++) {
+    g.strokeStyle = i % 3 ? 'rgba(3,18,12,0.16)' : 'rgba(159,245,212,0.05)';
+    g.lineWidth = 0.8 + ((i * 7) % 5) * 0.3;
+    g.beginPath();
+    const yy = (i * 37) % 512;
+    for (let x = 0; x <= 512; x += 16) g.lineTo(x, yy + Math.sin(x / 70 + i) * 2.5);
+    g.stroke();
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(4, 2);
   t.anisotropy = 4;
   return t;
 }
 
-function workshopTexture(): THREE.CanvasTexture {
+/**
+ * The workshop behind the item, blurred in advance (one texture, no depth of field): green metallic radial
+ * gradient, a diagonal sheen, shelves and tools as soft dark shapes, 8 bokeh in the sheen's colours, fine flakes.
+ * Colours from docs/design/README.md (--bg). Vignette and grain are a CSS layer over the canvas (#scene-fx).
+ */
+function backdropTexture(): THREE.CanvasTexture {
   const W = 1024, H = 768;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const g = c.getContext('2d')!;
-  // planks
-  for (let x = 0; x < W; x += 64) {
-    g.fillStyle = (x / 64) % 2 ? '#5b3b25' : '#543621';
-    g.fillRect(x, 0, 64, H);
-    g.fillStyle = 'rgba(0,0,0,0.35)';
-    g.fillRect(x + 62, 0, 2, H);
-  }
-  g.filter = 'blur(3px)';
-  // window with warm glow
-  const wg = g.createRadialGradient(230, 230, 20, 230, 230, 330);
-  wg.addColorStop(0, 'rgba(255,214,150,0.95)');
-  wg.addColorStop(0.35, 'rgba(255,180,100,0.45)');
-  wg.addColorStop(1, 'rgba(255,170,90,0)');
-  g.fillStyle = wg;
+  const bg = g.createRadialGradient(W * 0.5, H * 0.38, 20, W * 0.5, H * 0.45, W * 0.72);
+  bg.addColorStop(0, '#2A7259');
+  bg.addColorStop(0.45, '#113A2D');
+  bg.addColorStop(1, '#06140F');
+  g.fillStyle = bg;
   g.fillRect(0, 0, W, H);
-  g.fillStyle = 'rgba(255,236,200,0.9)';
-  g.fillRect(150, 130, 160, 200);
-  g.fillStyle = '#3a2416';
-  g.fillRect(226, 130, 8, 200);
-  g.fillRect(150, 226, 160, 8);
-  // pegboard with tool silhouettes
-  g.fillStyle = '#8a6a48';
-  g.fillRect(420, 110, 420, 260);
-  g.fillStyle = 'rgba(40,25,12,0.55)';
-  for (let y = 125; y < 365; y += 22) for (let x = 435; x < 835; x += 22) g.fillRect(x, y, 4, 4);
-  g.fillStyle = '#2c1c11';
-  g.fillRect(470, 140, 14, 150); // screwdriver
-  g.fillRect(462, 280, 30, 50);
-  g.fillRect(540, 150, 90, 22); // hammer head
-  g.fillRect(578, 170, 14, 150);
-  g.beginPath(); // wrench
-  g.arc(700, 160, 26, 0, Math.PI * 2);
+  // workshop silhouettes, soft (the blur is the «depth of field»)
+  g.filter = 'blur(7px)';
+  g.fillStyle = 'rgba(3,18,12,0.5)';
+  g.fillRect(40, 520, 944, 20); // shelf
+  const jars = [70, 110, 60, 95, 130, 80, 105, 70, 120, 90];
+  for (let i = 0; i < jars.length; i++) g.fillRect(70 + i * 92, 520 - jars[i], 44 + (i * 13) % 26, jars[i]);
+  g.fillStyle = 'rgba(3,18,12,0.38)';
+  g.fillRect(600, 120, 330, 230); // pegboard
+  g.fillStyle = 'rgba(3,18,12,0.45)';
+  g.fillRect(650, 150, 12, 150); // tools on it
+  g.fillRect(720, 150, 80, 18);
+  g.fillRect(752, 166, 12, 140);
+  g.beginPath();
+  g.arc(860, 170, 22, 0, Math.PI * 2);
   g.fill();
-  g.fillRect(692, 160, 16, 170);
-  g.fillRect(760, 140, 50, 190); // saw
-  // shelf with jars
-  g.fillStyle = '#3b2617';
-  g.fillRect(60, 470, 900, 22);
-  const jars = ['#a8743c', '#6f8a5a', '#b9925a', '#5b6f8a', '#9a5a3c', '#c9a56a'];
-  for (let i = 0; i < 12; i++) {
-    g.fillStyle = jars[i % jars.length];
-    const w = 40 + (i * 13) % 30;
-    const h = 60 + (i * 29) % 60;
-    g.fillRect(80 + i * 72, 470 - h, w, h);
-  }
-  // bokeh
-  g.filter = 'blur(6px)';
-  for (let i = 0; i < 26; i++) {
-    g.fillStyle = `rgba(255,${190 + (i * 7) % 50},${110 + (i * 11) % 60},${0.08 + (i % 5) * 0.03})`;
+  g.fillRect(852, 170, 14, 150);
+  g.fillStyle = 'rgba(63,211,160,0.07)'; // a tall window glow on the left
+  g.fillRect(90, 90, 200, 300);
+  // diagonal sheen (the metallic «перелив»)
+  g.filter = 'blur(30px)';
+  const sh = g.createLinearGradient(0, H, W, 0);
+  sh.addColorStop(0.3, 'rgba(159,245,212,0)');
+  sh.addColorStop(0.5, 'rgba(159,245,212,0.12)');
+  sh.addColorStop(0.58, 'rgba(255,233,160,0.06)');
+  sh.addColorStop(0.75, 'rgba(159,245,212,0)');
+  g.fillStyle = sh;
+  g.fillRect(0, 0, W, H);
+  // bokeh: 8 soft discs, mint and brass
+  g.filter = 'blur(5px)';
+  const bokeh = [
+    [120, 200, 34, '159,245,212', 0.16], [300, 120, 22, '255,233,160', 0.14], [820, 110, 30, '159,245,212', 0.12],
+    [930, 300, 40, '255,233,160', 0.1], [210, 420, 26, '159,245,212', 0.1], [700, 430, 20, '255,233,160', 0.12],
+    [520, 90, 16, '159,245,212', 0.14], [60, 560, 38, '255,233,160', 0.08],
+  ] as const;
+  for (const [x, y, r, rgb, a] of bokeh) {
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `rgba(${rgb},${a})`);
+    gr.addColorStop(0.8, `rgba(${rgb},${a * 0.8})`);
+    gr.addColorStop(1, `rgba(${rgb},0)`);
+    g.fillStyle = gr;
     g.beginPath();
-    g.arc((i * 137) % W, 80 + ((i * 89) % 520), 10 + (i % 4) * 9, 0, Math.PI * 2);
+    g.arc(x, y, r, 0, Math.PI * 2);
     g.fill();
   }
+  // metallic flakes: tiny light dots, a few brighter
   g.filter = 'none';
-  // vignette
-  const vg = g.createRadialGradient(W / 2, H / 2, H * 0.2, W / 2, H / 2, H * 0.85);
-  vg.addColorStop(0, 'rgba(0,0,0,0)');
-  vg.addColorStop(1, 'rgba(10,5,2,0.7)');
-  g.fillStyle = vg;
-  g.fillRect(0, 0, W, H);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 2200; i++) {
+    const a = rnd() < 0.04 ? 0.35 : 0.05 + rnd() * 0.07;
+    g.fillStyle = `rgba(207,227,217,${a.toFixed(3)})`;
+    g.fillRect(rnd() * W, rnd() * H, 1.2, 1.2);
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;

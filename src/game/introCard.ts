@@ -145,7 +145,7 @@ export class IntroPreview {
     base.dispose();
     this.mesh.rotation.x = -0.35;
     this.scene.add(this.mesh);
-    this.scene.add(new THREE.HemisphereLight(0xfff1dc, 0x3b2616, 1.6));
+    this.scene.add(new THREE.HemisphereLight(0xfff1dc, 0x0b2a20, 1.6));
     const sun = new THREE.DirectionalLight(0xffffff, 2.2);
     sun.position.set(1, 2, 2);
     this.scene.add(sun);

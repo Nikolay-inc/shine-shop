@@ -70,6 +70,17 @@ export function chromeArgs(platform = process.platform) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** page.click that survives the element being re-rendered between lookup and click (shop tags, cards). */
+async function clickLive(page, sel) {
+  for (let i = 0; ; i++) {
+    try {
+      return await page.click(sel);
+    } catch (e) {
+      if (i >= 3 || !/detached|not clickable/i.test(String(e))) throw e;
+      await sleep(150);
+    }
+  }
+}
 const errors = [];
 const failures = [];
 
@@ -496,7 +507,7 @@ async function checkShop(page, tag, safe) {
   await sleep(400);
 
   // buy tier 1 of the bench through its tag
-  await page.click('[data-furn="bench"]');
+  await clickLive(page, '[data-furn="bench"]');
   await sleep(700 * T);
   open = await page.$('.modal-card.furniture');
   if (!open) failures.push(`[${tag}] shop: the bench tag did not open the window`);
@@ -527,7 +538,7 @@ async function checkShop(page, tag, safe) {
 
   // not enough shine: «Не хватает», where to earn, the price button disabled, «В мастерскую» goes there
   await page.evaluate(() => (window.__shine.state.economy.shine = 0));
-  await page.click('[data-furn="sink"]');
+  await clickLive(page, '[data-furn="sink"]');
   await sleep(700 * T);
   {
     const w = await page.evaluate(() => ({
@@ -636,7 +647,7 @@ async function checkShopTour(page, tag, safe) {
   });
   if (!hand || hand.d > 60 || !/бесплатно/.test(hand.hint)) failures.push(`[${tag}] shop tour: the hand on the bench ${JSON.stringify(hand)}`);
   await shot(page, `${tag}-tour-hand.png`);
-  await page.click('[data-furn="bench"]');
+  await clickLive(page, '[data-furn="bench"]');
   await page.waitForSelector('#furn-buy', { visible: true, timeout: 5000 * T }).catch(() => {});
   const btn = await page.evaluate(() => {
     const b = document.querySelector('#furn-buy');

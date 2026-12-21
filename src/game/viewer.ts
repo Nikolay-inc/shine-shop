@@ -1,6 +1,7 @@
 // The album's 3D view (4.2): a restored item turning on its own, the finger turns it. Drawn by the shared renderer
 // into a render target and copied to a 2D canvas (no second WebGL context), like the «Новое» card.
 import * as THREE from 'three';
+import { ENV_INTENSITY, KEY_COLOR } from './stage';
 
 const prevClear = new THREE.Color();
 /** Linear → sRGB bytes (the render target holds linear colour). */
@@ -41,13 +42,14 @@ export class ItemViewer {
     this.camera.position.set(0, 0, (r / Math.sin(THREE.MathUtils.degToRad(15))) * 1.08);
     this.camera.lookAt(0, 0, 0);
     this.scene.environment = env;
-    this.scene.environmentIntensity = 0.6;
-    this.scene.add(new THREE.HemisphereLight(0xfff1dc, 0x3b2616, 1.2));
-    const key = new THREE.DirectionalLight(0xffe2b8, 2.4);
-    key.position.set(2, 3, 4);
+    // the workshop's light: studio reflections, ~4000 K key above-left, weak neutral rim, green-dark ground
+    this.scene.environmentIntensity = ENV_INTENSITY;
+    this.scene.add(new THREE.HemisphereLight(0xfff4e6, 0x0b2a20, 0.6));
+    const key = new THREE.DirectionalLight(KEY_COLOR, 2.4);
+    key.position.set(-2, 3, 4);
     this.scene.add(key);
-    const rim = new THREE.DirectionalLight(0xffb070, 0.8);
-    rim.position.set(-3, 1, -3);
+    const rim = new THREE.DirectionalLight(0xfff4e6, 0.6);
+    rim.position.set(3, 1, -3);
     this.scene.add(rim);
     this.canvas.addEventListener('pointerdown', this.onDown);
     window.addEventListener('pointermove', this.onMove);
