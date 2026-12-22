@@ -1,13 +1,14 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
 import { DISPLAY_PLACES_MAX, FURNITURE_MAX_TIER, displayPlaceOpen, furnitureById, furnitureCost, hallOpen, shopBonuses, tierOf, type FurnitureCost, type ShopBonuses } from './shop';
-import { BOOST_MUL, COLLECTIONS, DAILY_FROM, DAILY_REWARDS, DAILY_SKIN_SHINE, DISPLAY_COINS_PER_HOUR, DISPLAY_SHINE_PER_HOUR, GOLDEN_EVERY, HELPERS, ITEMS, POLISH_FROM, SHINE_GOLDEN, SHINE_POLISH_BONUS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
+import { BOOST_MUL, COLLECTIONS, DAILY_FROM, DAY_ITEM_FROM, DAY_ITEM_SHINE_MUL, WEEKLY_EVERY, WEEKLY_FROM, WEEKLY_REPEAT_SHINE, type ItemLayers, DAILY_REWARDS, DAILY_SKIN_SHINE, DISPLAY_COINS_PER_HOUR, DISPLAY_SHINE_PER_HOUR, GOLDEN_EVERY, HELPERS, ITEMS, POLISH_FROM, SHINE_GOLDEN, SHINE_POLISH_BONUS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
 import {
   collectionCoins, collectionItems, collectionShine, itemShine, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
   canPolish, introItemAt, offlineCapSeconds, offlineItems, totalHelperRate, rarityById, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
 import { dailyStatus, emptyDaily, type DailyState } from './daily';
-import { decorOwnKey, decorPrice, decorSlotKey, decorVariants, emptyDecor, DECOR_SLOTS, type DecorCost, type DecorState } from './decor';
+import { dayItemDue, dayItemLayers, makeDayItem, makeWeeklySet, syncToday, weeklyDue, weeklyLeft, weeklyTheme, weekOf, type DayItem, type WeeklySet } from './today';
+import { decorOwnKey, decorPrice, decorSlotKey, decorVariants, emptyDecor, exclusiveVariants, DECOR_SLOTS, type DecorCost, type DecorState } from './decor';
 import type { HallId } from './shop';
 import { makeOrder, ORDER_SLOTS, ORDER_WAIT_SECONDS, pieceFits, REP_FURNITURE, REP_MAX_TIER, REP_TIER_SHINE, repTier, type Order, type OrderPiece } from './orders';
 
@@ -26,6 +27,10 @@ export interface CurrentItem {
   polish?: number;
   /** Restoring it gave a new album card (set by completeItem; doubles its shine). */
   newCard?: boolean;
+  /** The item of the day (7.2): the day it belongs to; its shine is ×3. */
+  day?: string;
+  /** Its own layers instead of the item's (the item of the day is dirtier). */
+  layers?: ItemLayers;
 }
 
 export interface AlbumEntry {
@@ -66,6 +71,10 @@ export interface Stats {
   /** Daily reward (7.1): coins and shine it gave. */
   coinsFromDaily: number;
   shineFromDaily: number;
+  /** Items of the day, weekly sets and the shine of repeated sets (7.2). */
+  dayItems: number;
+  weeklyDone: number;
+  shineFromWeekly: number;
 }
 
 /** Currencies (save v2): coins — for tools, helpers, skins; shine — for the shop (from stage 5). */
@@ -123,6 +132,11 @@ export interface GameState {
   daily: DailyState;
   /** Seconds of the helper boost left (7.1): helpers work BOOST_MUL times faster while the game is open. */
   boost: number;
+  /** Item of the day and weekly set (7.2); null — not open yet. */
+  dayItem: DayItem | null;
+  weekly: WeeklySet | null;
+  /** The item put aside for the item of the day; it comes back right after it. */
+  aside: CurrentItem | null;
 }
 
 export interface OrderBoard {
@@ -179,7 +193,7 @@ export function createState(seed: number): GameState {
     rng: seed >>> 0,
     current: null,
     recent: [],
-    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0, ordersDone: 0, coinsFromOrders: 0, shineFromOrders: 0, shineFromReputation: 0, decorBought: 0, coinsFromDaily: 0, shineFromDaily: 0 },
+    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0, ordersDone: 0, coinsFromOrders: 0, shineFromOrders: 0, shineFromReputation: 0, decorBought: 0, coinsFromDaily: 0, shineFromDaily: 0, dayItems: 0, weeklyDone: 0, shineFromWeekly: 0, },
     session: null,
     pendingOffline: null,
     workshopFurniture: 0,
@@ -193,6 +207,9 @@ export function createState(seed: number): GameState {
     freeRestore: true,
     daily: emptyDaily(),
     boost: 0,
+    dayItem: null,
+    weekly: null,
+    aside: null,
   };
   s.bag.golden = newGoldenSlot(s, true);
   return s;
@@ -216,9 +233,15 @@ export function drawGolden(s: GameState): boolean {
 }
 
 export function startNextItem(s: GameState): CurrentItem {
+  // the item set aside for the item of the day comes back as it was drawn (its rarity and gold are not lost)
+  if (s.aside && !introItemAt(s.restored + 1)) {
+    s.current = { ...s.aside, n: s.restored + 1 };
+    s.aside = null;
+    return s.current;
+  }
   // the draw happens anyway, so the random sequence does not depend on intros
   const r = nextRandom(s);
-  const item = introItemAt(s.restored + 1) ?? newCardItem(s, r) ?? pickItem(s.restored, r, s.recent);
+  const item = introItemAt(s.restored + 1) ?? newCardItem(s, r) ?? weeklyItem(s, r) ?? pickItem(s.restored, r, s.recent);
   const first = s.restored === 0;
   const rarity = first ? 'common' : rollRarity(nextRandom(s), bonuses(s).rarePct);
   const golden = drawGolden(s);
@@ -243,9 +266,9 @@ export function newCardItem(s: GameState, r: number): ItemDef | null {
  * Marks the current item restored and adds it to the album. `isNew` — a new album card; `collection` — the card
  * completed its collection: the reward (coins and the collection's skin) is already credited.
  */
-export function completeItem(s: GameState): { isNew: boolean; collection: CollectionReward | null } {
+export function completeItem(s: GameState): { isNew: boolean; collection: CollectionReward | null; weekly: WeeklyTick | null } {
   const c = s.current;
-  if (!c || c.done) return { isNew: false, collection: null };
+  if (!c || c.done) return { isNew: false, collection: null, weekly: null };
   c.done = true;
   s.restored++;
   const order: RarityId[] = ['common', 'rare', 'epic'];
@@ -258,7 +281,63 @@ export function completeItem(s: GameState): { isNew: boolean; collection: Collec
     if (order.indexOf(c.rarity) > order.indexOf(e.best)) e.best = c.rarity;
     if (c.golden) e.golden++;
   }
-  return { isNew, collection: isNew ? rewardCollection(s, itemById(c.itemId).collection) : null };
+  if (c.day && s.dayItem?.day === c.day) s.dayItem.done = true;
+  if (c.day) s.stats.dayItems++;
+  return { isNew, collection: isNew ? rewardCollection(s, itemById(c.itemId).collection) : null, weekly: tickWeekly(s, c.itemId) };
+}
+
+// ---------- item of the day and weekly set (7.2) ----------
+
+/** Brings today's item and set when they are due (`today` — the player's local day). */
+export function syncTodayState(s: GameState, today: string): void {
+  syncToday(s.dayItem, s.weekly, today);
+  if (s.restored >= DAY_ITEM_FROM && dayItemDue(s.dayItem, today)) s.dayItem = makeDayItem(today, Object.keys(s.album)) ?? s.dayItem;
+  if (s.restored >= WEEKLY_FROM && weeklyDue(s.weekly, today)) s.weekly = makeWeeklySet(weekOf(today), s.restored, s.decor.exclusive) ?? s.weekly;
+}
+
+/**
+ * Puts the item of the day on the stand; the current item is set aside and comes back after it. Not in the place of
+ * an item that introduces a layer: its number is fixed (`false` — after this one).
+ */
+export function startDayItem(s: GameState): boolean {
+  const d = s.dayItem;
+  if (!d || d.done || s.current?.done || s.current?.day || introItemAt(s.restored + 1)) return false;
+  if (s.current) s.aside = s.current;
+  s.current = { itemId: d.itemId, rarity: d.rarity, golden: false, n: s.restored + 1, done: false, day: d.day, layers: dayItemLayers(s.restored) };
+  return true;
+}
+
+/** The current item's definition with its own layers. */
+export const currentDef = (c: CurrentItem): ItemDef => (c.layers ? { ...itemById(c.itemId), layers: c.layers } : itemById(c.itemId));
+
+/** Every WEEKLY_EVERY-th item comes from the weekly set. */
+function weeklyItem(s: GameState, r: number): ItemDef | null {
+  const left = weeklyLeft(s.weekly);
+  if (!left.length || (s.restored + 1) % WEEKLY_EVERY !== 0) return null;
+  return itemById(left[Math.min(left.length - 1, Math.floor(r * left.length))]);
+}
+
+/** An item of the weekly set was restored; `reward` — it was the last one, the reward is credited. */
+export interface WeeklyTick {
+  have: number;
+  total: number;
+  reward: { theme: string; decor: string; isNew: boolean; shine: number } | null;
+}
+
+function tickWeekly(s: GameState, itemId: string): WeeklyTick | null {
+  const w = s.weekly;
+  if (!w || !weeklyLeft(w).includes(itemId)) return null;
+  w.have.push(itemId);
+  const tick: WeeklyTick = { have: w.have.length, total: w.items.length, reward: null };
+  if (w.have.length < w.items.length) return tick;
+  w.done = true;
+  s.stats.weeklyDone++;
+  const { decor } = weeklyTheme(w.theme);
+  const isNew = !s.decor.exclusive.includes(decor);
+  if (isNew) s.decor.exclusive.push(decor);
+  else earnShine(s, WEEKLY_REPEAT_SHINE, 'weekly');
+  tick.reward = { theme: w.theme, decor, isNew, shine: isNew ? 0 : WEEKLY_REPEAT_SHINE };
+  return tick;
 }
 
 export interface CollectionReward {
@@ -319,7 +398,7 @@ export function setPolish(s: GameState, share: number): void {
 export function currentShine(s: GameState): number {
   const c = s.current;
   if (!c || !c.done) return 0;
-  return itemShine(c.rarity, { isNew: c.newCard, golden: c.golden, polish: c.polish });
+  return itemShine(c.rarity, { isNew: c.newCard, golden: c.golden, polish: c.polish }) * (c.day ? DAY_ITEM_SHINE_MUL : 1);
 }
 
 /** Sells the finished current item: its price in coins and its shine (currentShine). Returns the coins. */
@@ -333,7 +412,7 @@ export function sellCurrent(s: GameState): number {
   return price;
 }
 
-export type ShineSource = 'items' | 'collections' | 'display' | 'orders' | 'reputation' | 'daily';
+export type ShineSource = 'items' | 'collections' | 'display' | 'orders' | 'reputation' | 'daily' | 'weekly';
 
 export function earnShine(s: GameState, amount: number, src: ShineSource) {
   if (!(amount > 0)) return;
@@ -345,6 +424,7 @@ export function earnShine(s: GameState, amount: number, src: ShineSource) {
   if (src === 'orders') s.stats.shineFromOrders += amount;
   if (src === 'reputation') s.stats.shineFromReputation += amount;
   if (src === 'daily') s.stats.shineFromDaily += amount;
+  if (src === 'weekly') s.stats.shineFromWeekly += amount;
 }
 
 /** Pays `amount` of shine (the shop, stage 6). False if there is not enough — nothing changes then. */
@@ -495,7 +575,7 @@ export function furnitureCostFor(s: GameState, id: string, tier: number): Furnit
 // ---------- decor (6.4) ----------
 
 export const decorPlaced = (s: GameState, hall: HallId, slot: number): string | null => s.decor.placed[decorSlotKey(hall, slot)] ?? null;
-export const decorOwned = (s: GameState, hall: HallId, slot: number, variant: string) => s.decor.owned.includes(decorOwnKey(hall, slot, variant));
+export const decorOwned = (s: GameState, hall: HallId, slot: number, variant: string) => s.decor.owned.includes(decorOwnKey(hall, slot, variant)) || (s.decor.exclusive.includes(variant) && exclusiveVariants(slot).includes(variant));
 
 export type DecorResult =
   | { ok: true; bought: DecorCost | null }
@@ -514,11 +594,12 @@ export function placeDecor(s: GameState, hall: HallId, slot: number, variant: st
     return { ok: true, bought: null };
   }
   const index = decorVariants(slot).indexOf(variant);
-  if (index < 0) return { ok: false, reason: 'unknown' };
+  if (index < 0 && !exclusiveVariants(slot).includes(variant)) return { ok: false, reason: 'unknown' };
   if (decorOwned(s, hall, slot, variant)) {
     s.decor.placed[key] = variant;
     return { ok: true, bought: null };
   }
+  if (index < 0) return { ok: false, reason: 'locked' }; // a weekly set gives it, it is not sold
   const cost = decorPrice(hall, index);
   if (cost.currency === 'shine') {
     if (!spendShine(s, cost.amount)) return { ok: false, reason: 'shine', cost };

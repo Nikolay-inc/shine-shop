@@ -46,7 +46,7 @@ describe('save v1 → v2 migration (real v1 saves)', () => {
       for (const k of ['helpers', 'helperProgress'] as const) expect(s[k], k).toEqual({ bath: 0, blaster: 0, ...(s1[k] as object) });
       expect(s.toolLevels).toEqual({});
       // stats: every v1 counter kept; counters added later start at 0
-      expect(s.stats).toEqual({ ...(s1.stats as object), polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0, ordersDone: 0, coinsFromOrders: 0, shineFromOrders: 0, shineFromReputation: 0, decorBought: 0, coinsFromDaily: 0, shineFromDaily: 0 });
+      expect(s.stats).toEqual({ ...(s1.stats as object), polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0, ordersDone: 0, coinsFromOrders: 0, shineFromOrders: 0, shineFromReputation: 0, decorBought: 0, coinsFromDaily: 0, shineFromDaily: 0, dayItems: 0, weeklyDone: 0, shineFromWeekly: 0 });
       expect(s.collections).toEqual([]);
       // moved to the profile, not left behind in the state
       expect('coins' in s).toBe(false);

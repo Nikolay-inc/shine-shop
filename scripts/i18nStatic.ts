@@ -4,7 +4,7 @@
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { COLLECTIONS, DECOR_KINDS, DECOR_VARIANTS, HELPERS, ITEMS, LAYERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, introKey, needsIntro } from '../src/core';
+import { COLLECTIONS, DECOR_KINDS, DECOR_VARIANTS, HELPERS, ITEMS, LAYERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, WEEKLY_THEMES, introKey, needsIntro } from '../src/core';
 import { CUSTOMERS, ORDER_LOOKS } from '../src/core/orders';
 import { LANGS, matchBrace, parseForms, table } from '../src/i18n';
 
@@ -66,6 +66,7 @@ export function dataKeys(): string[] {
     ...ORDER_LOOKS.map((x) => `look.${x}`),
     // decor (6.4): every kind (drawer tabs) and every variant
     ...DECOR_KINDS.map((k) => `decor.kind.${k}`),
+    ...WEEKLY_THEMES.flatMap((w) => [`weekly.${w.id}`, `decor.${w.decor}`]),
     ...DECOR_KINDS.flatMap((k) => DECOR_VARIANTS[k].map((v) => `decor.${v}`)),
   ];
 }

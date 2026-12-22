@@ -3,7 +3,7 @@
 // npm run sim -- --check — exit 1 if a pacing target fails: a purchase every 1–3 min in the first 15 min,
 //                          a new album card at least every 4 min in the first hour (4.3)
 import {
-  HELPERS, ITEMS, SIM_PLAYER, TOOLS, buyCheapest, buyFurniture, claimModelDaily, helperIncome, createState, introErrors, introSequenceErrors, playItem, totalHelperRate,
+  HELPERS, ITEMS, SIM_PLAYER, TOOLS, buyCheapest, buyFurniture, claimModelDaily, modelToday, helperIncome, createState, introErrors, introSequenceErrors, playItem, totalHelperRate,
   type Upgrade,
 } from '../src/core';
 import { hasKey, tk } from '../src/i18n';
@@ -50,6 +50,7 @@ export function simulate(seed: number, duration = DURATION) {
   const timeline: { t: number; items: number; cards: number; purchases: number; earned: number; rate: number }[] = [];
   while (t < duration) {
     // helpers work while the player cleans and polishes; the average player polishes every other item from #50
+    modelToday(s, 0);
     const r = playItem(s, SIM_PLAYER);
     sequence.push(r.itemId);
     if (r.golden) golden++;

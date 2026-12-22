@@ -300,6 +300,42 @@ export const DAILY_SKIN_SHINE = 30;
 export const DAILY_FROM = 5;
 export const BOOST_MUL = 2;
 
+// ---------------------------------------------------------------------------
+// Item of the day and the weekly set (7.2)
+
+/** Items restored before the item of the day opens. */
+export const DAY_ITEM_FROM = 50;
+export const DAY_ITEM_SHINE_MUL = 3;
+/** Its rarity is «rare» at least; this share of days it is «epic». */
+export const DAY_ITEM_EPIC = 0.3;
+/** How dirty it is: every layer the player has met, as heavy as any item has it. */
+export const DAY_ITEM_LAYERS: Required<ItemLayers> = { dust: 2, rust: 0.6, web: 0.25, sticker: 3, crack: 3 };
+
+/** Items restored before the first weekly set (then two themes have enough open items). */
+export const WEEKLY_FROM = 40;
+export const WEEKLY_ITEMS = 6;
+/** Every N-th item comes from the set (the rest only by chance): a set takes the weak player about 3 days. */
+export const WEEKLY_EVERY = 8;
+/** The reward of a set whose decor the player already has. */
+export const WEEKLY_REPEAT_SHINE = 40;
+
+/** A weekly theme: its items (by look or collection) and the shop decor that only it gives. Names — i18n `weekly.<id>`. */
+export interface WeeklyTheme {
+  id: string;
+  look?: ItemDef['look'];
+  collection?: CollectionId;
+  decor: string;
+  kind: 'flower' | 'painting' | 'sign' | 'rug' | 'garland';
+}
+export const WEEKLY_THEMES: readonly WeeklyTheme[] = [
+  { id: 'tea', collection: 'tea', decor: 'tearoom', kind: 'painting' },
+  { id: 'brass', look: 'brass', decor: 'gilded', kind: 'sign' },
+  { id: 'iron', look: 'iron', decor: 'keys', kind: 'garland' },
+  { id: 'sea', collection: 'sea', decor: 'windrose', kind: 'rug' },
+  { id: 'clocks', collection: 'clocks', decor: 'moon', kind: 'painting' },
+  { id: 'home', collection: 'living', decor: 'sakura', kind: 'flower' },
+];
+
 export interface HelperDef {
   id: string;
   unlockCost: number;

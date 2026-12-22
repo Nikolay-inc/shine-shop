@@ -221,6 +221,10 @@ async function openSheet(page: Page, sheet: string) {
 }
 
 async function openTab(page: Page, tab: string) {
+  // a window still closing (a loaded machine) would take the tap instead of the tab: wait it out, say what stays open
+  await page.waitForFunction(() => document.querySelector('#modal')!.classList.contains('hidden'), { timeout: 5000 * T }).catch(async () => {
+    throw new Error(`the ${tab} tab is under a window: ${await page.$eval('#modal', (m) => `${m.firstElementChild?.className}: ${m.textContent?.trim().slice(0, 80)}`)}`);
+  });
   await page.click(`[data-tab="${tab}"]`);
   await sleep(300);
 }
@@ -283,7 +287,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   const out: string[] = [];
   const page = await browser.newPage();
   page.setDefaultTimeout(30_000 * T);
-  page.on('pageerror', (e) => out.push(`[${lang}] page error: ${e.message}`));
+  page.on('pageerror', (e) => errors.push(`[${lang}] page error: ${e.message}`)); // kept even if a later step throws
   page.on('console', (m) => m.type() === 'error' && out.push(`[${lang}] console: ${m.text()}`));
   await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: T > 1 ? 1 : 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
   await page.evaluateOnNewDocument(() => localStorage.clear());
@@ -456,7 +460,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
       s.restored = 70;
       s.economy.coins = 0;
       s.economy.shine = 0;
-      s.decor = { owned: ['attic:0:ficus', 'attic:4:landscape'], placed: { 'attic:0': 'ficus' } };
+      s.decor = { owned: ['attic:0:ficus', 'attic:4:landscape'], placed: { 'attic:0': 'ficus' }, exclusive: [] };
     });
     await openTab(page, 'workshop');
     await openTab(page, 'store');
@@ -479,7 +483,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     s.furniture = {};
     s.display = [];
     s.orders.slots = [];
-    s.decor = { owned: [], placed: {} };
+    s.decor = { owned: [], placed: {}, exclusive: [] };
     s.restored = 12;
   });
   // 4.2: every album tab (collection names, the reward line), the 3D view of a card, the collection reward window
@@ -567,6 +571,52 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     Object.assign(g.state, { restored: k.restored, daily: k.daily, helpers: k.helpers, boost: 0 });
     g.ui.refresh();
   });
+  // item of the day and weekly set (7.2): the bubble with each content, the window (waiting / next / done), the set's window, the drawer
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    (window as any).__keep = { restored: g.state.restored, dayItem: g.state.dayItem, weekly: g.state.weekly, exclusive: g.state.decor.exclusive };
+    g.state.restored = Math.max(g.state.restored, 300);
+    g.debugToday('mantelclock', 'epic', 'brass', 0);
+  });
+  await sleep(700);
+  out.push(...(await audit(page, `${lang} hud (item of the day)`)));
+  for (const theme of await page.evaluate(() => (window as any).__shine.debugThemes() as string[])) {
+    await page.evaluate((theme) => {
+      const g = (window as any).__shine;
+      g.debugToday('mantelclock', 'epic', theme, 3);
+      void g.ui.showToday(theme === 'tea');
+    }, theme);
+    await page.waitForSelector('.modal-card.today', { visible: true });
+    await sleep(900);
+    out.push(...(await audit(page, `${lang} today ${theme}`)));
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    await page.evaluate((theme) => {
+      const g = (window as any).__shine;
+      void g.ui.showWeeklyDone({ theme, decor: g.debugThemeDecor(theme), isNew: theme !== 'tea', shine: 40 });
+    }, theme);
+    await page.waitForSelector('#weekly-ok', { visible: true });
+    await sleep(300);
+    out.push(...(await audit(page, `${lang} weekly done ${theme}`)));
+    await page.click('#weekly-ok');
+    await sleep(300);
+  }
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.state.dayItem.done = true;
+    g.state.weekly.done = true;
+    void g.ui.showToday(false);
+  });
+  await page.waitForSelector('.modal-card.today', { visible: true });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} today done`)));
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    const g = (window as any).__shine, k = (window as any).__keep;
+    Object.assign(g.state, { restored: k.restored, dayItem: k.dayItem, weekly: k.weekly });
+    g.state.decor.exclusive = k.exclusive;
+  });
+  await sleep(700);
   // offline window
   // (5.3: items found and the capped time; the ×2 button switched on so its text is checked too)
   await page.evaluate(() => {

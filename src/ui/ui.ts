@@ -3,7 +3,7 @@
 import {
   COLLECTIONS, HELPERS, RARITIES, SKINS, itemById, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
   TOOL_MAX_LEVEL,
-  FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, hallFurniture, hallOpen, hallProgress, tierOf, helperIncomeNow, BOOST_MUL, DAILY_REWARDS, dailyPrize, type DailyStatus,
+  FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, hallFurniture, hallOpen, hallProgress, tierOf, helperIncomeNow, BOOST_MUL, DAILY_REWARDS, dailyPrize, type DailyStatus, DAY_ITEM_SHINE_MUL, WEEKLY_REPEAT_SHINE, exclusiveVariants, weeklyTheme, WEEKLY_THEMES, type WeeklyTick,
   DECOR_KINDS, HALL_DECOR, decorPrice, decorVariants, decorOwned, decorPlaced, furnitureCostFor, type DecorKind, type DecorResult, type HallId,
   ORDER_POLISH, REP_TIERS, repTier, REP_MAX_TIER, REP_TIER_SHINE, REP_UNLOCKS, ordersOpen, repProgress, reputationTier, type Order,
   DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
@@ -22,6 +22,10 @@ const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2
 export interface UiActions {
   /** The gift in the header: the daily reward (7.1). */
   openDaily(): void;
+  /** The bubble on the right: the item of the day and the weekly set (7.2). */
+  openToday(): void;
+  /** A weekly set's decor as a picture. */
+  exclusivePicture(kind: DecorKind, variant: string): string | null;
   /** Sound off (settings window; player profile, not progress). */
   isMuted(): boolean;
   /** The player tapped the place a tip pointed at (Р.4: the goal opens the shop, the bubble the helpers). */
@@ -43,6 +47,8 @@ export interface UiActions {
   silhouette(itemId: string): string | null;
   /** The album picture of an item (the "after" snapshot of its best specimen), or null; and its change counter. */
   thumb(itemId: string): string | null;
+  /** The snapshot, or a studio sprite of the model (null until rendered, then `itemPicReady`). */
+  itemPic(itemId: string): string | null;
   thumbsVersion(): number;
   /** Album card tapped: the restored item in a window, turning (4.2). */
   viewItem(itemId: string): void;
@@ -123,12 +129,15 @@ export class Ui {
         </header>
         <div id="hud-left" class="ws">
           <div id="goals"></div>
+          <div class="hud-row">
           <button id="helper-widget" aria-label="${t('hud.helpers')}">
             <span class="hw-face"><canvas width="128" height="96"></canvas><i class="hw-ring" id="hw-bar"></i></span>
             <span class="hw-boost hidden" id="hw-boost">×${BOOST_MUL}</span>
             <span class="hw-dot" aria-hidden="true"></span>
             <small id="hw-sub"></small>
           </button>
+          <button id="today-bubble" class="hidden" aria-label="${t('today.title')}"><span class="tb-face"></span><span class="tb-dot" aria-hidden="true"></span><small id="today-sub"></small></button>
+          </div>
         </div>
         <div id="streak" class="ws" aria-live="polite"></div>
         <div id="tip-hand" class="hidden" aria-hidden="true"><div class="hand">${ICONS.hand}</div><p class="tip-text"></p></div>
@@ -200,6 +209,7 @@ export class Ui {
     });
     $('#btn-settings', this.root).addEventListener('click', () => void this.showSettings());
     $('#btn-daily', this.root).addEventListener('click', () => this.a.openDaily());
+    $('#today-bubble', this.root).addEventListener('click', () => this.a.openToday());
     $('#polish-done', this.root).addEventListener('click', () => {
       const p = this.polishPick;
       this.polishPick = null;
@@ -380,12 +390,12 @@ export class Ui {
     if (Math.floor(s.economy.coins) !== Math.floor(this.coinsShown)) this.refreshLight();
   }
 
-  setItem(id: string, rarity: RarityId, golden: boolean, sizeCm?: number) {
+  setItem(id: string, rarity: RarityId, golden: boolean, sizeCm?: number, day = false) {
     $('#item-name', this.root).innerHTML = `${nm('item', id)}${sizeCm ? ` <small class="size">${t('hud.item_size', { cm: sizeCm })}</small>` : ''}`;
     // the rarity ribbon (Р.4: every rarity, the golden find in gold)
     const b = $('#item-badge', this.root);
     const r = rarityById(rarity);
-    b.textContent = golden ? t('hud.golden_find') : nm('rarity', r.id);
+    b.textContent = golden ? t('hud.golden_find') : day ? `${t('today.item')} · ${nm('rarity', r.id)}` : nm('rarity', r.id);
     b.className = `ribbon ${golden ? 'golden' : r.id === 'common' ? '' : r.id}`;
     $('#item-info', this.root).classList.toggle('golden', golden);
   }
@@ -434,6 +444,84 @@ export class Ui {
       buttons: [{ id: 'skin-wear', kind: 'primary', big: true, html: t('daily.wear') }],
     });
     return r === 'skin-wear';
+  }
+
+  // ---------- item of the day and weekly set (7.2) ----------
+
+  private todayKey = '';
+  /**
+   * The bubble on the right, across from the helper's: the item of the day while it waits, then the weekly set's
+   * count; gone when both are done. Rebuilt only when something changed.
+   */
+  updateToday(): boolean {
+    const s = this.getState();
+    const d = s.dayItem && !s.dayItem.done ? s.dayItem : null;
+    const w = s.weekly && !s.weekly.done ? s.weekly : null;
+    const on = !!s.current?.day;
+    const pic = d ? this.a.itemPic(d.itemId) : w ? this.a.exclusivePicture(weeklyTheme(w.theme).kind, weeklyTheme(w.theme).decor) : null;
+    const key = `${d?.itemId}|${w?.theme}|${w?.have.length}|${on}|${pic?.length}`;
+    if (key === this.todayKey) return false;
+    this.todayKey = key;
+    const el = $('#today-bubble', this.root);
+    el.classList.toggle('hidden', !d && !w);
+    el.classList.toggle('waiting', !!d && !on);
+    $('.tb-face', el).innerHTML = pic ? `<img src="${pic}" alt="">` : ICONS.sparkle;
+    $('#today-sub', this.root).innerHTML = d ? `×${DAY_ITEM_SHINE_MUL}<span class="ico">${ICONS.shine}</span>` : w ? `${w.have.length}/${w.items.length}` : '';
+    el.setAttribute('aria-label', d ? t('today.item') : t('today.weekly'));
+    return true;
+  }
+
+  /** The window behind the bubble: the item of the day and the weekly set. True — «Почистить». */
+  async showToday(next: boolean): Promise<boolean> {
+    const s = this.getState();
+    const d = s.dayItem, w = s.weekly;
+    const pic = (id: string) => {
+      const p = this.a.itemPic(id);
+      return `<span class="today-img" data-pic="${id}">${p ? `<img src="${p}" alt="">` : ICONS.sparkle}</span>`;
+    };
+    const now = !!d && !d.done && !!s.current?.day;
+    const item = d
+      ? `<section class="card today-card${d.done ? ' done' : ''}"><h3>${t('today.item')}</h3><div class="today-row"><span class="today-pic r-${d.rarity}">${pic(d.itemId)}</span>
+        <div class="today-main"><span class="ribbon ${d.rarity}">${nm('rarity', d.rarity)}</span><b>${nm('item', d.itemId)}</b>
+        <small>${d.done ? t('today.item_done') : now ? t('today.item_now') : next ? t('today.item_next') : t('today.item_text', { mul: DAY_ITEM_SHINE_MUL })}</small></div></div></section>`
+      : '';
+    let set = '';
+    if (w) {
+      const theme = weeklyTheme(w.theme);
+      const owned = !w.done && s.decor.exclusive.includes(theme.decor);
+      const p = this.a.exclusivePicture(theme.kind, theme.decor);
+      const pics = w.items.map((id) => `<li class="${w.have.includes(id) ? 'got' : ''}" title="${nm('item', id)}">${pic(id)}${w.have.includes(id) ? `<i class="day-check">${ICONS.check}</i>` : ''}</li>`).join('');
+      set = `<section class="card today-card${w.done ? ' done' : ''}"><h3>${t('today.weekly')}: <span>${tk(`weekly.${w.theme}`)}</span></h3><ul class="today-set">${pics}</ul>
+        <div class="today-reward">${p ? `<img src="${p}" alt="">` : ''}<span>${w.done ? t('today.weekly_done') : owned ? t('today.reward_shine', { n: WEEKLY_REPEAT_SHINE }) : t('today.reward', { name: tk(`decor.${theme.decor}`) })}</span></div>
+        ${w.done ? '' : `<small>${t('today.weekly_text')}</small>`}</section>`;
+    }
+    const start = !!d && !d.done && !now && !next;
+    const r = await this.modal.open({
+      cls: 'today',
+      title: t('today.title'),
+      body: item + set,
+      buttons: [start ? { id: 'today-start', kind: 'primary', big: true, html: t('today.start') } : { id: 'today-ok', kind: 'primary', big: true, html: t('common.close') }],
+    });
+    return r === 'today-start';
+  }
+
+  /** A studio sprite is ready: the bubble and the open window show it. */
+  itemPicReady(id: string) {
+    this.root.querySelectorAll<HTMLElement>(`.today-img[data-pic="${id}"]`).forEach((e) => (e.innerHTML = `<img src="${this.a.itemPic(id)}" alt="">`));
+    this.updateToday();
+  }
+
+  /** The weekly set is complete. */
+  async showWeeklyDone(r: NonNullable<WeeklyTick['reward']>): Promise<void> {
+    const pic = this.a.exclusivePicture(weeklyTheme(r.theme).kind, r.decor);
+    const theme = tk(`weekly.${r.theme}`);
+    await this.modal.open({
+      cls: 'collection-done weekly-done',
+      image: `<div class="finish-fx" aria-hidden="true"><div class="rays"></div></div><span class="col-done-ico">${r.isNew && pic ? `<img src="${pic}" alt="">` : spriteImg('gem')}</span>`,
+      title: t('today.set_title'),
+      text: r.isNew ? t('today.set_decor', { theme, name: tk(`decor.${r.decor}`) }) : t('today.set_shine', { theme, n: r.shine }),
+      buttons: [{ id: 'weekly-ok', kind: 'primary', big: true, html: t('collection_done.ok') }],
+    });
   }
 
   /** Settings (Р.4, the gear in the header): sound on / off. */
@@ -766,7 +854,7 @@ export class Ui {
    */
   async showFinish(opts: {
     before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; shine: number; isNew: boolean;
-    display?: boolean; order?: boolean; polish?: { pct: number; first: boolean };
+    display?: boolean; order?: boolean; day?: boolean; polish?: { pct: number; first: boolean };
   }): Promise<'sell' | 'display' | 'order' | 'polish'> {
     const s = this.getState();
     const r = rarityById(opts.rarity);
@@ -782,6 +870,7 @@ export class Ui {
     const chips = [
       `<span class="chip-r"><span class="ico">${ICONS.coin}</span>+${fmt(opts.price)}</span>`,
       `<span class="chip-r finish-shine"><span class="ico">${ICONS.shine}</span>+${fmt(opts.shine)}</span>`,
+      opts.day ? `<span class="chip-r day-chip">${t('today.chip')} · <span class="nobr">×${DAY_ITEM_SHINE_MUL}<span class="ico">${ICONS.shine}</span></span></span>` : '',
       opts.isNew ? `<span class="chip-r new-card">${ICONS.album}${t('finish.new_chip', { n: prog.have, total: prog.total })}</span>` : '',
     ].join('');
     const res = await this.modal.open({
@@ -892,6 +981,7 @@ export class Ui {
     if (decorOwned(s, hall, d.slot, variant) || d.preview === variant) {
       const res = this.a.decorPlace(hall, d.slot, variant);
       if (res.ok) d.preview = null;
+      else if (!res.ok && res.reason === 'locked') this.toast(t('decor.weekly_toast', { name: tk(`decor.${variant}`), theme: tk(`weekly.${WEEKLY_THEMES.find((w) => w.decor === variant)!.id}`) }));
       else if (res.cost) this.toast(t('furn.short', { amount: amount(res.cost.currency === 'shine' ? 'shine' : 'coin', res.cost.amount) }));
     } else {
       d.preview = variant;
@@ -924,6 +1014,15 @@ export class Ui {
         const status = state === 'placed' ? `✓ ${t('decor.placed')}` : state === 'owned' ? `✓ ${t('decor.owned')}` : amount(cost.currency === 'shine' ? 'shine' : 'coin', cost.amount);
         return new DecorTile({ variant: v, pic: this.a.decorPicture(d.slot, v), name: tk(`decor.${v}`), state, status, selected: d.preview === v || (!d.preview && placed === v), afford }).html();
       })
+      .concat(
+        // decor of the weekly sets (7.2): not sold, can be tried on
+        exclusiveVariants(d.slot).map((v) => {
+          const owned = decorOwned(s, hall, d.slot, v);
+          const state = placed === v ? 'placed' : owned ? 'owned' : 'locked';
+          const status = state === 'placed' ? `✓ ${t('decor.placed')}` : state === 'owned' ? `✓ ${t('decor.owned')}` : t('decor.weekly');
+          return new DecorTile({ variant: v, pic: this.a.decorPicture(d.slot, v), name: tk(`decor.${v}`), state, status, selected: d.preview === v || (!d.preview && placed === v) }).html();
+        }),
+      )
       .join('');
   }
 

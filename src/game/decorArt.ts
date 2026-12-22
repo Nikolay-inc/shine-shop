@@ -129,6 +129,25 @@ function plant(kind: string): THREE.Group {
       fl.lookAt(fl.position.clone().add(new THREE.Vector3(0.2, 0, 1)));
       g.add(fl);
     }
+  } else if (kind === 'sakura') {
+    // the weekly reward: a small cherry tree in blossom
+    g.add(pot(0x24324f));
+    const trunk = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.12, 0), new THREE.Vector3(0.035, 0.22, 0), new THREE.Vector3(-0.015, 0.32, 0.01), new THREE.Vector3(0.02, 0.42, 0)]);
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(trunk, 16, 0.011, 7), barkM));
+    const petal = new THREE.MeshPhysicalMaterial({ color: 0xffb7cf, roughness: 0.5, sheen: 1, sheenColor: 0xffffff, side: THREE.DoubleSide });
+    const petal2 = new THREE.MeshPhysicalMaterial({ color: 0xffe3ec, roughness: 0.5, side: THREE.DoubleSide });
+    const geo = new THREE.IcosahedronGeometry(0.016, 0);
+    for (const [cx, cy, cz, r] of [[0.02, 0.46, 0, 0.1], [-0.09, 0.38, 0.02, 0.07], [0.11, 0.37, -0.01, 0.075]]) {
+      const branch = new THREE.LineCurve3(new THREE.Vector3(0.005, 0.3, 0), new THREE.Vector3(cx, cy, cz));
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(branch, 4, 0.006, 6), barkM));
+      for (let i = 0; i < 60; i++) {
+        const v = new THREE.Vector3(R() - 0.5, (R() - 0.5) * 0.75, R() - 0.5).normalize().multiplyScalar(r * (0.6 + R() * 0.45));
+        const f = new THREE.Mesh(geo, i % 3 ? petal : petal2);
+        f.position.set(cx + v.x, cy + v.y * 0.8, cz + v.z);
+        f.rotation.set(R() * 3, R() * 3, 0);
+        g.add(f);
+      }
+    }
   } else {
     // lemon tree
     g.add(pot(0x1f6a51));
@@ -238,6 +257,82 @@ const PAINT: Record<string, (c: CanvasRenderingContext2D, w: number, h: number) 
     c.lineTo(w * 0.58, h * 0.56);
     c.fill();
   },
+  // the weekly sets' rewards (7.2): a tea table by the window, a clock-faced moon over the roofs
+  tearoom(c, w, h) {
+    c.fillStyle = '#2f6a5a';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#ffe2a0';
+    c.fillRect(w * 0.6, h * 0.1, w * 0.3, h * 0.42);
+    c.fillStyle = '#2f6a5a';
+    c.fillRect(w * 0.74, h * 0.1, w * 0.02, h * 0.42);
+    c.fillRect(w * 0.6, h * 0.29, w * 0.3, h * 0.02);
+    c.fillStyle = '#f3ead2';
+    c.fillRect(0, h * 0.74, w, h * 0.26);
+    c.fillStyle = '#c8402a';
+    for (let x = 0; x < w; x += w / 8) c.fillRect(x, h * 0.86, w / 16, h * 0.14);
+    c.fillStyle = '#3f86b0';
+    c.beginPath();
+    c.ellipse(w * 0.34, h * 0.58, w * 0.14, h * 0.17, 0, 0, Math.PI * 2);
+    c.fill();
+    c.fillRect(w * 0.31, h * 0.35, w * 0.06, h * 0.08);
+    c.strokeStyle = '#3f86b0';
+    c.lineWidth = h * 0.045;
+    c.beginPath();
+    c.arc(w * 0.19, h * 0.57, h * 0.09, Math.PI * 0.5, Math.PI * 1.5);
+    c.moveTo(w * 0.46, h * 0.62);
+    c.lineTo(w * 0.55, h * 0.45);
+    c.stroke();
+    c.fillStyle = '#fff8e6';
+    c.beginPath();
+    c.arc(w * 0.7, h * 0.66, h * 0.11, 0, Math.PI);
+    c.fill();
+    c.strokeStyle = 'rgba(255,255,255,0.7)';
+    c.lineWidth = 3;
+    for (const x of [0.67, 0.72]) {
+      c.beginPath();
+      for (let y = 0; y <= 20; y++) c.lineTo(w * x + Math.sin(y / 3) * 3, h * (0.62 - y * 0.008));
+      c.stroke();
+    }
+  },
+  moon(c, w, h) {
+    const sky = c.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#141c46');
+    sky.addColorStop(1, '#4a4f9c');
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = '#fff8e6';
+    for (let i = 0; i < 26; i++) c.fillRect((i * 97) % w, (i * 53) % (h * 0.7), 2, 2);
+    const x = w * 0.5, y = h * 0.42, r = h * 0.28;
+    c.fillStyle = '#ffe7a8';
+    c.beginPath();
+    c.arc(x, y, r, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = '#6a4a1a';
+    c.lineWidth = 4;
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6;
+      c.beginPath();
+      c.moveTo(x + Math.cos(a) * r * 0.82, y + Math.sin(a) * r * 0.82);
+      c.lineTo(x + Math.cos(a) * r * 0.93, y + Math.sin(a) * r * 0.93);
+      c.stroke();
+    }
+    c.lineWidth = 5;
+    c.beginPath();
+    c.moveTo(x, y - r * 0.6);
+    c.lineTo(x, y);
+    c.lineTo(x + r * 0.4, y + r * 0.2);
+    c.stroke();
+    c.fillStyle = '#0d1230';
+    for (let i = 0; i < 6; i++) {
+      const bx = (i * w) / 6, bh = h * (0.14 + ((i * 37) % 11) / 90);
+      c.fillRect(bx, h - bh, w / 6, bh);
+      c.beginPath();
+      c.moveTo(bx - 4, h - bh);
+      c.lineTo(bx + w / 12, h - bh - h * 0.09);
+      c.lineTo(bx + w / 6 + 4, h - bh);
+      c.fill();
+    }
+  },
   portrait(c, w, h) {
     const bg = c.createRadialGradient(w / 2, h * 0.4, 4, w / 2, h * 0.5, h * 0.7);
     bg.addColorStop(0, '#4a5a3a');
@@ -293,6 +388,7 @@ function sign(id: string): THREE.Group {
     board: { bg: '#5a3a24', fg: '#f6d27a', edge: brassDark, font: 'bold italic' },
     brass: { bg: '#d9a441', fg: '#3a2410', edge: brass, font: 'bold' },
     enamel: { bg: '#1f4f86', fg: '#fff8e6', edge: lacquer, font: 'bold' },
+    gilded: { bg: '#0f3a2c', fg: '#ffd97a', edge: brass, font: 'bold italic' },
   }[id] ?? { bg: '#5a3a24', fg: '#f6d27a', edge: brassDark, font: 'bold' };
   const tex = canvasTex(512, 148, (c) => {
     c.fillStyle = look.bg;
@@ -313,6 +409,19 @@ function sign(id: string): THREE.Group {
   board.position.y = SIGN_Y;
   board.castShadow = true;
   g.add(board);
+  if (id === 'gilded') {
+    // the weekly reward: a brass sun with a mint gem on top of the board
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.05), new THREE.MeshPhysicalMaterial({ color: 0x7df0c4, roughness: 0.15, clearcoat: 1, emissive: 0x178a60, emissiveIntensity: 0.5 }));
+    gem.position.set(0, SIGN_Y + h / 2 + 0.07, 0.01);
+    g.add(gem);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 6) * Math.PI;
+      const ray = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.09, 8), brass);
+      ray.position.set(Math.cos(a) * 0.11, SIGN_Y + h / 2 + 0.02 + Math.sin(a) * 0.12, 0);
+      ray.rotation.z = a - Math.PI / 2;
+      g.add(ray);
+    }
+  }
   for (const x of [-w / 2 + 0.06, w / 2 - 0.06]) {
     const post = cyl(0.012, 0.012, SIGN_Y + h / 2, brass);
     post.position.set(x, (SIGN_Y + h / 2) / 2, -0.025);
@@ -337,6 +446,7 @@ function rugTex(id: string): THREE.CanvasTexture {
       round: ['#2f6a8a', '#f3ead2', '#e0ac4a', '#1a3a5a'],
       persian: ['#7a1f24', '#1f2f5a', '#e0ac4a', '#f3ead2'],
       runner: ['#1f4d3a', '#e0ac4a', '#8a2f28', '#f3ead2'],
+      windrose: ['#143a5a', '#e0ac4a', '#e0ac4a', '#f3ead2'],
     }[id] ?? ['#8a2f28', '#e0ac4a', '#1f4d3a', '#f3ead2'];
     c.fillStyle = pal[0];
     c.fillRect(0, 0, W, H);
@@ -347,7 +457,20 @@ function rugTex(id: string): THREE.CanvasTexture {
     c.lineWidth = 3;
     c.strokeRect(22, 22, W - 44, H - 44);
     c.fillStyle = pal[1];
-    if (id === 'kilim' || id === 'runner') {
+    if (id === 'windrose') {
+      // a compass rose: 8 split rays, long ones to the four winds
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4, len = i % 2 ? 40 : 66;
+        for (const s of [-1, 1]) {
+          c.fillStyle = s < 0 ? pal[1] : pal[3];
+          c.beginPath();
+          c.moveTo(W / 2, H / 2);
+          c.lineTo(W / 2 + Math.cos(a) * len, H / 2 + Math.sin(a) * len);
+          c.lineTo(W / 2 + Math.cos(a + (s * Math.PI) / 8) * 17, H / 2 + Math.sin(a + (s * Math.PI) / 8) * 17);
+          c.fill();
+        }
+      }
+    } else if (id === 'kilim' || id === 'runner') {
       for (let x = 40; x < W - 30; x += 36) {
         c.beginPath();
         c.moveTo(x, H / 2 - 30);
@@ -425,6 +548,30 @@ function garland(id: string, span = GARLAND_SPAN): THREE.Group {
       f.position.copy(p);
       f.position.z += 0.005;
       g.add(f);
+    } else if (id === 'keys') {
+      // the weekly reward: old keys and gears by turns
+      const m = i % 2 ? brass : brassDark;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(i % 2 ? 0.024 : 0.03, i % 2 ? 0.006 : 0.009, 8, 24), m);
+      ring.position.copy(p).add(new THREE.Vector3(0, -0.035, 0));
+      g.add(ring);
+      if (i % 2) {
+        const stem = new THREE.Mesh(new THREE.BoxGeometry(0.009, 0.075, 0.009), m);
+        stem.position.copy(p).add(new THREE.Vector3(0, -0.095, 0));
+        g.add(stem);
+        for (const [dy, len] of [[-0.125, 0.026], [-0.105, 0.018]]) {
+          const tooth = new THREE.Mesh(new THREE.BoxGeometry(len, 0.009, 0.009), m);
+          tooth.position.copy(p).add(new THREE.Vector3(len / 2, dy, 0));
+          g.add(tooth);
+        }
+      } else {
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4;
+          const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.013, 0.012), m);
+          tooth.position.copy(p).add(new THREE.Vector3(Math.cos(a) * 0.042, -0.035 + Math.sin(a) * 0.042, 0));
+          tooth.rotation.z = a;
+          g.add(tooth);
+        }
+      }
     } else if (id === 'ivy') {
       const l = new THREE.Mesh(leaf, i % 3 ? leafM : leafM2);
       l.position.copy(p);

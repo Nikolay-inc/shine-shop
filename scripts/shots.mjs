@@ -736,7 +736,7 @@ async function checkDecor(page, tag, safe) {
     const s = window.__shine.state;
     const keep = JSON.parse(JSON.stringify({ restored: s.restored, decor: s.decor, coins: s.economy.coins, shine: s.economy.shine }));
     s.restored = Math.max(s.restored, 30);
-    s.decor = { owned: [], placed: {} };
+    s.decor = { owned: [], placed: {}, exclusive: [] };
     s.economy.coins = 10000;
     s.economy.shine = 100;
     return keep;
@@ -768,7 +768,7 @@ async function checkDecor(page, tag, safe) {
     };
   });
   if (!m.on || m.hallBar || m.tags) failures.push(`[${tag}] decor: the mode ${JSON.stringify({ on: m.on, bar: m.hallBar, tags: m.tags })}`);
-  if (m.slots.length !== 12 || m.kinds !== 5 || m.tiles.length !== 4 || m.tiles.some((x) => !x.img)) failures.push(`[${tag}] decor: ${m.slots.length} slots, ${m.kinds} kinds, tiles ${JSON.stringify(m.tiles)}`);
+  if (m.slots.length !== 12 || m.kinds !== 5 || m.tiles.length !== 5 || m.tiles.at(-1).v !== 'sakura' || m.tiles.some((x) => !x.img)) failures.push(`[${tag}] decor: ${m.slots.length} slots, ${m.kinds} kinds, tiles ${JSON.stringify(m.tiles)}`);
   for (const [i, s] of m.slots.entries())
     if (!s.hidden && (s.l < -2 || s.r > vp.width + 2 || s.t < m.barBottom - 24 || s.b > m.drawerTop + 24)) failures.push(`[${tag}] decor: slot ${i} off the room (${Math.round(s.l)},${Math.round(s.t)})`);
   // two markers never cover each other (a covered «+» sat on brass and could not be read or tapped)
@@ -785,7 +785,7 @@ async function checkDecor(page, tag, safe) {
     if (bad.length) failures.push(`[${tag}] decor: ${bad.join('; ')}`);
   }
   await shot(page, `${tag}-decor.png`);
-  // slot 0 is a plant: variants 0 coins, 1 shine; try on, then buy
+  // slot 0 is a plant: variants 0 coins, 1 shine, and the weekly set's sakura last (7.2); try on, then buy
   const [coinV, shineV] = m.tiles.map((x) => x.v);
   const tile = (v) => page.click(`.decor-tile[data-variant="${v}"]`);
   await page.click('.decor-slot[data-slot="0"]');
@@ -1213,6 +1213,8 @@ async function checkPolish(page, tag) {
   }
   if (T === 1) await rub(5000);
   else await page.evaluate(() => window.__shine.debugPolishAll());
+  // the share is counted by the game's frame: in software GL 400 ms may hold none
+  await page.waitForFunction(() => (window.__shine.debugInfo().polish?.share ?? 1) > 0.5, { polling: 50, timeout: 5000 * T }).catch(() => {});
   await sleep(400);
   const mid = await page.evaluate(() => ({ share: window.__shine.debugInfo().polish?.share ?? 1, done: document.querySelector('#polish-done')?.textContent ?? '', bar: document.querySelector('#progress-text')?.textContent ?? '' }));
   if (!(mid.share > 0.5)) failures.push(`${label}: the shine is ${(mid.share * 100) | 0}% after rubbing all around`);
@@ -1272,7 +1274,9 @@ async function checkLayerIntros(page, tag) {
     let d = await info(page);
     if (d.item !== item) failures.push(`${label}: item ${d.item}, expected ${item}`);
     if (d.teach?.id !== id) failures.push(`${label}: not teaching ${id} (${JSON.stringify(d.teach)})`);
-    if (!(d.pulse > 0.02) && (d.teach?.t ?? 9) < 1.9) failures.push(`${label}: the new layer does not pulse (${d.pulse})`);
+    // the pulse lasts 2 s of the game's own time: wait for it, a loaded machine draws few frames in 400 ms
+    const pulsed = await page.waitForFunction(() => { const i = window.__shine.debugInfo(); return i.pulse > 0.02 ? 'yes' : !i.teach || i.teach.t > 1.9 ? 'late' : false; }, { polling: 30, timeout: 15000 * T }).then((h) => h.jsonValue(), () => 'no');
+    if (pulsed === 'no' || (pulsed === 'late' && d.teach?.t < 0.8 && !(d.pulse > 0.02))) failures.push(`${label}: the new layer does not pulse (${pulsed}, ${d.pulse} at ${d.teach?.t})`);
     if (id === 'sticker' && !d.stickers) failures.push(`${label}: no sticker was placed`);
     try {
       await page.waitForFunction((g) => window.__shine.debugInfo().hint?.gesture === g, { timeout: 10000 * T }, gesture);
@@ -1859,7 +1863,11 @@ async function checkWidgetOverlap(page) {
     const tips = window.__shine.data.profile.tipsSeen;
     window.__tipsBackup = [...tips];
     tips.push(...window.__shine.introIds().map((id) => `intro:${id}`));
+    window.__todayBackup = { restored: window.__shine.state.restored, dayItem: window.__shine.state.dayItem, weekly: window.__shine.state.weekly };
+    window.__shine.state.restored = Math.max(window.__shine.state.restored, 60);
+    window.__shine.debugToday('teacup', 'rare', 'tea', 0);
   });
+  if (await page.evaluate(() => document.querySelector('#today-bubble').classList.contains('hidden'))) failures.push('the item of the day bubble is not shown');
   for (const id of items) {
     const l = await page.evaluate(async (id) => {
       const g = window.__shine;
@@ -1867,12 +1875,15 @@ async function checkWidgetOverlap(page) {
       await g.loadCurrent();
       return g.debugLayout();
     }, id);
-    const a = l.item, w = l.widget;
-    if (a.left < w.right && a.right > w.left && a.top < w.bottom && a.bottom > w.top) hits.push(`${id} (item ${Math.round(a.left)},${Math.round(a.top)}–${Math.round(a.right)},${Math.round(a.bottom)} vs widget bottom ${Math.round(w.bottom)})`);
+    const a = l.item;
+    // the helper's bubble on the left and, since 7.2, the item of the day on the right
+    for (const [name, w] of [['widget', l.widget], ['today', l.today]])
+      if (a.left < w.right && a.right > w.left && a.top < w.bottom && a.bottom > w.top) hits.push(`${id} (item ${Math.round(a.left)},${Math.round(a.top)}–${Math.round(a.right)},${Math.round(a.bottom)} vs ${name} bottom ${Math.round(w.bottom)})`);
   }
   await page.evaluate(() => {
     const tips = window.__shine.data.profile.tipsSeen;
     tips.splice(0, tips.length, ...window.__tipsBackup);
+    Object.assign(window.__shine.state, window.__todayBackup);
   });
   if (hits.length) failures.push(`helper widget covers: ${hits.join('; ')}`);
   return items.length;
@@ -2176,6 +2187,156 @@ async function checkDaily(browser, vw, vh, tag, safe) {
   }
 }
 
+/**
+ * 7.2: the item of the day and the weekly set. The bubble opens the window, «Почистить» puts the item on the stand with
+ * every layer (the current one comes back after it), a half-cleaned item is finished first; the sale gives ×3 shine;
+ * the last item of the set opens its window once and its decor is free in «Украсить»; decor of other sets is locked.
+ */
+async function checkToday(browser, vw, vh, tag, safe) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(30_000 * T);
+  page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag} today] ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`[${tag} today] ${e.message}`));
+  const bad = (m) => failures.push(`[${tag} today] ${m}`);
+  const ready = () => page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+  const bubble = () => page.evaluate(() => { const e = document.querySelector('#today-bubble'); return { on: !e.classList.contains('hidden'), waiting: e.classList.contains('waiting'), text: e.querySelector('small').textContent.trim(), img: !!e.querySelector('img') }; });
+  const windowUp = () => page.waitForSelector('.modal-card.today', { visible: true });
+  /** The item on the stand is cleaned by code and sold. */
+  const cleanAndSell = async (look) => {
+    await page.evaluate(() => window.__shine.debugCleanAll());
+    await page.waitForSelector('#sell-btn', { visible: true });
+    await sleep(500);
+    if (look) await look();
+    await page.click('#sell-btn');
+  };
+  try {
+    await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    await page.evaluateOnNewDocument(() => localStorage.clear());
+    await page.goto(safe ? `${URL_}&safe=${SAFE.top},${SAFE.bottom}` : URL_, { waitUntil: 'load', timeout: 60_000 * T });
+    await ready();
+    await sleep(900);
+    if ((await bubble()).on) bad('a new player sees the bubble');
+    // № 62 is no intro and no «every 8th» item of the set
+    await page.evaluate(async () => {
+      const g = window.__shine;
+      g.data.profile.tipsSeen.push('hand', 'tip:goal', 'tip:helpers', 'tour:shop1', 'tour:shop', ...g.introIds().map((id) => `intro:${id}`));
+      g.state.freeRestore = false;
+      g.state.toolsOwned.push('putty');
+      for (const id of ['teacup', 'elephant', 'watch', 'goblet']) g.state.album[id] = { count: 1, best: 'common', golden: 0 };
+      await g.debugJump(61);
+      g.debugToday('teacup', 'epic', 'tea', 2);
+    });
+    const other = await page.evaluate(() => window.__shine.state.current.itemId);
+    await page.waitForFunction(() => document.querySelector('#today-bubble img'));
+    const b0 = await bubble();
+    if (!b0.on || !b0.waiting || !b0.text.includes('×3')) bad(`the bubble: ${JSON.stringify(b0)}`);
+    await page.click('#today-bubble');
+    await windowUp();
+    await page.waitForFunction(() => document.querySelectorAll('.modal-card.today .today-img img').length === 7);
+    await sleep(400);
+    const w = await page.evaluate(() => ({ got: document.querySelectorAll('.today-set .got').length, reward: document.querySelector('.today-reward')?.textContent, pic: !!document.querySelector('.today-reward img') }));
+    if (w.got !== 2 || !w.pic || !w.reward.includes('Чаепитие')) bad(`the window: ${JSON.stringify(w)}`);
+    await smallText(page, `${tag} today`);
+    if (safe) await checkSafeArea(page, `${tag} today`);
+    await shot(page, `${tag}-today.png`);
+    // half-cleaned: the current item is finished first
+    await page.evaluate(() => (window.__shine.cleaner.progress = 0.5));
+    await page.click('#today-start');
+    await sleep(300);
+    const half = await page.evaluate(() => { const g = window.__shine; g.cleaner.progress = 0; return { item: g.state.current.itemId, day: !!g.state.current.day, next: g.dayNext }; });
+    if (half.day || half.item !== other || !half.next) bad(`a half-cleaned item: ${JSON.stringify(half)}`);
+    await page.click('#today-bubble');
+    await windowUp();
+    await sleep(300);
+    if (await page.$('#today-start')) bad('«Почистить» is offered again though the item comes next');
+    await page.click('#today-ok');
+    await sleep(300);
+    // not started yet: it goes on the stand at once, the current one waits
+    await page.evaluate(() => (window.__shine.dayNext = false));
+    await page.click('#today-bubble');
+    await windowUp();
+    await sleep(300);
+    await page.click('#today-start');
+    await page.waitForFunction(() => window.__shine.state.current?.day && window.__shine.debugInfo().phase === 'clean');
+    await sleep(500);
+    const day = await page.evaluate(() => { const c = window.__shine.state.current; return { item: c.itemId, layers: Object.keys(c.layers).length, ribbon: document.querySelector('#item-badge').textContent, wide: document.querySelector('#item-badge').scrollWidth > document.querySelector('#item-badge').clientWidth }; });
+    if (day.item !== 'teacup' || day.layers !== 5 || !day.ribbon.includes('Предмет дня') || day.wide) bad(`on the stand: ${JSON.stringify(day)}`);
+    await shot(page, `${tag}-today-item.png`);
+    // the bubble changes on another tab: the item is framed as before (its zones were measured on the hidden HUD), and a
+    // new tool keeps the item's own layers
+    const frame = () => page.evaluate(() => { const g = window.__shine; return { band: Object.values(g.stage.band).map(Math.round).join(), bottom: Math.round(g.stage.itemRect({}).bottom), info: Math.round(document.querySelector('#item-info').getBoundingClientRect().top) }; });
+    const f0 = await frame();
+    await page.click('[data-tab="profile"]');
+    await page.evaluate(() => { const g = window.__shine; g.state.dayItem.done = true; g.ui.updateToday(); g.updateHudZones(); g.state.dayItem.done = false; });
+    await sleep(900);
+    await page.click('[data-tab="workshop"]');
+    await sleep(900);
+    const f1 = await frame();
+    if (f1.band !== f0.band || f1.bottom > f1.info + 4) bad(`framing after another tab: ${JSON.stringify(f0)} → ${JSON.stringify(f1)}`);
+    const own = await page.evaluate(() => { const g = window.__shine; g.syncCaches(); return Object.keys(g.curDef.layers).length; });
+    if (own !== 5) bad(`the item of the day lost its layers: ${own}`);
+    const shine0 = await page.evaluate(() => window.__shine.state.stats.shineFromItems);
+    await cleanAndSell(async () => {
+      if (!(await page.$('.day-chip'))) bad('no chip in the before/after window');
+      await smallText(page, `${tag} today finish`);
+      if (safe) await checkSafeArea(page, `${tag} today finish`);
+      await shot(page, `${tag}-today-finish.png`);
+    });
+    await page.waitForFunction((id) => window.__shine.state.current?.itemId === id && window.__shine.debugInfo().phase === 'clean', {}, other);
+    await sleep(900);
+    const after = await page.evaluate(() => { const g = window.__shine; return { shine: g.state.stats.shineFromItems, done: g.state.dayItem.done, log: g.log.count('day_item'), have: g.state.weekly.have.length, n: g.state.current.n, restored: g.state.restored }; });
+    // epic 4 × 3
+    if (after.shine - shine0 < 12 || !after.done || after.log !== 1 || after.n !== after.restored + 1) bad(`after the sale: ${JSON.stringify({ ...after, shine0 })}`);
+    const b1 = await bubble();
+    if (!b1.on || b1.waiting || !/^\d\/6$/.test(b1.text)) bad(`the bubble after the item of the day: ${JSON.stringify(b1)}`);
+    // the last item of the set
+    await page.evaluate(async () => {
+      const g = window.__shine;
+      g.debugToday('teacup', 'rare', 'tea', 5);
+      g.state.dayItem.done = true;
+      g.state.current = { itemId: g.state.weekly.items[5], rarity: 'common', golden: false, n: g.state.restored + 1, done: false, startedAt: Date.now() };
+      await g.loadCurrent();
+    });
+    await cleanAndSell();
+    await page.waitForSelector('#weekly-ok', { visible: true });
+    await sleep(500);
+    await smallText(page, `${tag} weekly done`);
+    if (safe) await checkSafeArea(page, `${tag} weekly done`);
+    await shot(page, `${tag}-weekly-done.png`);
+    await page.click('#weekly-ok');
+    await ready();
+    await sleep(900);
+    const set = await page.evaluate(() => { const g = window.__shine; return { own: g.state.decor.exclusive, done: g.state.weekly.done, log: g.log.count('weekly_done') }; });
+    if (set.own.join() !== 'tearoom' || !set.done || set.log !== 1 || (await bubble()).on) bad(`the set: ${JSON.stringify(set)}`);
+    // «Украсить»: the reward goes up for free, another set's decor is locked
+    await page.click('[data-tab="store"]');
+    await page.waitForSelector('#store-decor', { visible: true });
+    await sleep(1200 * T);
+    await page.click('#store-decor');
+    await sleep(1200 * T);
+    await page.click('.decor-slot[data-slot="4"]');
+    await sleep(300);
+    const tap = (v) => page.$eval(`.decor-tile[data-variant="${v}"]`, (e) => (e.scrollIntoView({ inline: 'center' }), e.click()));
+    const tiles = await page.$$eval('.decor-tile', (l) => l.map((e) => `${e.dataset.variant}:${e.className.replace('decor-tile', '').trim()}`));
+    if (tiles.length !== 6) bad(`the drawer: ${tiles.join(', ')}`);
+    await tap('moon');
+    await sleep(200);
+    await tap('moon');
+    await sleep(200);
+    await tap('tearoom');
+    await sleep(500);
+    await smallText(page, `${tag} weekly decor`);
+    await shot(page, `${tag}-weekly-decor.png`);
+    const placed = await page.evaluate(() => ({ at: window.__shine.state.decor.placed, own: window.__shine.state.decor.exclusive }));
+    if (Object.values(placed.at).join() !== 'tearoom' || placed.own.length !== 1) bad(`the reward in the hall: ${JSON.stringify(placed)}`);
+  } catch (e) {
+    await shot(page, `${tag}-today-error.png`).catch(() => {});
+    throw e;
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkV1Save(browser) {
   const v1 = readFileSync(new URL('../tests/fixtures/save-v1-helpers.json', import.meta.url), 'utf8');
   const want = JSON.parse(v1).state;
@@ -2446,12 +2607,14 @@ if (isMain) {
     if (on('screens')) {
       reports.screens = await run(browser, 375, 667, '375x667', false);
       step('375x667 screens done', true); await checkDaily(browser, 375, 667, '375x667', false);
-      step('daily reward checked', true);
+      step('daily reward checked', true); await checkToday(browser, 375, 667, '375x667', false);
+      step('item of the day checked', true);
     }
     if (on('wide')) {
       reports.wide = await run(browser, 430, 932, '430x932', false, true);
       step('430x932 done', true); await checkDaily(browser, 430, 932, '430x932', true);
-      step('daily reward checked'); await checkNoWebgl();
+      step('daily reward checked'); await checkToday(browser, 430, 932, '430x932', true);
+      step('item of the day checked'); await checkNoWebgl();
       step('no-webgl checked'); await checkV1Save(browser);
       step('v1 save checked'); await checkReducedMotion(browser);
       step('reduced motion checked', true);

@@ -5,7 +5,7 @@
 // Tier looks: 0 «В пыли» — grey-green, dull, cobwebbed; 1 — clean; 2 — extra parts (minTier 2) and more gloss;
 // 3 — gold trims and a glint.
 import * as THREE from 'three';
-import { DECOR_SLOTS, DISPLAY_PLACES_MAX, FURNITURE, HALLS, HALL_DECOR, decorSlotKey, displayPlaceInfo, hallOpen, tierOf, type DisplayItem, type HallId } from '../core';
+import { DECOR_SLOTS, DISPLAY_PLACES_MAX, FURNITURE, HALLS, HALL_DECOR, decorSlotKey, displayPlaceInfo, hallOpen, tierOf, type DecorKind, type DisplayItem, type HallId } from '../core';
 import { SIGN_Y, buildDecor, disposeDecor } from './decorArt';
 import { KEY_COLOR } from './stage';
 import { reducedMotion } from '../ui/motion';
@@ -886,12 +886,7 @@ export class ShopScene {
 
   /** A sprite of a decor variant (the «Украсить» tiles), as a data URL. */
   decorPicture(renderer: THREE.WebGLRenderer, env: THREE.Texture | null, slot: number, variant: string, size = 128): string {
-    const g = buildDecor(HALL_DECOR[slot], variant, true);
-    // rugs lie flat: tilt them towards the camera so the pattern shows
-    if (HALL_DECOR[slot] === 'rug') g.rotation.x = 0.9;
-    const url = studioShot(renderer, env, g, size);
-    disposeDecor(g);
-    return url;
+    return decorShot(renderer, env, HALL_DECOR[slot], variant, size);
   }
 
   // ---------- showcases (6.2) ----------
@@ -958,6 +953,16 @@ export class ShopScene {
       });
     return url;
   }
+}
+
+/** A decor variant's picture: the drawer's tile, the weekly set's reward (7.2). Needs no shop scene. */
+export function decorShot(renderer: THREE.WebGLRenderer, env: THREE.Texture | null, kind: DecorKind, variant: string, size = 128): string {
+  const g = buildDecor(kind, variant, true);
+  // rugs lie flat: tilt them towards the camera so the pattern shows
+  if (kind === 'rug') g.rotation.x = 0.9;
+  const url = studioShot(renderer, env, g, size);
+  disposeDecor(g);
+  return url;
 }
 
 /**

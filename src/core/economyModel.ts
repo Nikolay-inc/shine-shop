@@ -6,9 +6,9 @@
 import { HELPERS, ITEM_OVERHEAD_SECONDS, OFFLINE_WINDOW_SECONDS, POLISH_FROM, POLISH_SECONDS, POLISH_SIM_ITEMS, POLISH_SIM_SHARE, SPECIAL_TOOLS, TOOLS, TURN_SECONDS } from './config';
 import { FURNITURE, FURNITURE_MAX_TIER, hallOpen } from './shop';
 import { dayFromNum } from './calendar';
-import { canPolish, cleanSeconds, helperCost, itemById, specialAvailable, toolLevelCost } from './economy';
+import { canPolish, cleanSeconds, helperCost, specialAvailable, toolLevelCost } from './economy';
 import {
-  activeTool, claimDaily, type DailyPrize, buyHelper, buyTool, collectOffline, furnitureTier, furnitureCostFor, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
+  activeTool, currentDef, startDayItem, syncTodayState, claimDaily, type DailyPrize, buyHelper, buyTool, collectOffline, furnitureTier, furnitureCostFor, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
   type CollectionReward, type GameState,
 } from './state';
 
@@ -125,9 +125,9 @@ export interface ItemPlay {
 
 /** Puts the next item on the stand, cleans it, polishes it (from item 50, as the style says) and sells it. */
 export function playItem(s: GameState, style: PlayStyle): ItemPlay {
-  const cur = startNextItem(s);
+  const cur = s.current?.day && !s.current.done ? s.current : startNextItem(s);
   // cracks take time only once the putty brush is bought (before that they do not count)
-  const clean = (cleanSeconds(itemById(cur.itemId), activeTool(s), s.toolsOwned) + ITEM_OVERHEAD_SECONDS + TURN_SECONDS) * style.speed;
+  const clean = (cleanSeconds(currentDef(cur), activeTool(s), s.toolsOwned) + ITEM_OVERHEAD_SECONDS + TURN_SECONDS) * style.speed;
   workHelpers(s, clean);
   const { isNew, collection } = completeItem(s);
   let polishT = 0;
@@ -236,6 +236,11 @@ export function buyFurniture(s: GameState): FurnitureBuy[] {
 /** The daily reward (7.1) as soon as it is there; `day` — days since the start of the run. */
 export const claimModelDaily = (s: GameState, day: number): (DailyPrize & { step: number }) | null => claimDaily(s, dayFromNum(MODEL_DAY0 + day));
 const MODEL_DAY0 = 20_000;
+/** The item of the day as soon as it comes, the weekly set along the way (7.2). */
+export function modelToday(s: GameState, day: number): void {
+  syncTodayState(s, dayFromNum(MODEL_DAY0 + day));
+  startDayItem(s);
+}
 
 // ---------------------------------------------------------------------------
 // 14 days
@@ -326,6 +331,7 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
       daily(d, start);
       let t = 0;
       while (t < len) {
+        modelToday(s, d);
         const r = playItem(s, p);
         t += r.seconds;
         play += r.seconds;

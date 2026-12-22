@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  goals, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  goals, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
@@ -21,7 +21,7 @@ import { IntroPreview } from './introCard';
 import { ItemFactory } from './items';
 import { ThumbStore, thumbFrom } from './thumbs';
 import { ItemViewer } from './viewer';
-import { ShopScene, studioShot, type ShopAnchor } from './shopScene';
+import { ShopScene, decorShot, studioShot, type ShopAnchor } from './shopScene';
 import { setSignText } from './decorArt';
 import { Stage, startViewDir } from './stage';
 
@@ -265,11 +265,61 @@ export class Game {
     this.dailyT -= dt;
     if (this.dailyT > 0) return;
     this.dailyT = 0.5;
-    this.ui.setDaily(dailyOpen(this.state) && dailyReady(this.state, dayOf(Date.now())));
+    const today = dayOf(Date.now());
+    this.ui.setDaily(dailyOpen(this.state) && dailyReady(this.state, today));
+    syncTodayState(this.state, today);
+    if (this.ui.updateToday()) this.updateHudZones();
+  }
+
+  // ---------- item of the day and weekly set (7.2) ----------
+
+  /** «Почистить» was pressed with the current item half clean: the item of the day comes after it. */
+  private dayNext = false;
+
+  private async openToday() {
+    if (this.ui.modalOpen || this.sheetOpen) return;
+    if (!(await this.ui.showToday(this.dayNext))) return;
+    if (this.phase !== 'clean' || this.cleaner.progress > 0.15 || !startDayItem(this.state)) {
+      this.dayNext = true;
+      this.ui.toast(t('today.next_toast'));
+      return;
+    }
+    this.itemStarted();
+    this.save();
+    await this.loadCurrent();
+  }
+
+  /** What restoring the item gave for today and the week; the set's window before the next item. */
+  private async todayDone(weekly: WeeklyTick | null) {
+    if (!weekly) return;
+    const r = weekly.reward;
+    if (!r) {
+      this.ui.toast(t('today.tick', { name: tk(`weekly.${this.state.weekly!.theme}`), have: weekly.have, total: weekly.total }));
+      return;
+    }
+    this.logEvent('weekly_done', { theme: r.theme, decor: r.isNew ? r.decor : '', shine: r.shine });
+    if (r.shine) this.logEvent('earn_shine', { amount: r.shine, source: 'weekly' });
+    this.sound.chime(true);
+    this.ui.refresh();
+    this.save();
+    await this.ui.showWeeklyDone(r);
+  }
+
+  private exclusivePics = new Map<string, string>();
+  private exclusivePicture(kind: DecorKind, variant: string): string | null {
+    let pic = this.exclusivePics.get(variant);
+    if (!pic && !this.stage.contextLost) {
+      setSignText(t('decor.sign_text'));
+      pic = decorShot(this.stage.renderer, this.stage.scene.environment, kind, variant, 160);
+      this.exclusivePics.set(variant, pic);
+    }
+    return pic ?? null;
   }
 
   /** HUD areas the item must stay clear of (Б13): the helper bubble, and the free band for framing (Р.4). */
   private updateHudZones() {
+    // the workshop's HUD is hidden on the other tabs and has no size there: tabChanged measures it on the way back
+    if (this.away) return;
     const r = this.root.getBoundingClientRect();
     const zone = (sel: string) => {
       const b = this.root.querySelector(sel)!.getBoundingClientRect();
@@ -279,7 +329,7 @@ export class Game {
     const goal = zone('#goals');
     const info = zone('#item-info');
     const top = goal.bottom > goal.top ? goal.bottom + 8 : zone('#hud .top').bottom + 8;
-    this.stage.setHudZones([zone('#helper-widget')], { top, bottom: info.top - 6 });
+    this.stage.setHudZones([zone('#helper-widget'), zone('#today-bubble')].filter((z) => z.right > z.left), { top, bottom: info.top - 6 });
   }
 
   private silhouettes = new Map<string, string | null>();
@@ -299,7 +349,7 @@ export class Game {
   /** Refreshes the cached tool / item / skin used on every brush dab. */
   private syncCaches() {
     this.curTool = activeTool(this.state);
-    if (this.state.current) this.curDef = itemById(this.state.current.itemId);
+    if (this.state.current) this.curDef = currentDef(this.state.current); // the item of the day has layers of its own (7.2)
     this.skinColor = SKINS.find((k) => k.id === this.state.skin)!.color;
     // cracks count only once the putty brush is bought (before that they never block the item)
     this.puttyOwned = this.state.toolsOwned.includes(PUTTY.id);
@@ -309,15 +359,21 @@ export class Game {
   // ---------- items ----------
 
   private newItem() {
-    const c = startNextItem(this.state);
+    if (!(this.dayNext && startDayItem(this.state))) startNextItem(this.state);
+    this.itemStarted();
+  }
+
+  private itemStarted() {
+    const c = this.state.current!;
+    if (c.day) this.dayNext = false;
     c.startedAt = Date.now();
     c.activeSeconds = 0;
-    this.logEvent('item_start', { item: c.itemId, rarity: c.rarity, golden: c.golden, n: c.n });
+    this.logEvent('item_start', { item: c.itemId, rarity: c.rarity, golden: c.golden, n: c.n, ...(c.day && { day: true }) });
   }
 
   private async loadCurrent() {
     const c = this.state.current!;
-    const def = itemById(c.itemId);
+    const def = currentDef(c);
     this.phase = 'loading';
     this.ui.setLoading(true);
     const { item, sizeCm, radiusCm } = await this.factory.build(def);
@@ -345,7 +401,7 @@ export class Game {
     this.updateHudZones(); // goals may have changed height (two-line names)
     this.stage.setItem(item, sizeCm, radiusCm);
     this.item = item;
-    this.ui.setItem(def.id, c.rarity, c.golden, sizeCm);
+    this.ui.setItem(def.id, c.rarity, c.golden, sizeCm, !!c.day);
     this.ui.setProgress(0);
     this.ui.setLoading(false);
     this.beforeShot = this.stage.snapshot(FINISH_SHOT);
@@ -899,8 +955,20 @@ export class Game {
       const b = this.root.querySelector(sel)!.getBoundingClientRect();
       return { left: b.left - r.left, top: b.top - r.top, right: b.right - r.left, bottom: b.bottom - r.top };
     };
-    return { item: this.stage.itemRect(), widget: rect('#helper-widget'), goals: rect('#goals') };
+    return { item: this.stage.itemRect(), widget: rect('#helper-widget'), today: rect('#today-bubble'), goals: rect('#goals') };
   }
+
+  /** e2e / i18n-check (7.2): today's item and the weekly set with `have` items restored. */
+  debugToday(itemId: string, rarity: RarityId, theme: string, have: number) {
+    const today = dayOf(Date.now());
+    const set = themeItems(weeklyTheme(theme), Infinity).map((x) => x.id);
+    this.state.dayItem = { day: today, itemId, rarity, done: false };
+    this.state.weekly = { week: weekOf(today), theme, items: set.slice(0, WEEKLY_ITEMS), have: set.slice(0, have), done: false };
+    this.ui.updateToday();
+    this.updateHudZones();
+  }
+  debugThemes = () => WEEKLY_THEMES.map((w) => w.id);
+  debugThemeDecor = (id: string) => weeklyTheme(id).decor;
 
   /** Screen position/radius of the item and state the e2e check asserts on (scripts/shots.mjs). */
   debugInfo() {
@@ -969,7 +1037,8 @@ export class Game {
     }
     const c = this.state.current!;
     const def = itemById(c.itemId);
-    const { isNew, collection } = completeItem(this.state);
+    const { isNew, collection, weekly } = completeItem(this.state);
+    if (c.day) this.logEvent('day_item', { item: c.itemId, rarity: c.rarity });
     const active = c.activeSeconds ?? 0;
     this.state.stats.activeItemSeconds += active;
     this.state.stats.timedItems++;
@@ -1016,7 +1085,7 @@ export class Game {
       this.ui.refresh();
       const finish = {
         before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), shine: currentShine(this.state), isNew,
-        display: displayOpen(this.state), order: orderSlot !== undefined, polish: canPolishNow ? { pct: Math.round(POLISH_MAX_BONUS * 100), first: firstPolish } : undefined,
+        display: displayOpen(this.state), order: orderSlot !== undefined, day: !!c.day, polish: canPolishNow ? { pct: Math.round(POLISH_MAX_BONUS * 100), first: firstPolish } : undefined,
       };
       const choice = await this.ui.showFinish(finish);
       if (choice === 'polish') {
@@ -1050,8 +1119,9 @@ export class Game {
     }
     // the set's reward before the next item: its «Новое» card must not open under this window
     if (collection) await this.collectionDone(collection);
+    await this.todayDone(weekly);
     if (this.dailyDue()) {
-      if (!collection) await wait(1100); // the coins of the sale land first
+      if (!collection && !weekly?.reward) await wait(1100); // the coins of the sale land first
       await this.offerDaily();
     }
     this.newItem();
@@ -1615,32 +1685,43 @@ export class Game {
     this.ui.renderStore(true);
   }
 
+  /** Studio sprites of clean item models by item id: customers' portraits (6.3), the item of the day, the weekly set (7.2). */
   private portraits = new Map<string, string>();
   private portraitsLoading = new Set<string>();
 
   /** A customer's portrait: the studio sprite of their item (the game model, like the design scene); null until ready. */
   private portrait(id: string): string | null {
-    return this.portraits.get(id) ?? null;
+    return this.portraits.get(CUSTOMERS.find((x) => x.id === id)?.portrait ?? '') ?? null;
   }
 
   /** Renders the portraits of the customers on the board (once each); the orders sheet refreshes when they are ready. */
   private preloadPortraits() {
     for (const o of this.state.orders.slots) {
-      if (!o) continue;
-      const c = CUSTOMERS.find((x) => x.id === o.customer);
-      if (!c || this.portraits.has(c.id) || this.portraitsLoading.has(c.id)) continue;
-      const def = itemById(c.portrait);
-      if (!def) continue;
-      this.portraitsLoading.add(c.id);
-      void this.factory
-        .cleanModel(def)
-        .then(({ group }) => {
-          this.portraits.set(c.id, studioShot(this.stage.renderer, this.stage.scene.environment, group, 160));
-          this.ui.refreshOrders();
-        })
-        .catch((e) => console.warn('portrait failed', e))
-        .finally(() => this.portraitsLoading.delete(c.id));
+      const c = o && CUSTOMERS.find((x) => x.id === o.customer);
+      if (c) this.loadPortrait(c.portrait);
     }
+  }
+
+  private loadPortrait(itemId: string) {
+    const def = itemById(itemId);
+    if (!def || this.portraits.has(itemId) || this.portraitsLoading.has(itemId)) return;
+    this.portraitsLoading.add(itemId);
+    void this.factory
+      .cleanModel(def)
+      .then(({ group }) => {
+        this.portraits.set(itemId, studioShot(this.stage.renderer, this.stage.scene.environment, group, 160));
+        this.ui.refreshOrders();
+        this.ui.itemPicReady(itemId);
+      })
+      .catch((e) => console.warn('portrait failed', e))
+      .finally(() => this.portraitsLoading.delete(itemId));
+  }
+
+  /** The album snapshot of an item, or its studio sprite (rendered on the first call: null until ready). */
+  private itemPic(itemId: string): string | null {
+    const pic = this.thumbs.get(itemId) ?? this.portraits.get(itemId);
+    if (!pic) this.loadPortrait(itemId);
+    return pic ?? null;
   }
 
   /** The showcase manager (from the shop): sell items; it reopens after each sale. */
@@ -1709,6 +1790,8 @@ export class Game {
       },
       selectSkin: (id: string) => this.selectSkin(id),
       openDaily: () => void this.openDaily(),
+      openToday: () => void this.openToday(),
+      exclusivePicture: (kind: DecorKind, variant: string) => this.exclusivePicture(kind, variant),
       upgradeTool: (id: string) => {
         const r = upgradeTool(this.state, id);
         if (!r.ok) return;
@@ -1750,6 +1833,7 @@ export class Game {
       },
       silhouette: (id: string) => this.silhouette(id),
       thumb: (id: string) => this.thumbs.get(id),
+      itemPic: (id: string) => this.itemPic(id),
       thumbsVersion: () => this.thumbs.version,
       viewItem: (id: string) => void this.viewItem(id),
       shopHall: (i: number) => {
@@ -1769,6 +1853,7 @@ export class Game {
         this.tab = tab;
         if (tab === 'store') this.openShop();
         this.away = tab !== 'workshop';
+        if (!this.away) this.updateHudZones();
         if (this.away) {
           this.input.cancel();
           this.sound.stopScrub();
@@ -1801,7 +1886,7 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'order_take', 'order_done', 'decor_place', 'daily_claim', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'order_take', 'order_done', 'decor_place', 'daily_claim', 'day_item', 'weekly_done', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],
@@ -1814,6 +1899,8 @@ export class Game {
       [t('stats.polished'), fmtNum(s.stats.polished)],
       [t('stats.orders_done'), fmtNum(s.stats.ordersDone)],
       [t('stats.daily_claims'), fmtNum(s.daily.claims)],
+      [t('stats.day_items'), fmtNum(s.stats.dayItems)],
+      [t('stats.weekly_done'), fmtNum(s.stats.weeklyDone)],
       [t('stats.decor_bought'), fmtNum(s.stats.decorBought)],
       [t('stats.reputation'), `${fmtNum(s.reputation)} · ${reputationTier(s) + 1}`],
       [t('stats.coins_earned'), fmtNum(Math.floor(s.stats.coinsEarned))],
@@ -1831,6 +1918,7 @@ export class Game {
       [t('stats.shine_orders'), fmtNum(s.stats.shineFromOrders)],
       [t('stats.shine_reputation'), fmtNum(s.stats.shineFromReputation)],
       [t('stats.shine_daily'), fmtNum(s.stats.shineFromDaily)],
+      [t('stats.shine_weekly'), fmtNum(s.stats.shineFromWeekly)],
       [t('stats.shine_spent'), fmtNum(s.stats.shineSpent)],
       [t('stats.helper_income'), t('stats.per_sec', { rate: fmtDec(helperIncome(s)) })],
       [t('stats.tools'), s.toolsOwned.map((id) => tk(`tool.${id}`)).join(', ')],

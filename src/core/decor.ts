@@ -3,6 +3,7 @@
 // of five kinds; a slot shows one variant; a variant is bought once for its slot, switching between the bought ones
 // is free. Decor is only for looks — no bonus. The action that spends currencies lives in state.ts (placeDecor).
 
+import { WEEKLY_THEMES } from './config';
 import { HALLS, type HallId } from './shop';
 
 export type DecorKind = 'flower' | 'painting' | 'sign' | 'rug' | 'garland';
@@ -50,6 +51,9 @@ export const DECOR_PRICES: readonly DecorCost[] = [
 export const decorKind = (slot: number): DecorKind => HALL_DECOR[slot];
 export const decorVariants = (slot: number): readonly string[] => DECOR_VARIANTS[HALL_DECOR[slot]] ?? [];
 
+/** Variants that are not sold (7.2): a weekly set gives one, then it can stand in any slot of its kind, in any hall. */
+export const exclusiveVariants = (slot: number): readonly string[] => WEEKLY_THEMES.filter((t) => t.kind === HALL_DECOR[slot]).map((t) => t.decor);
+
 export function decorPrice(hall: HallId, variant: number): DecorCost {
   const h = HALLS.find((x) => x.id === hall)!;
   const p = DECOR_PRICES[variant] ?? DECOR_PRICES[DECOR_PRICES.length - 1];
@@ -65,9 +69,11 @@ export const decorOwnKey = (hall: HallId, slot: number, variant: string) => `${h
 export interface DecorState {
   owned: string[];
   placed: Record<string, string>;
+  /** Decor from weekly sets (7.2). */
+  exclusive: string[];
 }
 
-export const emptyDecor = (): DecorState => ({ owned: [], placed: {} });
+export const emptyDecor = (): DecorState => ({ owned: [], placed: {}, exclusive: [] });
 
 /** A cleaned-up decor record from a save: only known halls, slots and variants. */
 export function normalizeDecor(v: unknown): DecorState {
@@ -82,10 +88,11 @@ export function normalizeDecor(v: unknown): DecorState {
       if (okSlot(hall, slot) && decorVariants(Number(slot)).includes(variant) && !out.owned.includes(k)) out.owned.push(k);
     }
   }
+  if (Array.isArray(d.exclusive)) out.exclusive = WEEKLY_THEMES.map((t) => t.decor).filter((x) => d.exclusive!.includes(x));
   if (d.placed && typeof d.placed === 'object') {
     for (const [k, variant] of Object.entries(d.placed)) {
       const [hall, slot] = k.split(':');
-      if (okSlot(hall, slot) && typeof variant === 'string' && out.owned.includes(`${k}:${variant}`)) out.placed[k] = variant;
+      if (okSlot(hall, slot) && typeof variant === 'string' && (out.owned.includes(`${k}:${variant}`) || (out.exclusive.includes(variant) && exclusiveVariants(Number(slot)).includes(variant)))) out.placed[k] = variant;
     }
   }
   return out;

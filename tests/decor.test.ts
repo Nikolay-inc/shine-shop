@@ -70,8 +70,8 @@ describe('placeDecor (6.4)', () => {
       owned: ['workshop:0:palm', 'workshop:0:palm', 'nohall:0:palm', 'workshop:99:palm', 'workshop:4:palm', 7],
       placed: { 'workshop:0': 'palm', 'workshop:1': 'ficus', 'sales:3': 'x' },
     });
-    expect(d).toEqual({ owned: ['workshop:0:palm'], placed: { 'workshop:0': 'palm' } });
-    expect(normalizeDecor(null)).toEqual({ owned: [], placed: {} });
+    expect(d).toEqual({ owned: ['workshop:0:palm'], placed: { 'workshop:0': 'palm' }, exclusive: [] });
+    expect(normalizeDecor(null)).toEqual({ owned: [], placed: {}, exclusive: [] });
     const kv = new Map<string, string>();
     const store = { getItem: (k: string) => kv.get(k) ?? null, setItem: (k: string, v: string) => void kv.set(k, v), removeItem: (k: string) => void kv.delete(k) };
     const st = createState(2);

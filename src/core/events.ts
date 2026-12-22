@@ -3,7 +3,9 @@ export type EventType =
   | 'item_start' | 'item_done' | 'sell' | 'buy_tool' | 'buy_skin' | 'buy_helper'
   | 'offline_collect' | 'session_start' | 'session_end' | 'polish_done' | 'collection_done'
   | 'earn_shine' | 'spend_shine' | 'upgrade_tool' | 'furniture_up' | 'display_put' | 'display_sell' | 'order_take' | 'order_done' | 'decor_place'
-  | 'daily_claim';
+  | 'daily_claim'
+  | 'day_item'
+  | 'weekly_done';
 
 export interface GameEvent {
   t: number; // epoch ms
