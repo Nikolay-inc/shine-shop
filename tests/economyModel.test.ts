@@ -52,6 +52,7 @@ describe('economy model (5.1)', () => {
 
   it('greedy purchases: the cheapest first, only what is affordable', () => {
     const s = createState(1);
+    s.freeTool = false; // the cat's gift (7.3) has its own test
     const opts = upgradeOptions(s);
     expect(opts.map((o) => o.cost)).toEqual([...opts.map((o) => o.cost)].sort((a, b) => a - b));
     expect(buyCheapest(s)).toEqual([]);

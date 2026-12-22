@@ -358,7 +358,7 @@ export interface HelperDef {
  */
 export const HELPERS: HelperDef[] = [
   { id: 'bench', unlockCost: 130, baseRate: 0.5, rateGrowth: 1.25, upgradeBase: 180, upgradeGrowth: 2.3, maxLevel: 12, cycle: 8 },
-  { id: 'bath', unlockCost: 700, baseRate: 1.2, rateGrowth: 1.25, upgradeBase: 800, upgradeGrowth: 2.3, maxLevel: 12, cycle: 7 },
+  { id: 'bath', unlockCost: 650, baseRate: 1.2, rateGrowth: 1.25, upgradeBase: 800, upgradeGrowth: 2.3, maxLevel: 12, cycle: 7 },
   { id: 'polisher', unlockCost: 3000, baseRate: 3.5, rateGrowth: 1.25, upgradeBase: 3200, upgradeGrowth: 2.3, maxLevel: 12, cycle: 6 },
   { id: 'blaster', unlockCost: 12000, baseRate: 9, rateGrowth: 1.25, upgradeBase: 12000, upgradeGrowth: 2.3, maxLevel: 12, cycle: 5 },
 ];

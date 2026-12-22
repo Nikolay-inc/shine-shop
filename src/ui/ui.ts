@@ -3,7 +3,7 @@
 import {
   COLLECTIONS, HELPERS, RARITIES, SKINS, itemById, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
   TOOL_MAX_LEVEL,
-  FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, hallFurniture, hallOpen, hallProgress, tierOf, helperIncomeNow, BOOST_MUL, DAILY_REWARDS, dailyPrize, type DailyStatus, DAY_ITEM_SHINE_MUL, WEEKLY_REPEAT_SHINE, exclusiveVariants, weeklyTheme, WEEKLY_THEMES, type WeeklyTick,
+  FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, hallFurniture, hallOpen, hallProgress, tierOf, helperIncomeNow, BOOST_MUL, TOURS, ITEMS, toolPrice, type TourId, DAILY_REWARDS, dailyPrize, type DailyStatus, DAY_ITEM_SHINE_MUL, WEEKLY_REPEAT_SHINE, exclusiveVariants, weeklyTheme, WEEKLY_THEMES, type WeeklyTick,
   DECOR_KINDS, HALL_DECOR, decorPrice, decorVariants, decorOwned, decorPlaced, furnitureCostFor, type DecorKind, type DecorResult, type HallId,
   ORDER_POLISH, REP_TIERS, repTier, REP_MAX_TIER, REP_TIER_SHINE, REP_UNLOCKS, ordersOpen, repProgress, reputationTier, type Order,
   DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
@@ -11,6 +11,8 @@ import {
 } from '../core';
 import { ICONS } from './icons';
 import { spriteImg, toolSprite } from './sprites';
+import { CatLife, catBox, catHead } from './cat';
+import { CatTip, type TipEnd } from './catTip';
 import { Modal, type ModalButton } from './modal';
 import { CustomerBubble, DecorSlot, DecorTile, OrderCard, OrderWait, REP_ICON, ReputationBar, ShowcaseSlot, StoreButton, TierChip, TierStars, amount, rewardChip, spriteIco } from './shopParts';
 import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
@@ -40,7 +42,7 @@ export interface UiActions {
   statsText(): string;
   statsData(): { rows: [string, string][]; counts: [string, number][]; events: GameEvent[] };
   resetProgress(): void;
-  sheetChanged(open: boolean): void;
+  sheetChanged(open: boolean, kind?: SheetKind): void;
   /** Another tab is in front of the workshop (the game pauses rendering and active time; helpers keep working). */
   tabChanged(tab: TabId): void;
   /** Dark silhouette (data URL) of an item for the album's "next" card; null until it is rendered. */
@@ -86,6 +88,9 @@ const fmtRate = (r: number) => (r < 10 ? fmtDec(r) : fmt(r));
 /** Name of a data entry in the current language: item.<id>, tool.<id>, … */
 const nm = (kind: 'item' | 'tool' | 'tool_short' | 'tool_gen' | 'skin' | 'helper' | 'helper_short' | 'rarity', id: string) => tk(`${kind}.${id}`);
 
+/** The cat's corner of the shop screen, in px from the right edge and up from the lowest tag line. */
+const CAT_CORNER = { w: 64, h: 42 };
+
 export class Ui {
   private sheet: SheetKind | null = null;
   /** The tab in front; everything but the workshop is an HTML screen over the paused canvas. */
@@ -106,6 +111,9 @@ export class Ui {
   private coinsShown = 0;
   private goalsKey = '';
   private modal!: Modal;
+  /** The antiquarian cat (7.3): its small moves and its tips. */
+  cat!: CatLife;
+  private catTip!: CatTip;
   private el!: Record<'coins' | 'rate' | 'shine' | 'goals' | 'tools' | 'hw' | 'hwSub' | 'hwBar' | 'cursor' | 'sheetBody', HTMLElement>;
 
   constructor(private root: HTMLElement, private a: UiActions, private getState: () => GameState) {
@@ -142,6 +150,7 @@ export class Ui {
         <div id="streak" class="ws" aria-live="polite"></div>
         <div id="tip-hand" class="hidden" aria-hidden="true"><div class="hand">${ICONS.hand}</div><p class="tip-text"></p></div>
         <div id="item-info" class="ws">
+          ${catBox('cat-ws', t('hud.cat'))}
           <span id="item-badge" class="ribbon"></span>
           <div class="item-line"><span id="item-name"></span></div>
           <div class="progress-row"><div class="progress"><i id="progress-fill"></i><span class="p-star" aria-hidden="true">★</span></div><span id="progress-text">0%</span></div>
@@ -188,6 +197,8 @@ export class Ui {
     this.helperCanvas = $<HTMLCanvasElement>('#helper-widget canvas', this.root);
     this.helperCtx = this.helperCanvas.getContext('2d')!;
     this.modal = new Modal(this.root);
+    this.cat = new CatLife(this.root);
+    this.catTip = new CatTip(this.root);
     this.el = {
       coins: $('#coins', this.root),
       shine: $('#shine', this.root),
@@ -444,6 +455,56 @@ export class Ui {
       buttons: [{ id: 'skin-wear', kind: 'primary', big: true, html: t('daily.wear') }],
     });
     return r === 'skin-wear';
+  }
+
+  // ---------- the cat's introductions (7.3) ----------
+
+  private tourTarget(tour: TourId, n: number): string {
+    switch (tour) {
+      case 'tools':
+        return ['#sheet .tool-card.next', '#sheet .tool-card.next [data-action="buy-tool"]', '#sheet .tool-card.hand'][n - 1];
+      case 'orders':
+        return ['#modal .order-card:not(.wait)', '#modal .order-give.pulse', '#modal .rep-bar'][n - 1];
+      case 'collection':
+        return ['#screen-body .col-tabs', '#screen-body .col-reward', '#screen-body .acard.owned'][n - 1];
+      case 'profile':
+        return ['#screen-body h3 + *', '#btn-settings'][n - 1];
+      case 'today':
+        return '#today-bubble';
+    }
+  }
+
+  get catTalks() {
+    return this.catTip.visible;
+  }
+
+  /** One step of a tour; null — its element is not on the screen (the step waits for another visit). */
+  catStep(tour: TourId, n: number, onShow: () => void): Promise<TipEnd | null> {
+    const target = this.tourTarget(tour, n);
+    if (tour === 'collection' && n === 3 && !this.catTip.canShow(target)) {
+      // the album opened on the next card's set: turn to one that already has an item
+      const own = ITEMS.find((x) => this.getState().album[x.id]);
+      if (own) {
+        this.albumCol = own.collection;
+        this.renderScreen(true);
+      }
+    }
+    if (!this.catTip.canShow(target)) return Promise.resolve(null);
+    onShow();
+    const total = TOURS[tour];
+    return this.catTip.show({ target, text: tk(`cat.${tour}.${n}`), count: total > 1 ? t('cat.count', { n, total }) : '', next: t(n < total ? 'cat.next' : 'cat.ok') });
+  }
+
+  dismissCat() {
+    this.catTip.dismiss();
+  }
+
+  private pointing = false;
+  /** The cat raises a paw while the hand teaches a new layer. */
+  catPoints(on: boolean) {
+    if (on === this.pointing) return;
+    this.pointing = on;
+    $('#cat-ws', this.root).classList.toggle('point', on);
   }
 
   // ---------- item of the day and weekly set (7.2) ----------
@@ -923,12 +984,17 @@ export class Ui {
     ba.addEventListener('pointercancel', () => (drag = false));
   }
 
+  /** The cat's face next to its line: the «Новое» card and the shop tour (7.3). */
+  private catSays(text: string) {
+    return `<div class="cat-says">${catHead()}<p class="modal-text">${text}</p></div>`;
+  }
+
   /** A card of the shop tour (6.4): a picture, a title, one line, «Понятно». */
   async tourCard(title: string, text: string, pic: string): Promise<void> {
     await this.modal.open({
       cls: 'shop-ui tour',
       title,
-      body: `<div class="tour-pic"><img src="${pic}" alt=""/></div><p class="modal-text">${text}</p>`,
+      body: `<div class="tour-pic"><img src="${pic}" alt=""/></div>${this.catSays(text)}`,
       buttons: [{ id: 'tour-ok', kind: 'primary', big: true, html: t('intro.ok') }],
     });
   }
@@ -1060,6 +1126,8 @@ export class Ui {
     const what = tier >= REP_MAX_TIER ? null : REP_UNLOCKS[next] ? t(`rep.${REP_UNLOCKS[next]}`) : t('rep.shine', { n: REP_TIER_SHINE[next] });
     const note = what ? t('orders.rep_next', { n: next + 1, what }) : t('orders.rep_max', { n: tier + 1 });
     const bar = new ReputationBar({ tier: tier + 1, progress: repProgress(s.reputation), label: t('rep.label'), note }).html();
+    // the first order ever: the cat has the item (7.3)
+    const gift = s.freeOrder ? s.orders.slots.findIndex(Boolean) : -1;
     const cards = s.orders.slots
       .map((o, slot) => {
         if (!o) return new OrderWait({ slot, text: t('orders.wait'), time: t('orders.wait_in', { time: clock(s.orders.wait[slot] ?? 0) }) }).html();
@@ -1077,8 +1145,9 @@ export class Ui {
           rewards,
           pieces,
           caption: one ? t('orders.piece', { item: nm('item', one.itemId), rarity: nm('rarity', one.rarity) }) : undefined,
-          ready: o.got.length >= o.need,
-          give: t('orders.give'),
+          ready: o.got.length >= o.need || slot === gift,
+          gift: slot === gift,
+          give: t(slot === gift ? 'orders.gift' : 'orders.give'),
           progress: t('orders.progress', { got: o.got.length, need: o.need }),
           ring: `c-${o.customer}`,
         }).html();
@@ -1312,7 +1381,7 @@ export class Ui {
       cls: 'intro',
       image: `<div class="intro-anim"><span class="intro-hand">${ICONS.hand}</span></div>`,
       title: t('intro.title'),
-      text,
+      body: this.catSays(text),
       buttons: [{ id: 'intro-ok', kind: 'primary', big: true, html: t('intro.ok') }],
     });
     const box = this.root.querySelector<HTMLElement>('#modal .intro-anim')!;
@@ -1351,7 +1420,7 @@ export class Ui {
     $('#sheet-backdrop', this.root).classList.remove('hidden');
     $('#sheet', this.root).dataset.kind = kind;
     this.renderSheet(true);
-    this.a.sheetChanged(true);
+    this.a.sheetChanged(true, kind);
   }
 
   closeSheet() {
@@ -1449,6 +1518,7 @@ export class Ui {
     if (shows) btns.push(new StoreButton({ id: 'store-showcases', icon: ICONS.showcase, label: t('display.button', { n: shows[0], m: shows[1] }) }).html());
     if (open) btns.push(new StoreButton({ id: 'store-decor', icon: ICONS.decor, label: t('decor.button') }).html());
     $('#store-actions', this.root).innerHTML =
+      catBox('cat-store', t('hud.cat')) +
       (rep ? new ReputationBar({ tier: tier + 1, progress: repProgress(s.reputation), label: t('rep.label'), card: { count: repCount(s.reputation) } }).html() : '') +
       (btns.length ? `<div class="store-row">${btns.join('')}</div>` : '');
     $('#store-lock', this.root).classList.toggle('hidden', open);
@@ -1484,7 +1554,9 @@ export class Ui {
     box.classList.toggle('moving', moving);
     for (const a of anchors) {
       const el = this.tagEls.get(a.id);
-      const y = Math.min(Math.max(a.y, band.top), band.bottom);
+      let y = Math.min(Math.max(a.y, band.top), band.bottom);
+      // the cat sits in the right corner over the reputation card (7.3): a tag there moves up, above its ears
+      if (el && a.x + el.offsetWidth / 2 > box.offsetWidth - CAT_CORNER.w && a.x < box.offsetWidth) y = Math.min(y, band.bottom - CAT_CORNER.h);
       if (el) el.style.transform = `translate(${Math.round(a.x)}px, ${Math.round(y)}px) translate(-50%, -50%)`;
       // the shop tour: the hand taps the piece's tag
       if (a.id === this.storeTour) {
@@ -1566,7 +1638,7 @@ export class Ui {
     const kind = this.sheet!;
     // re-render only when something relevant changed (avoids flicker while helpers earn)
     // the set of actions: owned / selected / levels (affordability changes are applied in place, see updatePriceButtons)
-    const stamp = JSON.stringify([kind, this.shopTab, s.toolsOwned, s.tool, s.toolLevels, s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored)), kind === 'helpers' ? Math.ceil(s.boost / 60) : 0]);
+    const stamp = JSON.stringify([kind, this.shopTab, s.toolsOwned, s.tool, s.toolLevels, TOOLS.map((x) => toolPrice(s, x) === 0), s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored)), kind === 'helpers' ? Math.ceil(s.boost / 60) : 0]);
     if (!force && stamp === this.sheetStamp) return;
     this.sheetStamp = stamp;
     this.sheetRenders++;
@@ -1650,7 +1722,8 @@ export class Ui {
         const cost = tool.id === newest ? toolLevelCost(tool, toolLevel(s, tool.id)) : Infinity;
         const up = tool.id !== newest ? '' : isFinite(cost) ? this.priceBtn(cost, coins, 'upgrade-tool', tool.id, `${t('shop.upgrade')} `) : `<small class="tool-max">${t('shop.tool_max')}</small>`;
         act = (inHand ? '' : `<button class="btn" data-action="select-tool" data-id="${tool.id}">${t('shop.take')}</button>`) + up;
-      } else act = next ? this.costBar(tool.cost, coins) + this.priceBtn(tool.cost, coins, 'buy-tool', tool.id) : this.lockedPriceBtn(tool.cost);
+      } else if (next && toolPrice(s, tool) === 0) act = `<button class="btn primary pulse" data-action="buy-tool" data-id="${tool.id}">${t('furn.free')}</button>`;
+      else act = next ? this.costBar(tool.cost, coins) + this.priceBtn(tool.cost, coins, 'buy-tool', tool.id) : this.lockedPriceBtn(tool.cost);
       return this.tile({
         cls: `tool-card ${owned ? 'owned' : ''}${next ? ' next' : ''}${inHand ? ' hand' : ''}${!owned && !prevOwned ? ' locked' : ''}`,
         badge: inHand ? `<span class="tile-badge mint">${t('shop.in_hand')}</span>` : next ? `<span class="tile-badge signal">${t('shop.soon')}</span>` : '',

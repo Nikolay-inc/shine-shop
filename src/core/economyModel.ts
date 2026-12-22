@@ -8,7 +8,7 @@ import { FURNITURE, FURNITURE_MAX_TIER, hallOpen } from './shop';
 import { dayFromNum } from './calendar';
 import { canPolish, cleanSeconds, helperCost, specialAvailable, toolLevelCost } from './economy';
 import {
-  activeTool, currentDef, startDayItem, syncTodayState, claimDaily, type DailyPrize, buyHelper, buyTool, collectOffline, furnitureTier, furnitureCostFor, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
+  activeTool, currentDef, startDayItem, syncTodayState, claimDaily, type DailyPrize, buyHelper, buyTool, collectOffline, furnitureTier, furnitureCostFor, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giftOrder, giveToOrder, completeOrder, reputationTier, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
   type CollectionReward, type GameState,
 } from './state';
 
@@ -139,6 +139,7 @@ export function playItem(s: GameState, style: PlayStyle): ItemPlay {
   const polished = !!cur.polish;
   const shine = currentShine(s);
   // an order it fits takes it first (6.3); a filled order is handed over at once
+  giftFirstOrder(s);
   const slot = matchingOrders(s)[0];
   if (slot !== undefined) {
     const g = giveToOrder(s, slot);
@@ -159,6 +160,12 @@ export function playItem(s: GameState, style: PlayStyle): ItemPlay {
     coins = r.ok && r.sold ? r.sold.coins : 0;
   } else coins = sellCurrent(s);
   return { itemId: cur.itemId, n: cur.n, seconds: clean + polishT, isNew, golden: cur.golden, polished, coins, shine, collection, displayed: place >= 0 };
+}
+
+/** The cat closes the first order (7.3) as soon as the board opens. */
+function giftFirstOrder(s: GameState): void {
+  const slot = s.freeOrder ? s.orders.slots.findIndex(Boolean) : -1;
+  if (slot >= 0 && giftOrder(s, slot)) completeOrder(s, slot);
 }
 
 export interface Upgrade {

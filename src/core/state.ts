@@ -10,7 +10,7 @@ import { dailyStatus, emptyDaily, type DailyState } from './daily';
 import { dayItemDue, dayItemLayers, makeDayItem, makeWeeklySet, syncToday, weeklyDue, weeklyLeft, weeklyTheme, weekOf, type DayItem, type WeeklySet } from './today';
 import { decorOwnKey, decorPrice, decorSlotKey, decorVariants, emptyDecor, exclusiveVariants, DECOR_SLOTS, type DecorCost, type DecorState } from './decor';
 import type { HallId } from './shop';
-import { makeOrder, ORDER_SLOTS, ORDER_WAIT_SECONDS, pieceFits, REP_FURNITURE, REP_MAX_TIER, REP_TIER_SHINE, repTier, type Order, type OrderPiece } from './orders';
+import { makeOrder, orderCandidates, ORDER_SLOTS, ORDER_WAIT_SECONDS, pieceFits, REP_FURNITURE, REP_MAX_TIER, REP_TIER_SHINE, repTier, type Order, type OrderPiece } from './orders';
 
 export interface CurrentItem {
   itemId: string;
@@ -128,6 +128,9 @@ export interface GameState {
   decor: DecorState;
   /** The first furniture restore is free (6.4, the shop onboarding); false once used. */
   freeRestore: boolean;
+  /** The cat's gifts (7.3): the first tool once it is affordable, the first order; false once used. */
+  freeTool: boolean;
+  freeOrder: boolean;
   /** Daily reward (7.1): the step of the week and the day of the last claim. */
   daily: DailyState;
   /** Seconds of the helper boost left (7.1): helpers work BOOST_MUL times faster while the game is open. */
@@ -205,6 +208,8 @@ export function createState(seed: number): GameState {
     repTierPaid: 0,
     decor: emptyDecor(),
     freeRestore: true,
+    freeTool: true,
+    freeOrder: true,
     daily: emptyDaily(),
     boost: 0,
     dayItem: null,
@@ -500,6 +505,14 @@ export type BuyResult = { ok: true; cost: number } | { ok: false; reason: 'owned
  * Tools are bought in order (губка → щётка → мойка → лазер). Buying selects it.
  * A special tool (the putty brush) is bought once it is in the shop and is never put in hand.
  */
+/**
+ * What a tool costs now: the first one of the chain is the cat's gift (7.3) — from the moment the player has earned
+ * its price, so the first minutes keep their pace and the coins stay for the next purchase.
+ */
+export function toolPrice(s: GameState, t: (typeof TOOLS)[number]): number {
+  return s.freeTool && t.tier > 1 && TOOLS.includes(t) && s.economy.coins >= t.cost ? 0 : t.cost;
+}
+
 export function buyTool(s: GameState, id: string): BuyResult {
   const t = toolById(id);
   if (s.toolsOwned.includes(id)) return { ok: false, reason: 'owned' };
@@ -508,10 +521,14 @@ export function buyTool(s: GameState, id: string): BuyResult {
   const prev = special ? undefined : TOOLS.find((x) => x.tier === t.tier - 1);
   if (prev && !s.toolsOwned.includes(prev.id)) return { ok: false, reason: 'locked' };
   if (s.economy.coins < t.cost) return { ok: false, reason: 'coins' };
-  s.economy.coins -= t.cost;
+  const cost = toolPrice(s, t);
+  s.economy.coins -= cost;
   s.toolsOwned.push(id);
-  if (!special) s.tool = id;
-  return { ok: true, cost: t.cost };
+  if (!special) {
+    s.tool = id;
+    s.freeTool = false;
+  }
+  return { ok: true, cost };
 }
 
 /** Level of a tool: 0 if not owned, else 1…TOOL_MAX_LEVEL. */
@@ -964,12 +981,24 @@ export function giveToOrder(s: GameState, slot: number): GiveResult {
 
 export type OrderDone = { ok: true; order: Order; tiers: { tier: number; shine: number }[] } | { ok: false };
 
+/** The cat's gift (7.3): the first order is filled from its own shelf — hand it over with `completeOrder`. */
+export function giftOrder(s: GameState, slot: number): boolean {
+  const o = s.orders.slots[slot];
+  if (!s.freeOrder || !o) return false;
+  const item = orderCandidates(o, s.restored)[0];
+  if (!item) return false;
+  while (o.got.length < o.need) o.got.push({ itemId: item.id, rarity: o.rarity ?? 'common', golden: false, ...(o.kind === 'polish' && { polish: 1 }) });
+  s.freeOrder = false;
+  return true;
+}
+
 /** Hands a filled order over: coins, shine, reputation; the slot waits for a new customer. */
 export function completeOrder(s: GameState, slot: number): OrderDone {
   const o = s.orders.slots[slot];
   if (!o || o.got.length < o.need) return { ok: false };
   s.orders.slots[slot] = null;
   s.orders.wait[slot] = ORDER_WAIT_SECONDS;
+  s.freeOrder = false;
   earn(s, o.coins, 'orders');
   earnShine(s, o.shine, 'orders');
   s.stats.ordersDone++;

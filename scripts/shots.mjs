@@ -36,8 +36,9 @@ const t0run = Date.now();
 /** On software GL the game runs with ?quality=low (no MSAA / shadows): frames are what costs there, logic is the same. */
 // the checks read Russian texts: the game picks the system language, so ask for Russian explicitly
 const withQuery = (u, q) => (u.includes(q.split('=')[0] + '=') ? u : u + (u.includes('?') ? '&' : '?') + q);
+// ?tips=off: neither the cat's introductions nor its gifts (checkCat opens the game with them)
 // ?daily=off: the daily reward's window does not open by itself in the middle of other checks (checkDaily opens the game without it)
-const URL_ = withQuery(withQuery(T > 1 ? withQuery(URL_RAW, 'quality=low') : URL_RAW, 'lang=ru'), 'daily=off');
+const URL_ = withQuery(withQuery(T > 1 ? withQuery(URL_RAW, 'quality=low') : URL_RAW, 'lang=ru'), 'daily=off&tips=off');
 /** Elapsed time per step in the log (CI shows where the time goes). */
 const step = (name, notice = false) => {
   const line = `[e2e ${((Date.now() - t0run) / 1000).toFixed(0).padStart(4)}s] ${name}`;
@@ -2038,6 +2039,11 @@ async function checkReducedMotion(browser) {
     await sleep(600);
     moving = await endless();
     if (moving.length) failures.push(`[reduced motion] shop: endless animations ${moving.join(', ')}`);
+    // the cat's tip (7.3) stands still too, and the cat does not move
+    await page.evaluate(() => void window.__shine.ui.catStep('profile', 2, () => {}));
+    await page.waitForSelector('#cat-tip:not(.hidden)', { visible: true });
+    moving = await endless();
+    if (moving.length) failures.push(`[reduced motion] cat's tip: endless animations ${moving.join(', ')}`);
   } finally {
     await page.close();
   }
@@ -2192,6 +2198,179 @@ async function checkDaily(browser, vw, vh, tag, safe) {
  * every layer (the current one comes back after it), a half-cleaned item is finished first; the sale gives ×3 shine;
  * the last item of the set opens its window once and its decor is free in «Украсить»; decor of other sets is locked.
  */
+/**
+ * The antiquarian cat (7.3): sits in the workshop and in the shop, blinks; walks through every tip of every screen — each
+ * bubble fits, points at its thing, comes once; the first tool and the first order are free; the cat stands on the «Новое»
+ * card and points while the hand teaches a layer.
+ */
+async function checkCat(browser, vw, vh, tag, safe) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(30_000 * T);
+  page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag} cat] ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`[${tag} cat] ${e.message}`));
+  const bad = (m) => failures.push(`[${tag} cat] ${m}`);
+  const ready = () => page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+  const seen = [];
+  /** Waits for the tip of a step and looks at it. */
+  const tip = async (id, look) => {
+    await page.waitForFunction((id) => window.__shine.data.profile.tipsSeen.includes(id) && !document.querySelector('#cat-tip').classList.contains('hidden'), {}, `cat:${id}`).catch(() => {
+      throw new Error(`the tip ${id} did not come`);
+    });
+    await sleep(350); // the list has scrolled, the bubble stands
+    seen.push(`cat:${id}`);
+    const r = await page.evaluate((top, bottom) => {
+      const box = document.querySelector('#cat-tip');
+      const b = box.getBoundingClientRect();
+      const ring = document.querySelector('#cat-ring').getBoundingClientRect();
+      const small = [...box.querySelectorAll('.tip-line, .tip-line b, small, .tip-foot b')].filter((e) => e.textContent && parseFloat(getComputedStyle(e).fontSize) < 13).length;
+      const cut = [...box.querySelectorAll('.tip-line, .tip-foot b, .tip-foot small')].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').length;
+      const over = Math.min(b.right, ring.right) - Math.max(b.left, ring.left) > 4 && Math.min(b.bottom, ring.bottom) - Math.max(b.top, ring.top) > 4;
+      return { out: b.left < 0 || b.right > innerWidth || b.top < top || b.bottom > innerHeight - bottom, small, cut, over: over && box.dataset.side !== 'over', ring: ring.width > 20 && ring.height > 20, face: !!box.querySelector('.cat-face') };
+    }, safe ? SAFE.top : 0, safe ? SAFE.bottom : 0);
+    if (r.out || r.small || r.cut || r.over || !r.ring || !r.face) bad(`tip ${id}: ${JSON.stringify(r)}`);
+    if (look) await shot(page, `${tag}-cat-${id.replace(':', '-')}.png`);
+  };
+  const next = async () => {
+    // gone — or already the next step's words: on a slow machine the pause between two tips is shorter than a frame
+    const was = await page.$eval('#cat-tip .tip-line', (e) => e.textContent);
+    await page.click('#cat-tip');
+    await page.waitForFunction((was) => document.querySelector('#cat-tip').classList.contains('hidden') || document.querySelector('#cat-tip .tip-line').textContent !== was, { polling: 50 }, was);
+  };
+  const quiet = async (where) => {
+    await sleep(1200 * T);
+    if (await page.evaluate(() => !document.querySelector('#cat-tip').classList.contains('hidden'))) bad(`a tip came twice: ${where}`);
+  };
+  const tab = async (id) => {
+    await page.click(`[data-tab="${id}"]`);
+    await sleep(300);
+  };
+  try {
+    await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    await page.evaluateOnNewDocument(() => localStorage.clear());
+    const url = URL_.replace('&tips=off', '');
+    await page.goto(safe ? `${url}&safe=${SAFE.top},${SAFE.bottom}` : url, { waitUntil: 'load', timeout: 60_000 * T });
+    await ready();
+    // the cat on the bench: on the screen, not on the item's name; it blinks by itself
+    const life = await page.evaluate(async (wait) => {
+      const cat = document.querySelector('#cat-ws');
+      const c = cat.getBoundingClientRect();
+      const hit = [...document.querySelectorAll('#item-info > :not(.cat), #goals, #palette button')].filter((e) => {
+        const r = e.getBoundingClientRect();
+        return r.width && Math.min(r.right, c.right) - Math.max(r.left, c.left) > 2 && Math.min(r.bottom, c.bottom) - Math.max(r.top, c.top) > 2 && e.textContent.trim();
+      }).map((e) => e.id || e.className);
+      const moves = new Set();
+      const mo = new MutationObserver(() => ['blink', 'tail', 'catch'].forEach((k) => cat.classList.contains(k) && moves.add(k)));
+      mo.observe(cat, { attributes: true });
+      for (let t = 0; t < wait && !moves.has('blink'); t += 100) await new Promise((r) => setTimeout(r, 100));
+      mo.disconnect();
+      return { inside: c.width > 40 && c.left >= 0 && c.right <= innerWidth + 8, hit, moves: [...moves] };
+    }, 20_000 * T);
+    if (!life.inside || life.hit.length) bad(`workshop cat is off the screen or covers the texts: ${JSON.stringify(life)}`);
+    if (!life.moves.includes('blink')) bad(`the cat does not blink: ${life.moves.join()}`);
+    // the first item, then the shop with enough for the brush: the cat gives it
+    await page.evaluate(() => window.__shine.debugCleanAll());
+    await page.waitForSelector('#sell-btn', { visible: true });
+    await sleep(500);
+    await page.click('#sell-btn');
+    await page.waitForFunction(() => window.__shine.state.restored === 1 && window.__shine.debugInfo().phase === 'clean');
+    await page.evaluate(() => {
+      const g = window.__shine;
+      g.state.economy.coins = 60;
+      g.data.profile.tipsSeen.push('hand', 'tip:goal', 'tip:helpers', 'tour:shop1', 'tour:shop');
+      g.ui.refresh();
+    });
+    await page.click('#goals .goal');
+    await tip('tools:1', true);
+    await next();
+    await tip('tools:2', true);
+    // «Дальше» without taking the brush: the last step waits for the purchase
+    await next();
+    await quiet('shop, the gift not taken');
+    await page.click('#sheet [data-action="buy-tool"][data-id="brush"]');
+    await page.click('#sheet-close');
+    await sleep(400);
+    await page.click('#goals .goal');
+    await tip('tools:3');
+    const gift = await page.evaluate(() => ({ coins: window.__shine.state.economy.coins, tool: window.__shine.state.tool, free: window.__shine.state.freeTool }));
+    if (gift.coins !== 60 || gift.tool !== 'brush' || gift.free) bad(`the first tool is not a gift: ${JSON.stringify(gift)}`);
+    await next();
+    await page.click('#sheet-close');
+    await sleep(400);
+    await page.click('#goals .goal');
+    await quiet('shop');
+    await page.click('#sheet-close');
+    await sleep(400);
+    // the album: sets, the reward, an item that can be turned
+    await tab('collection');
+    for (const n of [1, 2, 3]) {
+      await tip(`collection:${n}`, n === 3);
+      await next();
+    }
+    await tab('profile');
+    await tip('profile:1', true);
+    // leaving a screen takes its tip away; coming back is quiet
+    await tab('collection');
+    await quiet('collection');
+    await tab('profile');
+    await tip('profile:2');
+    await next();
+    // orders: the first is closed by the cat
+    await page.evaluate(() => {
+      window.__shine.state.restored = 40;
+      window.__shine.state.freeRestore = false;
+    });
+    await tab('store');
+    await page.waitForSelector('#store-orders', { visible: true });
+    await sleep(800 * T);
+    if (!(await page.$('#cat-store'))) bad('no cat in the shop');
+    await shot(page, `${tag}-cat-shop.png`);
+    await page.click('#store-orders');
+    await tip('orders:1');
+    await next();
+    await tip('orders:2', true);
+    await page.click('#modal .order-give.pulse');
+    await tip('orders:3', true);
+    const ord = await page.evaluate(() => ({ free: window.__shine.state.freeOrder, done: window.__shine.state.stats.ordersDone, gifts: document.querySelectorAll('#modal .order-give.pulse').length }));
+    if (ord.free || ord.done !== 1 || ord.gifts) bad(`the first order is not a gift: ${JSON.stringify(ord)}`);
+    await next();
+    await page.click('#modal .modal-x');
+    await sleep(300);
+    // an old save with orders behind it: no gift, so no words about it, but the reputation is still shown
+    await page.evaluate(() => {
+      const p = window.__shine.data.profile;
+      p.tipsSeen = p.tipsSeen.filter((x) => !x.startsWith('cat:orders'));
+    });
+    await page.click('#store-orders');
+    await tip('orders:1');
+    await next();
+    await tip('orders:3');
+    await next();
+    if (await page.evaluate(() => window.__shine.data.profile.tipsSeen.includes('cat:orders:2'))) bad('the gift is promised with no gift to give');
+    await page.evaluate(() => window.__shine.data.profile.tipsSeen.push('cat:orders:2'));
+    await page.click('#modal .modal-x');
+    await sleep(300);
+    // the item of the day's bubble, in the workshop
+    await page.evaluate(() => window.__shine.debugToday('mantelclock', 'rare', 'brass', 2));
+    await tab('workshop');
+    await tip('today:1', true);
+    await next();
+    // nothing is left untold
+    const left = await page.evaluate(() => window.__shine.debugTips());
+    if (left.join() !== '' || new Set(seen).size !== 12) bad(`tips not shown: ${left.join()} (seen ${new Set(seen).size} of 12)`);
+    // a new layer: the cat on the card, its paw up while the hand shows the gesture
+    await page.evaluate(() => void window.__shine.debugJump(12));
+    await page.waitForSelector('#intro-ok', { visible: true });
+    if (!(await page.$('#modal .cat-says .cat-face'))) bad('no cat on the «Новое» card');
+    await sleep(500);
+    await page.click('#intro-ok');
+    await page.waitForFunction(() => document.querySelector('#cat-ws').classList.contains('point')).catch(() => bad('the cat does not point while the hand teaches the web'));
+  } catch (e) {
+    bad(`cat check: ${e.message}`);
+    await shot(page, `${tag}-cat-failed.png`).catch(() => {});
+  }
+  await page.close();
+}
+
 async function checkToday(browser, vw, vh, tag, safe) {
   const page = await browser.newPage();
   page.setDefaultTimeout(30_000 * T);
@@ -2608,12 +2787,14 @@ if (isMain) {
       reports.screens = await run(browser, 375, 667, '375x667', false);
       step('375x667 screens done', true); await checkDaily(browser, 375, 667, '375x667', false);
       step('daily reward checked', true); await checkToday(browser, 375, 667, '375x667', false);
+      step('item of the day checked', true); await checkCat(browser, 375, 667, '375x667', false);
       step('item of the day checked', true);
     }
     if (on('wide')) {
       reports.wide = await run(browser, 430, 932, '430x932', false, true);
       step('430x932 done', true); await checkDaily(browser, 430, 932, '430x932', true);
       step('daily reward checked'); await checkToday(browser, 430, 932, '430x932', true);
+      step('item of the day checked'); await checkCat(browser, 430, 932, '430x932', true);
       step('item of the day checked'); await checkNoWebgl();
       step('no-webgl checked'); await checkV1Save(browser);
       step('v1 save checked'); await checkReducedMotion(browser);

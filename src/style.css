@@ -4708,3 +4708,260 @@ ul.events code {
     opacity: 1;
   }
 }
+
+/* ---------- the antiquarian cat (7.3) ---------- */
+.cat {
+  position: absolute;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 3px rgba(3, 18, 12, 0.45));
+}
+.cat svg,
+.cat-face {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+/* on the bench, above the item's name */
+#cat-ws {
+  right: -14px;
+  bottom: calc(100% - 26px);
+  width: 62px;
+}
+/* on the reputation card (or the buttons) of the shop */
+#cat-store {
+  right: -4px;
+  bottom: calc(100% - 5px);
+  width: 54px;
+}
+.cat-eyes,
+.cat-paw,
+.cat-tail,
+.cat-headg {
+  transform-box: fill-box;
+}
+.cat-eyes {
+  transform-origin: 50% 50%;
+}
+.cat-paw {
+  transform-origin: 60% 8%;
+  transition: transform var(--t-ui) var(--ease-over);
+}
+.cat-tail {
+  transform-origin: 10% 100%;
+}
+.cat-headg {
+  transform-origin: 50% 90%;
+}
+.cat.blink .cat-eyes {
+  animation: cat-blink 0.26s ease-in-out;
+}
+.cat.tail .cat-tail {
+  animation: cat-tail 0.9s ease-in-out;
+}
+/* the paw towards the item: the hand is teaching a layer */
+.cat.point .cat-paw {
+  transform: rotate(98deg);
+}
+.cat.catch .cat-paw {
+  animation: cat-swat 1.3s ease-in-out;
+}
+.cat.catch .cat-headg {
+  animation: cat-look 1.3s ease-in-out;
+}
+.cat-mote {
+  position: absolute;
+  left: -6px;
+  top: 14px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff3cf, rgba(255, 226, 150, 0.2));
+  opacity: 0;
+}
+.cat.catch .cat-mote {
+  animation: cat-mote 1.3s ease-in;
+}
+@keyframes cat-blink {
+  50% {
+    transform: scaleY(0.08);
+  }
+}
+@keyframes cat-tail {
+  30% {
+    transform: rotate(-9deg);
+  }
+  65% {
+    transform: rotate(7deg);
+  }
+}
+@keyframes cat-swat {
+  35% {
+    transform: rotate(60deg);
+  }
+  50% {
+    transform: rotate(128deg);
+  }
+  62% {
+    transform: rotate(96deg);
+  }
+}
+@keyframes cat-look {
+  20%,
+  60% {
+    transform: rotate(-9deg);
+  }
+}
+@keyframes cat-mote {
+  0% {
+    transform: translate(-64px, -46px);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  48% {
+    transform: translate(0, 0);
+    opacity: 1;
+  }
+  56% {
+    transform: translate(2px, 6px) scale(0.3);
+    opacity: 0;
+  }
+}
+/* the cat's line in a window */
+.cat-says {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+.cat-says .cat-face {
+  flex: none;
+  width: 62px;
+}
+.cat-says .modal-text {
+  flex: 1;
+  min-width: 0;
+}
+/* the tip: a bubble with the cat's face, an arrow and a ring around the thing */
+#cat-ring,
+#cat-tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 65;
+}
+#cat-ring {
+  border: 3px solid var(--brass-solid);
+  border-radius: 20px;
+  pointer-events: none;
+}
+#cat-ring::after {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border: 3px solid var(--brass-light);
+  border-radius: 26px;
+  opacity: 0;
+  animation: polish-pulse 1.4s ease-in-out infinite;
+}
+#cat-tip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(330px, calc(100% - 16px));
+  padding: 10px 14px 10px 10px;
+  border-radius: 20px;
+  border: 3px solid var(--brass-solid);
+  background: var(--card-solid);
+  box-shadow: 0 5px 0 var(--step);
+  color: var(--text);
+  text-align: left;
+}
+#cat-tip.hidden,
+#cat-ring.hidden {
+  display: none;
+}
+#cat-tip .tip-face {
+  flex: none;
+  width: 62px;
+}
+#cat-tip .tip-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#cat-tip .tip-line {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  line-height: 1.25;
+}
+#cat-tip .tip-line b {
+  color: var(--brass-light);
+}
+#cat-tip .tip-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--fs-caption);
+}
+#cat-tip .tip-foot small {
+  font-size: var(--fs-caption);
+  color: var(--text-2);
+}
+#cat-tip .tip-foot b {
+  margin-left: auto;
+  padding: 3px 14px;
+  border-radius: 999px;
+  background: var(--mint);
+  color: var(--on-color);
+  font-weight: 800;
+}
+#cat-tip .tip-arrow {
+  position: absolute;
+  left: var(--ax, 50%);
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  background: var(--card-solid);
+  border: solid var(--brass-solid);
+  border-width: 0 3px 3px 0;
+  transform: rotate(45deg);
+}
+#cat-tip[data-side='above'] .tip-arrow {
+  bottom: -11px;
+}
+#cat-tip[data-side='below'] .tip-arrow {
+  top: -11px;
+  transform: rotate(225deg);
+}
+#cat-tip[data-side='over'] .tip-arrow {
+  display: none;
+}
+#sheet .btn.pulse {
+  position: relative;
+}
+#sheet .btn.pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 3px solid var(--brass-light);
+  opacity: 0;
+  animation: polish-pulse 1.4s ease-in-out infinite;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  #cat-ring::after,
+  #sheet .btn.pulse::after {
+    animation: none;
+  }
+}
+/* «≈ 8 см» after a long name goes to the next line whole */
+#item-name .size {
+  white-space: nowrap;
+}

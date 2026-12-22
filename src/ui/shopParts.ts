@@ -149,6 +149,8 @@ export class OrderCard {
       pieces: { thumb: string | null; done: boolean }[];
       caption?: string;
       ready: boolean;
+      /** The first order, closed by the cat (7.3): the button pulses. */
+      gift?: boolean;
       give: string;
       progress: string;
       ring?: string;
@@ -165,7 +167,7 @@ export class OrderCard {
       )
       .join('');
     const act = o.ready
-      ? `<button class="btn mint order-give" data-modal="give-${o.slot}"><span class="btn-txt">${o.give}</span></button>`
+      ? `<button class="btn mint order-give${o.gift ? ' pulse' : ''}" data-modal="give-${o.slot}"><span class="btn-txt">${o.give}</span></button>`
       : `<span class="order-progress">${o.progress}</span>`;
     return `<div class="order-card${o.ready ? ' ready' : ''}" data-slot="${o.slot}">
       <div class="order-top"><span class="order-portrait ${o.ring ?? ''}">${pic}</span>

@@ -5,7 +5,7 @@ import { normalizeDecor } from './decor';
 import { normalizeDaily } from './daily';
 import { normalizeDayItem, normalizeWeekly } from './today';
 import { DISPLAY_PLACES_MAX, furnitureById, shopBonuses, tierOf } from './shop';
-import { ITEMS, RARITIES } from './config';
+import { ITEMS, RARITIES, TOOLS } from './config';
 import { createState, type GameState } from './state';
 import { ORDER_SLOTS, type Order } from './orders';
 import type { GameEvent } from './events';
@@ -137,6 +137,9 @@ function normalize(state: GameState): GameState {
     decor: normalizeDecor(state.decor),
     // a player who already restored furniture before 6.4 has had their first restore
     freeRestore: typeof state.freeRestore === 'boolean' ? state.freeRestore : !Object.values(state.furniture ?? {}).some((t) => Number(t) > 0),
+    // the cat's gifts (7.3) are for the first tool and the first order
+    freeTool: typeof state.freeTool === 'boolean' ? state.freeTool : !(Array.isArray(state.toolsOwned) && TOOLS.some((x) => x.tier > 1 && state.toolsOwned.includes(x.id))),
+    freeOrder: typeof state.freeOrder === 'boolean' ? state.freeOrder : !(num(state.stats?.ordersDone) > 0),
     daily: normalizeDaily(state.daily),
     boost: num(state.boost),
     dayItem: normalizeDayItem(state.dayItem),

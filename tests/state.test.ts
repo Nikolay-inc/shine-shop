@@ -64,6 +64,7 @@ describe('album', () => {
 describe('shop', () => {
   it('tools are bought in order and need coins', () => {
     const s = createState(1);
+    s.freeTool = false; // the cat's gift (7.3): tests/tips.test.ts
     expect(buyTool(s, 'washer')).toEqual({ ok: false, reason: 'locked' });
     expect(buyTool(s, 'brush')).toEqual({ ok: false, reason: 'coins' });
     s.economy.coins = 1000;

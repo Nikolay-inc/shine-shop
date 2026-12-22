@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  goals, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
@@ -137,6 +137,7 @@ export class Game {
     const { data, isNew } = this.saves.load();
     this.data = data;
     this.state = data.state;
+    if (this.tipsOff) this.state.freeTool = this.state.freeOrder = false;
     this.log = new EventLog(data.events);
     this.sessions = new SessionTracker(() => this.state.session, (v) => (this.state.session = v));
     this.logSessions(this.sessions.start(Date.now()), isNew);
@@ -214,6 +215,44 @@ export class Game {
     await this.offerDaily();
   }
 
+  // ---------- the cat's introductions (7.3) ----------
+
+  /** ?tips=off — no introductions and no gifts of the cat (e2e checks of other things; checkCat opens the game without it). */
+  private readonly tipsOff = new URLSearchParams(location.search).get('tips') === 'off';
+  private touring = false;
+  /** The item that already had a window of its own accord: the cat keeps quiet until the next one. */
+  private windowOn = 0;
+
+  private noteWindow() {
+    const c = this.state.current;
+    this.windowOn = c && !c.done ? c.n : this.state.restored + 1;
+  }
+
+  /**
+   * The cat shows a screen: a bubble per step with an arrow to the thing, each step once in the game. A tap on the
+   * bubble or on the thing goes on; leaving the screen stops the tour, the rest comes on the next visit.
+   */
+  private async runTour(tour: TourId) {
+    if (this.tipsOff) return;
+    // straight from one screen to another: the old tip leaves, the new screen gets its own tour
+    this.ui.dismissCat();
+    while (this.touring) await wait(50);
+    this.touring = true;
+    try {
+      for (const n of tourLeft(tour, this.data.profile.tipsSeen)) {
+        await wait(300); // the sheet has slid in, the tapped thing has re-rendered
+        const end = await this.ui.catStep(tour, n, () => {
+          this.markTip(tourTip(tour, n));
+          this.sound.click();
+        });
+        // «Дальше» without taking the gift: «already in your hand» waits until the tool is bought
+        if (end === 'gone' || (tour === 'tools' && n === 2 && this.state.freeTool)) break;
+      }
+    } finally {
+      this.touring = false;
+    }
+  }
+
   // ---------- daily reward (7.1) ----------
 
   /** The day the window opened by itself (once a day; ?daily=off — never, for e2e). */
@@ -222,7 +261,9 @@ export class Game {
 
   /** The calendar opens by itself once a local day: at the start or between two items. */
   private async offerDaily() {
-    if (this.dailyDue() && !this.ui.modalOpen) await this.openDaily();
+    if (!this.dailyDue() || this.ui.modalOpen) return;
+    await this.openDaily();
+    this.noteWindow();
   }
 
   private dailyDue(): boolean {
@@ -303,6 +344,7 @@ export class Game {
     this.ui.refresh();
     this.save();
     await this.ui.showWeeklyDone(r);
+    this.noteWindow();
   }
 
   private exclusivePics = new Map<string, string>();
@@ -329,7 +371,7 @@ export class Game {
     const goal = zone('#goals');
     const info = zone('#item-info');
     const top = goal.bottom > goal.top ? goal.bottom + 8 : zone('#hud .top').bottom + 8;
-    this.stage.setHudZones([zone('#helper-widget'), zone('#today-bubble')].filter((z) => z.right > z.left), { top, bottom: info.top - 6 });
+    this.stage.setHudZones([zone('#helper-widget'), zone('#today-bubble'), zone('#cat-ws')].filter((z) => z.right > z.left), { top, bottom: info.top - 6 });
   }
 
   private silhouettes = new Map<string, string | null>();
@@ -395,6 +437,7 @@ export class Game {
     item.uniforms.uDull.value = canPolish(c.n) ? 1 : 0;
     this.cleaner.reset(item.raster, itemLayers(def), dirt.amounts, dirt.stickers, dirt.cracks);
     this.teach = null;
+    this.ui.catPoints(false);
     this.streakT = this.streakLevel = this.streakP = 0;
     this.streakLog = [];
     this.ui.refresh();
@@ -434,6 +477,7 @@ export class Game {
     const unseen = itemLayers(def).filter((l) => needsIntro(l) && ready(l.id) && !tips.includes(introTip(l.id)));
     for (const l of unseen) {
       await this.showIntro(l.id);
+      this.noteWindow();
       tips.push(introTip(l.id));
       this.save();
     }
@@ -667,6 +711,7 @@ export class Game {
   private hideTeachHand() {
     if (!this.teach) return;
     this.teach.hand = false;
+    this.ui.catPoints(false);
     this.teach.stuckT = 0; // 8 s from when the player took over
     this.ui.showHint(false);
   }
@@ -709,9 +754,11 @@ export class Game {
     }
     if (!tc.hand || this.input.cleaning) {
       if (!tc.hand) return;
+      this.ui.catPoints(false);
       this.ui.showHint(false);
       return;
     }
+    this.ui.catPoints(true);
     if (tc.gesture === 'trace') {
       this.traceHand(tc, dt);
       return;
@@ -967,6 +1014,8 @@ export class Game {
     this.ui.updateToday();
     this.updateHudZones();
   }
+  /** Tips of the cat not shown yet (7.3). */
+  debugTips = () => TOUR_IDS.flatMap((id) => tourLeft(id, this.data.profile.tipsSeen).map((n) => tourTip(id, n)));
   debugThemes = () => WEEKLY_THEMES.map((w) => w.id);
   debugThemeDecor = (id: string) => weeklyTheme(id).decor;
 
@@ -1437,6 +1486,8 @@ export class Game {
       if (!seen.includes(TIP_GOAL) && g && g.kind !== 'album' && g.have >= g.need) want = 'goal';
       else if (!seen.includes(TIP_HELPERS) && this.ui.canHelp) want = 'helpers';
     }
+    // the item of the day appeared (7.2): the cat shows its bubble — alone, not right after another window
+    if (!want && !busy && !this.touring && this.state.dayItem && !this.state.dayItem.done && !this.state.current?.day && this.windowOn !== this.state.current?.n && tourLeft('today', seen).length) void this.runTour('today');
     if (want !== this.tipShown) {
       this.tipShown = want;
       this.ui.tipHand(want);
@@ -1472,6 +1523,7 @@ export class Game {
     this.ui.refresh();
     this.save();
     await this.ui.showCollectionDone(r);
+    this.noteWindow();
   }
 
   /** Album card tapped: the restored item turning in a window (no cleaning). */
@@ -1656,15 +1708,22 @@ export class Game {
   }
 
   /** The orders sheet (from the hall): hand filled orders over; it reopens after each one. */
+  /** The orders tour starts once there is an order to show. */
+  private async ordersTour() {
+    if (this.state.orders.slots.some(Boolean)) await this.runTour('orders');
+  }
+
   private async openOrders() {
     if (this.ui.modalOpen) return;
     for (const o of this.state.orders.slots) if (o) o.seen = true;
     this.ui.renderStore(true);
     this.preloadPortraits();
+    void this.ordersTour();
     for (;;) {
       const slot = await this.ui.showOrders();
       if (slot === null) break;
       const rep0 = this.state.repTierPaid;
+      giftOrder(this.state, slot); // the first one: the cat has the item (7.3)
       const res = completeOrder(this.state, slot);
       if (!res.ok) break;
       const o = res.order;
@@ -1865,12 +1924,18 @@ export class Game {
             this.ui.tipHand(null);
           }
         }
+        if (tab === 'collection' || tab === 'profile') void this.runTour(tab);
         // the store / collection / profile screens are HTML over the paused canvas: no fps window spans the pause
         this.qWin.hidden = true;
       },
-      sheetChanged: (open: boolean) => {
+      sheetChanged: (open: boolean, kind?: string) => {
         this.sheetOpen = open;
         if (open) this.input.cancel();
+        // the first tool is affordable: the cat shows the shop and gives it (7.3)
+        const s = this.state;
+        const gift = s.freeTool && toolPrice(s, TOOLS[1]) === 0;
+        const taken = !s.freeTool && s.tool === TOOLS[1].id && this.data.profile.tipsSeen.includes(tourTip('tools', 2));
+        if (kind === 'shop' && (gift || taken)) void this.runTour('tools');
       },
     };
   }
@@ -2092,6 +2157,7 @@ export class Game {
     const dt = c.animDt;
     this.credit(c);
     this.dailyFrame(dt);
+    this.ui.cat.frame(now, !this.away && this.phase === 'clean' && this.input.cleaning);
 
     // fps over 2 s windows → adaptive pixel ratio (src/core/quality.ts)
     const frameMs = this.fpsLast ? now - this.fpsLast : 0;

@@ -62,7 +62,7 @@ async function contrast(page: Page): Promise<string[]> {
   // tsx keeps function names with an __name helper the page does not have (a string is not transformed)
   await page.evaluate('window.__name = window.__name || ((f) => f)');
   // what lies on top of a text is found with elementFromPoint, so every element must take the hit for a moment
-  const hits = await page.addStyleTag({ content: '#app, #app * { pointer-events: auto !important; }' });
+  const hits = await page.addStyleTag({ content: '#app, #app *:not(#cat-ring) { pointer-events: auto !important; } #cat-ring { pointer-events: none !important; }' });
   // looping animations (pulses) stop where they are: the boxes and the screenshot must show the same moment
   const still = await page.addStyleTag({ content: '#app *, #app *::before, #app *::after { animation-play-state: paused !important; }' });
   let runs: TextRun[] = await page.evaluate(() => {
@@ -96,7 +96,13 @@ async function contrast(page: Page): Promise<string[]> {
         .map((r) => ({ x: Math.max(cl, r.left), y: Math.max(ct, r.top), w: Math.min(cr, r.right) - Math.max(cl, r.left), h: Math.min(cb, r.bottom) - Math.max(ct, r.top) }))
         .filter((r) => r.w > 2 && r.h > 2);
       // a line under a window, a sheet, a tab bar or a flying icon is not seen there: only the uncovered lines count
+      // the cat's bubble (7.3) lies over a part of a line, its ring crosses one: such a line is not what is read then
+      const tip = document.querySelector('#cat-tip:not(.hidden)'), ring = document.querySelector('#cat-ring:not(.hidden)');
+      const tb = tip && !tip.contains(el) ? tip.getBoundingClientRect() : null, rb = ring && !tip?.contains(el) ? ring.getBoundingClientRect() : null;
+      const meets = (r: { x: number; y: number; w: number; h: number }, b: DOMRect, d: number) => r.x < b.right + d && r.x + r.w > b.left - d && r.y < b.bottom + d && r.y + r.h > b.top - d;
+      const inside = (r: { x: number; y: number; w: number; h: number }, b: DOMRect) => r.x > b.left + 3 && r.x + r.w < b.right - 3 && r.y > b.top + 3 && r.y + r.h < b.bottom - 3;
       const seen = rects.filter((r) => {
+        if ((tb && meets(r, tb, 2)) || (rb && meets(r, rb, 8) && !inside(r, rb))) return false;
         const hit = document.elementFromPoint(r.x + r.w / 2, r.y + r.h / 2);
         if (!hit || hit === el || el.contains(hit) || hit.contains(el)) return true;
         if (hit.closest('img, canvas, svg')) return false;
@@ -291,7 +297,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   page.on('console', (m) => m.type() === 'error' && out.push(`[${lang}] console: ${m.text()}`));
   await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: T > 1 ? 1 : 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
   await page.evaluateOnNewDocument(() => localStorage.clear());
-  const q = `lang=${lang}&daily=off${T > 1 ? '&quality=low' : ''}`;
+  const q = `lang=${lang}&daily=off&tips=off${T > 1 ? '&quality=low' : ''}`;
   await page.goto(`${url}${url.includes('?') ? '&' : '?'}${q}`, { waitUntil: 'load', timeout: 60_000 * T });
   await page.waitForFunction(() => (window as any).__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
   await sleep(600);
@@ -617,6 +623,62 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     g.state.decor.exclusive = k.exclusive;
   });
   await sleep(700);
+  // the cat (7.3): every tip on its screen, with the gifts it talks about
+  {
+    const tip = async (id: string) => {
+      const [tour, n] = id.split(':');
+      await page.evaluate((tour, n) => void (window as any).__shine.ui.catStep(tour, n, () => {}), tour, Number(n));
+      await page.waitForSelector('#cat-tip:not(.hidden)', { visible: true });
+      await sleep(350);
+      out.push(...(await audit(page, `${lang} cat ${id}`)));
+      await page.click('#cat-tip');
+      await sleep(150);
+    };
+    await page.evaluate(() => {
+      const g = (window as any).__shine, s = g.state;
+      (window as any).__keep = { restored: s.restored, toolsOwned: s.toolsOwned, tool: s.tool, coins: s.economy.coins, orders: s.orders, freeRestore: s.freeRestore, album: s.album };
+      Object.assign(s, { freeTool: true, freeOrder: true, freeRestore: false, toolsOwned: ['sponge'], tool: 'sponge', restored: 40 });
+      s.economy.coins = 60;
+      s.orders = { ...s.orders, slots: [], wait: [0, 0, 0] }; // the board of the orders step above still waited for customers
+      g.ui.refresh();
+    });
+    await openSheet(page, 'shop');
+    await tip('tools:1');
+    await tip('tools:2');
+    await page.evaluate(() => {
+      const g = (window as any).__shine;
+      Object.assign(g.state, { toolsOwned: ['sponge', 'brush'], tool: 'brush', freeTool: false });
+      g.ui.refresh();
+    });
+    await sleep(300);
+    await tip('tools:3');
+    await closeSheet(page);
+    await openTab(page, 'store');
+    await page.waitForSelector('#store-orders', { visible: true });
+    await sleep(600);
+    await page.click('#store-orders');
+    await page.waitForSelector('#modal .order-give.pulse', { visible: true });
+    await sleep(400);
+    for (const n of [1, 2, 3]) await tip(`orders:${n}`);
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    await openTab(page, 'collection');
+    for (const n of [1, 2, 3]) await tip(`collection:${n}`);
+    await openTab(page, 'profile');
+    for (const n of [1, 2]) await tip(`profile:${n}`);
+    await openTab(page, 'workshop');
+    await page.evaluate(() => (window as any).__shine.debugToday('mantelclock', 'epic', 'brass', 0));
+    await sleep(700);
+    await tip('today:1');
+    await page.evaluate(() => {
+      const g = (window as any).__shine, k = (window as any).__keep;
+      const { coins, ...rest } = k;
+      Object.assign(g.state, rest, { freeOrder: false, dayItem: null, weekly: null });
+      g.state.economy.coins = coins;
+      g.ui.refresh();
+    });
+    await sleep(300);
+  }
   // offline window
   // (5.3: items found and the capped time; the ×2 button switched on so its text is checked too)
   await page.evaluate(() => {
