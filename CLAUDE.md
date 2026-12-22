@@ -37,6 +37,7 @@ node scripts/fetch-models.mjs --search [--only id,…] [--no-measure]  # кан�
 npm run weight    # после build: стартовая загрузка < 15 МБ, весь dist < 40 МБ (в CI)
 npm run i18n-check  # переводы: ключи/формы/нет русского в коде + Chrome: все листы и окна на qps, en, uk (375×667)
 npm run e2e       # после build: vite preview на свободном порту → shots --check → остановка сервера
+npm run e2e -- --part=play|screens|wide   # одна из трёх независимых частей (без флага — все подряд)
 node scripts/shots.mjs [url] [outDir]   # headless-прогон в Chrome + скриншоты (нужен запущенный сервер)
 node scripts/shots.mjs --check [url]    # то же без скриншотов: exit 1 при ошибке в консоли или недочищенном за 40 проходов предмете
 ```
@@ -99,7 +100,7 @@ Metal на Mac, SwiftShader на Linux (CI), D3D11 на Windows. Програм�
 касаний в строке зигзага. Проверка «дочищается за 40 проходов» там не делается: на раннере GitHub 2–5 кадров/с,
 касания склеиваются, полная чистка шла 25 мин. Первый предмет на 375×667 получает `SOFT_PASSES` = 3 прохода настоящими
 касаниями (прогресс должен дойти до 15 %), дальше он, остальные предметы и первый на 430×932 (там проверяются вёрстка
-и тексты) дочищаются программно через `debugCleanAll`. Проверка 40 проходов — в обычном `npm run e2e` на своей машине. Шаг e2e в CI ограничен 25 мин.
+и тексты) дочищаются программно через `debugCleanAll`. Проверка 40 проходов — в обычном `npm run e2e` на своей машине. Каждая часть e2e в CI ограничена 25 мин.
 Прогон как в CI на своей машине: `E2E_GPU=swiftshader npm run e2e` (~3,5 мин на Mac; раннер GitHub в разы медленнее).
 В логе — время каждого этапа `[e2e Ns]`; в CI ключевые этапы и ошибки дублируются аннотациями GitHub (`::notice`/`::error`) —
 их видно на странице прогона и через API без входа, в отличие от логов. `window.__shine.debugInfo()` отдаёт то, что проверяет
@@ -609,4 +610,4 @@ e2e: экранные координаты и радиус предмета, ф�
 - Коммиты на английском в формате Conventional Commits: `feat: ...`, `fix: ...`, `chore: ...`, `test: ...`, `docs: ...`.
 - Тексты: никакого текста в коде — только ключи в `src/i18n/*.json` (все три языка сразу), новый текст проверяется
   `npm run i18n-check`.
-- CI (`.github/workflows/deploy.yml`): `npm test` → `npm run verify` → build с `--base=/<repo>/` → `npm run i18n-check` → `npm run e2e` (Chrome через `browser-actions/setup-chrome`) → проверка веса (`scripts/weight.ts`) → деплой на GitHub Pages (только `main`).
+- CI (`.github/workflows/deploy.yml`): три задания параллельно — `build` (`npm test` → `npm run verify` → build с `--base=/<repo>/` → вес `scripts/weight.ts`), `i18n` (`npm run i18n-check -- --langs X`, по машине на язык: qps, en, uk; лимит 15 мин) и `e2e` (`npm run e2e -- --part=X`, по машине на часть; лимит 25 мин; Chrome через `browser-actions/setup-chrome`) → деплой на GitHub Pages, когда зелёные все (только `main`). На одной машине проверки не укладывались в лимит: на раннере ~4 мин на язык. Части e2e: `play` — 375×667, прохождение; `screens` — 375×667, тексты, лавка и окна; `wide` — 430×932 с вырезом, без WebGL, сохранение v1, «уменьшить движение». Новый язык или часть — добавить в матрицу, это проверяет `tests/ci.test.ts`.

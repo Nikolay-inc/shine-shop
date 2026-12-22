@@ -6,7 +6,7 @@
 //     does not fit its box (scrollWidth > clientWidth) or leaves the screen, or is hard to read: every visible text
 //     against the pixels under it (a screenshot with the text hidden) needs contrast ≥ 4.5:1 (≥ 3:1 from 24 px), and
 //     its colour must come from the table in docs/design/README.md (Р.3).
-// Flags: --static (no browser), --langs qps,en (own list; ru is covered by npm run e2e), --url http://… (a running
+// Flags: --static (no browser), --langs qps,en (own list, CI runs one language per machine; ru is covered by npm run e2e), --url http://… (a running
 // server; otherwise a Vite dev server on a free port is started and stopped), --shots <dir> (a screenshot of every
 // audited state), --inject <css> (extra CSS on every page: to see that the check catches a broken layout).
 

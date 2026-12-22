@@ -658,7 +658,8 @@ button {
 .item-line .size {
   font-size: var(--fs-caption);
   font-weight: 700;
-  color: var(--text-2);
+  /* straight on the scene: --text-2 falls to 4.49:1 over the light spot on the bench */
+  color: var(--text);
 }
 .badge {
   display: inline-block;

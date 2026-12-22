@@ -2,6 +2,9 @@
 //   node scripts/shots.mjs [url] [outDir]       screenshots into docs/screenshots
 //   node scripts/shots.mjs --check [url]        no screenshots; exit 1 on a console error or an item that
 //                                               does not get clean within 40 passes
+//   --part=play|screens|wide                    one of three independent parts (CI runs them on separate machines):
+//                                               play — 375×667, the play-through; screens — 375×667, texts, shop and
+//                                               windows; wide — 430×932 with a notch, no WebGL, v1 save, reduced motion
 // Chrome: env CHROME, otherwise the standard install paths of macOS / Linux / Windows.
 import puppeteer from 'puppeteer-core';
 import { existsSync, readFileSync } from 'node:fs';
@@ -14,6 +17,9 @@ const CHECK = argv.includes('--check');
 const positional = argv.filter((a) => !a.startsWith('--'));
 const URL_RAW = positional[0] ?? 'http://localhost:5173/';
 const OUT = positional[1] ?? 'docs/screenshots';
+export const PARTS = ['play', 'screens', 'wide'];
+const PART = argv.find((a) => a.startsWith('--part='))?.slice('--part='.length);
+if (PART !== undefined && !PARTS.includes(PART)) throw new Error(`--part=${PART}: expected ${PARTS.join(' | ')}`);
 const MAX_PASSES = 40;
 /** Slow software GL (CI): real touches only for this many passes, then the item is finished programmatically. */
 const SOFT_PASSES = 3;
@@ -2214,8 +2220,7 @@ async function run(browser, vw, vh, tag, full, safe = false) {
     step('items cleaned', true); await checkTimeAndSessions(page);
     step('time/sessions checked'); await checkSheetsAndQuality(page);
     step('sheets/quality checked', true); await checkHelpersAndLevels(page, tag);
-    step('helpers/levels checked'); await checkTexts(page, tag); await checkShopTour(page, tag, false); await checkTabs(page, tag, false); await checkShop(page, tag, false); await checkShowcase(page, tag, false); await checkOrders(page, tag, false); await checkDecor(page, tag, false); await checkIntroCards(page, tag, false);
-    step('texts checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
+    step('helpers/levels checked'); report.itemsCheckedForOverlap = await checkWidgetOverlap(page);
     step(`widget overlap checked (${report.itemsCheckedForOverlap} items)`, true); report.uvItems = (await checkUvMask(page)).length;
     step('uv checked'); await checkThinWall(page);
     step('thin wall checked'); await checkLayerIntros(page, tag);
@@ -2286,12 +2291,22 @@ if (isMain) {
   const browser = await puppeteer.launch({ executablePath: findChrome(), headless: true, args: chromeArgs(GPU_PLATFORM), protocolTimeout: 600_000 });
   let code = 0;
   try {
-    const a = await run(browser, 375, 667, '375x667', true);
-    const b = await run(browser, 430, 932, '430x932', false, true);
-    step('430x932 done', true); await checkNoWebgl();
-    step('no-webgl checked'); await checkV1Save(browser); step('v1 save checked'); await checkReducedMotion(browser);
-    step('reduced motion checked');
-    console.log(JSON.stringify({ a: { ...a, events: undefined }, b, eventTypes: [...new Set(a.events)] }, null, 2));
+    const on = (part) => PART === undefined || PART === part;
+    const reports = {};
+    if (on('play')) reports.play = await run(browser, 375, 667, '375x667', true);
+    if (on('screens')) {
+      reports.screens = await run(browser, 375, 667, '375x667', false);
+      step('375x667 screens done', true);
+    }
+    if (on('wide')) {
+      reports.wide = await run(browser, 430, 932, '430x932', false, true);
+      step('430x932 done', true); await checkNoWebgl();
+      step('no-webgl checked'); await checkV1Save(browser);
+      step('v1 save checked'); await checkReducedMotion(browser);
+      step('reduced motion checked', true);
+    }
+    const { play } = reports;
+    console.log(JSON.stringify({ ...reports, ...(play && { play: { ...play, events: undefined }, eventTypes: [...new Set(play.events)] }) }, null, 2));
     console.log(errors.length ? `CONSOLE ERRORS:\n${errors.join('\n')}` : 'console: no errors');
     if (failures.length) console.log(`FAILURES:\n${failures.join('\n')}`);
     if (CHECK && (errors.length || failures.length)) code = 1;

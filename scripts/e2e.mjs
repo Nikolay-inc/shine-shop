@@ -1,5 +1,5 @@
 // npm run e2e: serves the built dist/ with `vite preview` on a free port, runs `shots.mjs --check`, stops the server.
-// Needs a build first (npm run build). Works with any base: it is read from dist/index.html.
+// `npm run e2e -- --part=play|screens|wide` runs one part (see shots.mjs). Needs a build first (npm run build). Works with any base: it is read from dist/index.html.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
@@ -31,7 +31,7 @@ const url = `http://127.0.0.1:${port}${base}`;
 console.log(`e2e: serving dist at ${url}`);
 
 const code = await new Promise((resolve) => {
-  const child = spawn(process.execPath, [path.join(root, 'scripts', 'shots.mjs'), '--check', url], { stdio: 'inherit', env: process.env });
+  const child = spawn(process.execPath, [path.join(root, 'scripts', 'shots.mjs'), '--check', ...process.argv.slice(2), url], { stdio: 'inherit', env: process.env });
   child.on('exit', (c) => resolve(c ?? 1));
 });
 

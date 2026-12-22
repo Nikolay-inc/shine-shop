@@ -28,17 +28,6 @@ jobs:
       - run: npm test
       - run: npm run verify
       - run: npm run build -- --base=/${{ github.event.repository.name }}/
-      # e2e: headless Chrome plays through the built game (no console errors, items get clean)
-      - uses: browser-actions/setup-chrome@v2
-        id: chrome
-      - run: npm run i18n-check
-        timeout-minutes: 10
-        env:
-          CHROME: ${{ steps.chrome.outputs.chrome-path }}
-      - run: npm run e2e
-        timeout-minutes: 25
-        env:
-          CHROME: ${{ steps.chrome.outputs.chrome-path }}
       - name: Check bundle weight (start load < 15 MB, dist < 40 MB)
         run: npx tsx scripts/weight.ts dist
       - uses: actions/configure-pages@v6
@@ -48,9 +37,53 @@ jobs:
         with:
           path: dist
 
+  # Браузерные проверки идут параллельно с build, каждая на своей машине: на одной они не укладывались в лимит
+  # (программный рендер). Деплой ждёт все.
+  i18n:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [qps, en, uk]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: browser-actions/setup-chrome@v2
+        id: chrome
+      - run: npm run i18n-check -- --langs ${{ matrix.lang }}
+        timeout-minutes: 15
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+
+  # e2e: headless Chrome plays through the built game (no console errors, items get clean)
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [play, screens, wide]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build -- --base=/${{ github.event.repository.name }}/
+      - uses: browser-actions/setup-chrome@v2
+        id: chrome
+      - run: npm run e2e -- --part=${{ matrix.part }}
+        timeout-minutes: 25
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+
   deploy:
     if: github.ref == 'refs/heads/main'
-    needs: build
+    needs: [build, i18n, e2e]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
