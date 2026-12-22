@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { SKINS } from '../src/core/config';
-import { chestModel, coinModel, gemModel, studioScene, toolModel, type SpriteTool } from '../src/game/spriteArt';
+import { boostModel, chestModel, coinModel, giftModel, gemModel, studioScene, toolModel, type SpriteTool } from '../src/game/spriteArt';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -16,6 +16,8 @@ function build(name: string): THREE.Object3D {
   if (name === 'coin') return coinModel();
   if (name === 'gem') return gemModel();
   if (name === 'chest') return chestModel();
+  if (name === 'gift') return giftModel();
+  if (name === 'boost') return boostModel();
   // tool-<tool>-<skin>
   const [, tool, skin] = name.split('-');
   const k = SKINS.find((x) => x.id === skin)!;

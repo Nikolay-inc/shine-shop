@@ -5,9 +5,10 @@
 // the greedy purchases.
 import { HELPERS, ITEM_OVERHEAD_SECONDS, OFFLINE_WINDOW_SECONDS, POLISH_FROM, POLISH_SECONDS, POLISH_SIM_ITEMS, POLISH_SIM_SHARE, SPECIAL_TOOLS, TOOLS, TURN_SECONDS } from './config';
 import { FURNITURE, FURNITURE_MAX_TIER, hallOpen } from './shop';
+import { dayFromNum } from './calendar';
 import { canPolish, cleanSeconds, helperCost, itemById, specialAvailable, toolLevelCost } from './economy';
 import {
-  activeTool, buyHelper, buyTool, collectOffline, furnitureTier, furnitureCostFor, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
+  activeTool, claimDaily, type DailyPrize, buyHelper, buyTool, collectOffline, furnitureTier, furnitureCostFor, helperIncome, upgradeFurniture, newestTool, toolLevel, upgradeTool, completeItem, createState, currentShine, sellCurrent, setPolish, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, displayCount, displayIncome, currentDisplayItem, displayOpen, displayShineRate, putOnDisplay, suggestPlace,
   type CollectionReward, type GameState,
 } from './state';
 
@@ -232,6 +233,10 @@ export function buyFurniture(s: GameState): FurnitureBuy[] {
   return out;
 }
 
+/** The daily reward (7.1) as soon as it is there; `day` — days since the start of the run. */
+export const claimModelDaily = (s: GameState, day: number): (DailyPrize & { step: number }) | null => claimDaily(s, dayFromNum(MODEL_DAY0 + day));
+const MODEL_DAY0 = 20_000;
+
 // ---------------------------------------------------------------------------
 // 14 days
 
@@ -245,7 +250,7 @@ export interface EconEvent {
   session: number;
   /** Day, 1-based. */
   day: number;
-  kind: 'tool' | 'level' | 'helper' | 'furniture' | 'card' | 'collection' | 'display' | 'order' | 'rep';
+  kind: 'tool' | 'level' | 'helper' | 'furniture' | 'card' | 'collection' | 'display' | 'order' | 'rep' | 'daily';
   id: string;
   level?: number;
   cost?: number;
@@ -303,6 +308,12 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
     for (const u of buyCheapest(s)) push({ play, at, kind: u.kind, id: u.id, level: u.level, cost: u.cost });
     for (const f of buyFurniture(s)) push({ play, at, kind: 'furniture', id: f.id, level: f.tier, cost: f.shine });
   };
+  const daily = (d: number, at: number) => {
+    const r = claimModelDaily(s, d);
+    if (!r) return;
+    push({ play, at, kind: 'daily', id: String(r.step + 1), cost: r.coins });
+    buy(at);
+  };
   for (let d = 0; d < days; d++) {
     for (const hour of p.sessions) {
       const start = Math.max(d * DAY + hour * 3600, lastEnd ?? 0);
@@ -312,6 +323,7 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
         tickOrders(s, start - lastEnd);
         buy(start);
       }
+      daily(d, start);
       let t = 0;
       while (t < len) {
         const r = playItem(s, p);
@@ -322,6 +334,7 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
         if (r.displayed) push({ play, at, kind: 'display', id: r.itemId });
         if (r.orderDone) push({ play, at, kind: 'order', id: r.itemId });
         if (r.collection) push({ play, at, kind: 'collection', id: r.collection.id });
+        daily(d, at);
         buy(at);
         for (let t = reputationTier(s); repSeen < t; ) push({ play, at, kind: 'rep', id: String(++repSeen) });
       }
@@ -346,7 +359,7 @@ export function simulateEconomy(p: PlayerProfile, seed = 42, days = ECON_DAYS): 
     });
   }
   // the first hour counts purchases and new cards only; the wall — anything new (an order, a reputation tier too)
-  const progress = events.filter((e) => e.kind !== 'collection');
+  const progress = events.filter((e) => e.kind !== 'collection' && e.kind !== 'daily');
   const bought = events.filter((e) => BOUGHT.has(e.kind) || e.kind === 'card');
   return {
     profile: p.id,

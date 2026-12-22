@@ -47,6 +47,7 @@ describe('plurals and numbers', () => {
     setLocale('ru');
     expect(fmtShort(12345)).toMatch(/^12,3\sтыс\.$/);
     expect(fmtDuration(65)).toBe('1 мин 5 с');
+    expect(fmtDuration(900)).toBe('15 мин');
     expect(format('{name} ×{mul}', { name: 'Редкий', mul: 1.5 })).toBe('Редкий ×1,5');
   });
 

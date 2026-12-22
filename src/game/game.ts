@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  goals, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  goals, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
@@ -211,6 +211,61 @@ export class Game {
     if (new URLSearchParams(location.search).get('debug') === 'uv') void this.showUvReport();
     this.save(); // the pending reward is saved before the window shows: a reload cannot lose or double it
     await this.offerOffline();
+    await this.offerDaily();
+  }
+
+  // ---------- daily reward (7.1) ----------
+
+  /** The day the window opened by itself (once a day; ?daily=off — never, for e2e). */
+  private dailyShown = new URLSearchParams(location.search).get('daily') === 'off' ? 'off' : '';
+  private dailyT = 0;
+
+  /** The calendar opens by itself once a local day: at the start or between two items. */
+  private async offerDaily() {
+    if (this.dailyDue() && !this.ui.modalOpen) await this.openDaily();
+  }
+
+  private dailyDue(): boolean {
+    const today = dayOf(Date.now());
+    if (this.dailyShown === 'off' || this.dailyShown === today) return false;
+    syncDaily(this.state.daily, today);
+    return dailyReady(this.state, today);
+  }
+
+  /** The week's window; «Забрать» credits today's reward, closing leaves it for later (the gift in the header). */
+  async openDaily() {
+    const today = dayOf(Date.now());
+    if (this.ui.modalOpen || !dailyReady(this.state, today)) return;
+    if (this.dailyShown !== 'off') this.dailyShown = today;
+    if (!(await this.ui.showDaily(dailyStatus(this.state.daily, today)))) return;
+    // the day of the click: the window may have stood open over midnight
+    const r = claimDaily(this.state, dayOf(Date.now()));
+    if (!r) return;
+    this.logEvent('daily_claim', { day: r.step + 1, coins: r.coins, shine: r.shine, boost: r.boost, skin: r.skin ?? '' });
+    if (r.shine > 0) this.logEvent('earn_shine', { amount: r.shine, source: 'daily' });
+    this.save();
+    const box = this.root.getBoundingClientRect();
+    if (r.coins > 0) {
+      this.ui.coinPop(box.width / 2, box.height * 0.45, r.coins, true);
+      for (let i = 0; i < 6; i++) setTimeout(() => this.sound.coin(i), 600 + i * 70);
+    }
+    if (r.shine > 0) setTimeout(() => this.ui.shinePop(box.width / 2, box.height * 0.5, r.shine), r.coins > 0 ? 260 : 0);
+    if (r.boost > 0) {
+      const works = Object.values(this.state.helpers).some((l) => l > 0);
+      this.ui.toast(t(works ? 'toast.boost' : 'toast.boost_wait', { mul: BOOST_MUL, time: fmtDuration(this.state.boost) }));
+    }
+    this.sound.chime(!!r.skin);
+    this.ui.setDaily(false);
+    this.ui.refresh();
+    if (r.skin && (await this.ui.showDailySkin(r.skin))) this.selectSkin(r.skin);
+  }
+
+  /** Shows the gift while a reward waits (checked twice a second: midnight may pass with the game open). */
+  private dailyFrame(dt: number) {
+    this.dailyT -= dt;
+    if (this.dailyT > 0) return;
+    this.dailyT = 0.5;
+    this.ui.setDaily(dailyOpen(this.state) && dailyReady(this.state, dayOf(Date.now())));
   }
 
   /** HUD areas the item must stay clear of (Б13): the helper bubble, and the free band for framing (Р.4). */
@@ -995,6 +1050,10 @@ export class Game {
     }
     // the set's reward before the next item: its «Новое» card must not open under this window
     if (collection) await this.collectionDone(collection);
+    if (this.dailyDue()) {
+      if (!collection) await wait(1100); // the coins of the sale land first
+      await this.offerDaily();
+    }
     this.newItem();
     await this.loadCurrent();
     this.save();
@@ -1648,14 +1707,8 @@ export class Game {
         this.ui.refresh();
         this.save();
       },
-      selectSkin: (id: string) => {
-        this.state.skin = id;
-        this.syncCaches();
-        this.sound.click();
-        this.ui.setCursorTool(this.state.tool, id);
-        this.ui.refresh();
-        this.save();
-      },
+      selectSkin: (id: string) => this.selectSkin(id),
+      openDaily: () => void this.openDaily(),
       upgradeTool: (id: string) => {
         const r = upgradeTool(this.state, id);
         if (!r.ok) return;
@@ -1737,9 +1790,18 @@ export class Game {
     };
   }
 
+  private selectSkin(id: string) {
+    this.state.skin = id;
+    this.syncCaches();
+    this.sound.click();
+    this.ui.setCursorTool(this.state.tool, id);
+    this.ui.refresh();
+    this.save();
+  }
+
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'order_take', 'order_done', 'decor_place', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'order_take', 'order_done', 'decor_place', 'daily_claim', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],
@@ -1751,6 +1813,7 @@ export class Game {
       [t('stats.golden'), fmtNum(golden)],
       [t('stats.polished'), fmtNum(s.stats.polished)],
       [t('stats.orders_done'), fmtNum(s.stats.ordersDone)],
+      [t('stats.daily_claims'), fmtNum(s.daily.claims)],
       [t('stats.decor_bought'), fmtNum(s.stats.decorBought)],
       [t('stats.reputation'), `${fmtNum(s.reputation)} · ${reputationTier(s) + 1}`],
       [t('stats.coins_earned'), fmtNum(Math.floor(s.stats.coinsEarned))],
@@ -1760,12 +1823,14 @@ export class Game {
       [t('stats.coins_collections'), fmtNum(s.stats.coinsFromCollections)],
       [t('stats.coins_display'), fmtNum(s.stats.coinsFromDisplay)],
       [t('stats.coins_orders'), fmtNum(s.stats.coinsFromOrders)],
+      [t('stats.coins_daily'), fmtNum(s.stats.coinsFromDaily)],
       [t('stats.shine_earned'), fmtNum(s.stats.shineEarned)],
       [t('stats.shine_items'), fmtNum(s.stats.shineFromItems)],
       [t('stats.shine_collections'), fmtNum(s.stats.shineFromCollections)],
       [t('stats.shine_display'), fmtNum(s.stats.shineFromDisplay)],
       [t('stats.shine_orders'), fmtNum(s.stats.shineFromOrders)],
       [t('stats.shine_reputation'), fmtNum(s.stats.shineFromReputation)],
+      [t('stats.shine_daily'), fmtNum(s.stats.shineFromDaily)],
       [t('stats.shine_spent'), fmtNum(s.stats.shineSpent)],
       [t('stats.helper_income'), t('stats.per_sec', { rate: fmtDec(helperIncome(s)) })],
       [t('stats.tools'), s.toolsOwned.map((id) => tk(`tool.${id}`)).join(', ')],
@@ -1938,6 +2003,7 @@ export class Game {
     const c = this.clock.frame(now);
     const dt = c.animDt;
     this.credit(c);
+    this.dailyFrame(dt);
 
     // fps over 2 s windows → adaptive pixel ratio (src/core/quality.ts)
     const frameMs = this.fpsLast ? now - this.fpsLast : 0;

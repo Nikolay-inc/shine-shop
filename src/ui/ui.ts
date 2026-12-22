@@ -3,7 +3,7 @@
 import {
   COLLECTIONS, HELPERS, RARITIES, SKINS, itemById, SPECIAL_TOOLS, TOOLS, albumCount, collectionCoins, collectionItems, collectionProgress, specialAvailable, goals, helperCost, helperCycle, helperRate, nextLockedItem, newestTool, strongestHelper, toolLevel, toolLevelCost, leveledTool,
   TOOL_MAX_LEVEL,
-  FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, hallFurniture, hallOpen, hallProgress, tierOf, helperIncome,
+  FURNITURE_MAX_TIER, HALLS, bonusAt, furnitureById, hallFurniture, hallOpen, hallProgress, tierOf, helperIncomeNow, BOOST_MUL, DAILY_REWARDS, dailyPrize, type DailyStatus,
   DECOR_KINDS, HALL_DECOR, decorPrice, decorVariants, decorOwned, decorPlaced, furnitureCostFor, type DecorKind, type DecorResult, type HallId,
   ORDER_POLISH, REP_TIERS, repTier, REP_MAX_TIER, REP_TIER_SHINE, REP_UNLOCKS, ordersOpen, repProgress, reputationTier, type Order,
   DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
@@ -20,6 +20,8 @@ import { reducedMotion } from './motion';
 const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" fill="currentColor"/></svg>';
 
 export interface UiActions {
+  /** The gift in the header: the daily reward (7.1). */
+  openDaily(): void;
   /** Sound off (settings window; player profile, not progress). */
   isMuted(): boolean;
   /** The player tapped the place a tip pointed at (Р.4: the goal opens the shop, the bubble the helpers). */
@@ -115,6 +117,7 @@ export class Ui {
             <div class="pill shine" id="shine-pill" aria-label="${t('hud.shine')}"><span class="ico">${ICONS.shine}</span><b id="shine">0</b></div>
           </div>
           <div class="top-actions">
+            <button class="icon-btn gift hidden" id="btn-daily" aria-label="${t('daily.title')}">${spriteImg('gift')}<span class="gift-dot" aria-hidden="true"></span></button>
             <button class="icon-btn" id="btn-settings" aria-label="${t('hud.settings')}">${ICONS.gear}</button>
           </div>
         </header>
@@ -122,6 +125,7 @@ export class Ui {
           <div id="goals"></div>
           <button id="helper-widget" aria-label="${t('hud.helpers')}">
             <span class="hw-face"><canvas width="128" height="96"></canvas><i class="hw-ring" id="hw-bar"></i></span>
+            <span class="hw-boost hidden" id="hw-boost">×${BOOST_MUL}</span>
             <span class="hw-dot" aria-hidden="true"></span>
             <small id="hw-sub"></small>
           </button>
@@ -195,6 +199,7 @@ export class Ui {
       else this.openSheet(g.dataset.kind === 'helper' ? 'helpers' : 'shop');
     });
     $('#btn-settings', this.root).addEventListener('click', () => void this.showSettings());
+    $('#btn-daily', this.root).addEventListener('click', () => this.a.openDaily());
     $('#polish-done', this.root).addEventListener('click', () => {
       const p = this.polishPick;
       this.polishPick = null;
@@ -289,6 +294,32 @@ export class Ui {
     if (this.sheet) this.renderSheet(false);
   }
 
+  private fitKey = '';
+  /**
+   * Б20: the sums must not run under the round buttons, nor the coins of a sheet over its title. Measured only when a
+   * length changes (a digit more, the gift, the width), not on every payout.
+   */
+  private fitHeader() {
+    const top = $('.top', this.root);
+    const len = (e: Element) => e.textContent!.length;
+    const sheetCoins = $('#sheet-coins', this.root), title = $('#sheet-title', this.root);
+    const key = [len(this.el.coins), len(this.el.shine), len(this.el.rate), $('#btn-daily', this.root).classList.contains('hidden'), this.root.clientWidth, len(sheetCoins), title.textContent].join('|');
+    if (key === this.fitKey) return;
+    this.fitKey = key;
+    const over = (e: HTMLElement) => e.scrollWidth > e.clientWidth;
+    const wallet = $('.wallet', this.root);
+    for (const step of ['0', '1', '2']) {
+      top.dataset.fit = step;
+      if (!over(wallet)) break;
+    }
+    const head = $('.sheet-head', this.root);
+    head.classList.remove('tight');
+    title.style.fontSize = '';
+    if (!over(title)) return;
+    head.classList.add('tight');
+    for (let px = Math.floor(parseFloat(getComputedStyle(title).fontSize)); over(title) && px > 14; px--) title.style.fontSize = `${px - 1}px`;
+  }
+
   /**
    * Cheap update on coin changes (helper payouts): coins, income, goal progress, "affordable" marks and the
    * open sheet's price buttons — all in place, no DOM is replaced.
@@ -298,9 +329,11 @@ export class Ui {
     this.coinsShown = s.economy.coins;
     this.el.coins.textContent = fmt(s.economy.coins);
     this.el.shine.textContent = fmt(s.economy.shine);
-    const rate = helperIncome(s);
+    const rate = helperIncomeNow(s);
+    $('#hw-boost', this.root).classList.toggle('hidden', !(s.boost > 0 && rate > 0));
     const rateText = rate > 0 ? t('hud.rate', { rate: fmtRate(rate) }) : '';
     this.el.rate.textContent = rateText;
+    this.fitHeader();
     if (rate > 0) this.el.hwSub.textContent = rateText;
     this.el.hw.classList.toggle('afford', rate === 0 && s.economy.coins >= HELPERS[0].unlockCost);
 
@@ -337,6 +370,7 @@ export class Ui {
       this.renderSheet(false);
       this.updatePriceButtons(s.economy.coins);
       $('#sheet-coins', this.root).textContent = fmt(s.economy.coins);
+      this.fitHeader();
     }
   }
 
@@ -354,6 +388,52 @@ export class Ui {
     b.textContent = golden ? t('hud.golden_find') : nm('rarity', r.id);
     b.className = `ribbon ${golden ? 'golden' : r.id === 'common' ? '' : r.id}`;
     $('#item-info', this.root).classList.toggle('golden', golden);
+  }
+
+  // ---------- daily reward (7.1) ----------
+
+  /** The gift in the header, while today's reward waits. */
+  setDaily(ready: boolean) {
+    $('#btn-daily', this.root).classList.toggle('hidden', !ready);
+    this.fitHeader();
+  }
+
+  /** The week: claimed days with a check, today's on brass, the rest ahead. True — «Забрать». */
+  async showDaily(st: DailyStatus): Promise<boolean> {
+    const s = this.getState();
+    const days = DAILY_REWARDS.map((r, i) => {
+      const p = dailyPrize(s, i);
+      const state = i < st.step ? 'got' : i === st.step ? 'today' : '';
+      const last = i === DAILY_REWARDS.length - 1;
+      const pic = r.skin ? (p.skin ? toolSprite(s.tool, p.skin) : spriteImg('chest')) : spriteImg(r.boost ? 'boost' : r.shine ? 'gem' : 'coin');
+      const lines = [
+        p.skin ? `<b>${t('daily.skin', { name: nm('skin', p.skin) })}</b>` : '',
+        p.coins ? `<b class="nobr">${last ? ICONS.coin : ''}+${fmt(p.coins)}</b>` : '',
+        p.shine ? `<b class="nobr">${last ? ICONS.shine : ''}+${fmt(p.shine)}</b>` : '',
+        p.boost ? `<b aria-label="${t('daily.boost_name')}">${t('daily.boost', { mul: BOOST_MUL, time: nobr(fmtDuration(p.boost)) })}</b>` : '',
+      ].join('');
+      return `<li class="day ${state} ${last ? 'last' : ''}" ${state === 'today' ? 'aria-current="date"' : ''}><em>${t('daily.day', { n: i + 1 })}</em><span class="day-pic">${pic}</span><span class="day-val">${lines}</span>${state === 'got' ? `<i class="day-check">${ICONS.check}</i>` : ''}</li>`;
+    }).join('');
+    const r = await this.modal.open({
+      cls: 'daily',
+      title: t('daily.title'),
+      subtitle: t(st.back ? 'daily.back' : 'daily.sub'),
+      body: `<ol class="days">${days}</ol>`,
+      buttons: [{ id: 'daily-claim', kind: 'primary', big: true, html: t('daily.claim') }],
+    });
+    return r === 'daily-claim';
+  }
+
+  /** The 7th day's skin; true — put it on. */
+  async showDailySkin(skin: string): Promise<boolean> {
+    const r = await this.modal.open({
+      cls: 'collection-done daily-skin',
+      image: `<div class="finish-fx" aria-hidden="true"><div class="rays"></div></div><span class="col-done-ico">${toolSprite(this.getState().tool, skin)}</span>`,
+      title: t('daily.skin_title'),
+      text: t('daily.skin_text', { name: nm('skin', skin) }),
+      buttons: [{ id: 'skin-wear', kind: 'primary', big: true, html: t('daily.wear') }],
+    });
+    return r === 'skin-wear';
   }
 
   /** Settings (Р.4, the gear in the header): sound on / off. */
@@ -1387,12 +1467,13 @@ export class Ui {
     const kind = this.sheet!;
     // re-render only when something relevant changed (avoids flicker while helpers earn)
     // the set of actions: owned / selected / levels (affordability changes are applied in place, see updatePriceButtons)
-    const stamp = JSON.stringify([kind, this.shopTab, s.toolsOwned, s.tool, s.toolLevels, s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored))]);
+    const stamp = JSON.stringify([kind, this.shopTab, s.toolsOwned, s.tool, s.toolLevels, s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored)), kind === 'helpers' ? Math.ceil(s.boost / 60) : 0]);
     if (!force && stamp === this.sheetStamp) return;
     this.sheetStamp = stamp;
     this.sheetRenders++;
     $('#sheet-title', this.root).textContent = t(`sheet.${kind}`);
     $('#sheet-coins', this.root).textContent = fmt(s.economy.coins);
+    this.fitHeader();
     const body = $('#sheet-body', this.root);
     const scroll = body.scrollTop;
     body.innerHTML = kind === 'shop' ? this.shopHtml(s) : this.helpersHtml(s);
@@ -1505,7 +1586,9 @@ export class Ui {
           : `<button class="btn" data-action="select-skin" data-id="${k.id}">${t('shop.select')}</button>`
         : k.collection
           ? `<small class="skin-reward">${t('shop.skin_reward', { name: tk(`collection.${k.collection}`) })}</small>`
-          : this.priceBtn(k.cost, s.economy.coins, 'buy-skin', k.id);
+          : k.daily
+            ? `<small class="skin-reward">${t('shop.skin_daily')}</small>`
+            : this.priceBtn(k.cost, s.economy.coins, 'buy-skin', k.id);
       return this.tile({
         cls: `skin ${on ? 'owned hand' : ''}`,
         medal: toolSprite(s.tool, k.id),
@@ -1539,7 +1622,8 @@ export class Ui {
         act,
       });
     }).join('');
-    return `<div class="tiles">${tiles}</div><p class="muted center">${t('helpers.note', { time: fmtDuration(offlineCap(s)) })}</p>`;
+    const boost = s.boost > 0 ? `<p class="boost-line">${spriteImg('boost')}<span>${t('helpers.boost_left', { mul: BOOST_MUL, time: nobr(fmtDuration(Math.ceil(s.boost / 60) * 60)) })}</span></p>` : '';
+    return `${boost}<div class="tiles">${tiles}</div><p class="muted center">${t('helpers.note', { time: fmtDuration(offlineCap(s)) })}</p>`;
   }
 
   /** The album tab shown: the player's pick, else the collection of the next card, else the first not complete. */

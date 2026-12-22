@@ -36,7 +36,8 @@ const t0run = Date.now();
 /** On software GL the game runs with ?quality=low (no MSAA / shadows): frames are what costs there, logic is the same. */
 // the checks read Russian texts: the game picks the system language, so ask for Russian explicitly
 const withQuery = (u, q) => (u.includes(q.split('=')[0] + '=') ? u : u + (u.includes('?') ? '&' : '?') + q);
-const URL_ = withQuery(T > 1 ? withQuery(URL_RAW, 'quality=low') : URL_RAW, 'lang=ru');
+// ?daily=off: the daily reward's window does not open by itself in the middle of other checks (checkDaily opens the game without it)
+const URL_ = withQuery(withQuery(T > 1 ? withQuery(URL_RAW, 'quality=low') : URL_RAW, 'lang=ru'), 'daily=off');
 /** Elapsed time per step in the log (CI shows where the time goes). */
 const step = (name, notice = false) => {
   const line = `[e2e ${((Date.now() - t0run) / 1000).toFixed(0).padStart(4)}s] ${name}`;
@@ -1488,6 +1489,9 @@ async function checkHelpersAndLevels(page, tag) {
     const g = window.__shine;
     Object.assign(g.state.helpers, h);
     g.ui.refresh();
+    // the scene is drawn by the game's frame: wait for frames, not for time (software GL on a loaded machine)
+    const drawn = g.debugInfo().renders + 3;
+    for (let i = 0; i < 200 && g.debugInfo().renders < drawn; i++) await new Promise((r) => setTimeout(r, 50));
     await new Promise((r) => setTimeout(r, 400));
     const w = document.querySelector('#helper-widget');
     const c = w.querySelector('canvas');
@@ -1839,7 +1843,8 @@ async function checkCollections(page, tag, safe) {
     reward: document.querySelectorAll('#sheet-body .card.skin .skin-reward').length,
     buy: [...document.querySelectorAll('#sheet-body [data-action="buy-skin"]')].map((b) => b.dataset.id),
   }));
-  if (shop.reward !== 4 || shop.buy.some((id) => ['clockwork', 'porcelain', 'oak', 'marine', 'velvet'].includes(id))) failures.push(`[${tag}] shop: reward skins ${JSON.stringify(shop)}`);
+  // the 4 other collections' skins and the 3 of the daily reward (7.1) have no price
+  if (shop.reward !== 7 || shop.buy.join() !== 'mint,gold') failures.push(`[${tag}] shop: reward skins ${JSON.stringify(shop)}`);
   await page.click('#sheet-close').catch(() => {});
   await sleep(300);
 }
@@ -2022,6 +2027,150 @@ async function checkReducedMotion(browser) {
     await sleep(600);
     moving = await endless();
     if (moving.length) failures.push(`[reduced motion] shop: endless animations ${moving.join(', ')}`);
+  } finally {
+    await page.close();
+  }
+}
+
+/**
+ * 7.1: the daily reward. The window opens by itself once a day (after the 5th item, then at the start), closing it
+ * leaves the gift in the header, «Забрать» pays once, a missed day moves the week one step back, the 7th day gives a
+ * skin, the boost doubles the helpers; the header fits with long sums and the gift.
+ */
+async function checkDaily(browser, vw, vh, tag, safe) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(30_000 * T);
+  page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag} daily] ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`[${tag} daily] ${e.message}`));
+  const bad = (m) => failures.push(`[${tag} daily] ${m}`);
+  const ready = () => page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+  const reload = async () => {
+    await page.reload({ waitUntil: 'load' });
+    await ready();
+  };
+  const windowUp = () => page.waitForSelector('.modal-card.daily', { visible: true });
+  /** days ago → the local day, as the game counts it */
+  const setDaily = (step, ago) =>
+    page.evaluate(({ step, ago }) => {
+      const d = new Date();
+      d.setDate(d.getDate() - ago);
+      const p = (n) => String(n).padStart(2, '0');
+      window.__shine.state.daily = { step, last: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, claims: 1 };
+    }, { step, ago });
+  const gift = () => page.evaluate(() => !document.querySelector('#btn-daily').classList.contains('hidden'));
+  try {
+    await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    await page.evaluateOnNewDocument(() => {
+      if (!sessionStorage.getItem('__daily')) {
+        localStorage.clear();
+        sessionStorage.setItem('__daily', '1');
+      }
+    });
+    const url = URL_.replace('daily=off', 'daily=on');
+    await page.goto(safe ? `${url}&safe=${SAFE.top},${SAFE.bottom}` : url, { waitUntil: 'load', timeout: 60_000 * T });
+    await ready();
+    await sleep(800);
+    if ((await gift()) || (await page.$('.modal-card.daily'))) bad('a new player sees the reward before the 5th item');
+    // the 5th item sold: the window opens by itself before the next one
+    await page.evaluate(() => {
+      const g = window.__shine;
+      g.data.profile.tipsSeen.push('hand', 'tip:goal', 'tip:helpers', ...g.introIds().map((id) => `intro:${id}`));
+      g.state.restored = 4;
+      g.debugCleanAll();
+    });
+    await page.waitForSelector('#sell-btn', { visible: true });
+    await sleep(400);
+    await page.click('#sell-btn');
+    await windowUp();
+    await sleep(500);
+    await shot(page, `${tag}-daily.png`);
+    await smallText(page, `${tag} daily`);
+    if (safe) await checkSafeArea(page, `${tag} daily`);
+    const week = await page.evaluate(() => ({
+      days: document.querySelectorAll('.day').length, today: [...document.querySelectorAll('.day')].findIndex((d) => d.classList.contains('today')),
+      wide: [...document.querySelectorAll('.day, .day *')].filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth).map((e) => e.className),
+    }));
+    if (week.days !== 7 || week.today !== 0 || week.wide.length) bad(`the week: ${JSON.stringify(week)}`);
+    // closed without claiming: nothing is lost, the gift waits; the header fits with long sums
+    await page.keyboard.press('Escape');
+    await ready();
+    await page.evaluate(() => {
+      const g = window.__shine;
+      g.state.economy.coins = 148_300_000;
+      g.state.economy.shine = 12_400;
+      g.ui.refresh();
+    });
+    await sleep(900);
+    if (!(await gift())) bad('no gift in the header after closing the window');
+    const header = () => page.evaluate(() => {
+      const r = ['#coins-pill', '#shine-pill', '#btn-daily', '#btn-settings'].map((q) => document.querySelector(q).getBoundingClientRect()).filter((b) => b.width);
+      return { gaps: r.slice(1).map((b, i) => Math.round(b.left - r[i].right)), right: Math.round(innerWidth - r[r.length - 1].right) };
+    });
+    const top = await header();
+    if (top.gaps.some((g) => g < 2) || top.right < 4) bad(`the header overlaps with the gift: ${JSON.stringify(top)}`);
+    await shot(page, `${tag}-daily-gift.png`);
+    // claim from the gift: paid once, also after a reload
+    const c0 = await page.evaluate(() => window.__shine.state.stats.coinsFromDaily);
+    await page.click('#btn-daily');
+    await windowUp();
+    await sleep(300);
+    await page.click('#daily-claim');
+    await sleep(900);
+    const c1 = await page.evaluate(() => ({ coins: window.__shine.state.stats.coinsFromDaily, log: window.__shine.log.count('daily_claim'), step: window.__shine.state.daily.step }));
+    if (!(c1.coins > c0) || c1.log !== 1 || c1.step !== 1 || (await gift())) bad(`after «Забрать»: ${JSON.stringify(c1)}`);
+    await reload();
+    await sleep(1200);
+    if ((await gift()) || (await page.$('.modal-card.daily'))) bad('the same day is offered again after a reload');
+    // the clock moved back: the last claim is «tomorrow»
+    await setDaily(1, -1);
+    await sleep(900);
+    if (await gift()) bad('the clock moved back gives a reward');
+    // three days away: one step back, the window says so; it opens at the start
+    await setDaily(3, 3);
+    await reload();
+    await windowUp();
+    const back = await page.evaluate(() => ({ today: [...document.querySelectorAll('.day')].findIndex((d) => d.classList.contains('today')), text: document.querySelector('.modal-card.daily').textContent }));
+    if (back.today !== 2 || !back.text.includes('сдвинулась')) bad(`after a missed day: ${JSON.stringify(back)}`);
+    // day 3 — the boost: the helpers work at ×2, the bubble and the sheet show it
+    await page.evaluate(() => (window.__shine.state.helpers.bench = 3));
+    await sleep(300);
+    await page.click('#daily-claim');
+    await sleep(700);
+    const boost = await page.evaluate(() => ({ left: window.__shine.state.boost, badge: !document.querySelector('#hw-boost').classList.contains('hidden') }));
+    if (!(boost.left > 800 && boost.left <= 900) || !boost.badge) bad(`the boost: ${JSON.stringify(boost)}`);
+    await openSheet(page, 'helpers');
+    await sleep(400);
+    // Б20: a long sum in the sheet's head leaves the title whole; the header without the gift fits too
+    const head = await page.evaluate(() => {
+      const h = document.querySelector('#sheet-title'), c = document.querySelector('.sheet-coins').getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(h);
+      return Math.round(c.left - range.getBoundingClientRect().right);
+    });
+    if (head < 2) bad(`the sheet's coins cover its title (${head} px)`);
+    const top2 = await header();
+    if (top2.gaps.some((g) => g < 2) || top2.right < 4) bad(`the header overlaps with long sums: ${JSON.stringify(top2)}`);
+    if (!(await page.$('#sheet .boost-line'))) bad('the helpers sheet does not show the boost');
+    await smallText(page, `${tag} daily boost`);
+    await shot(page, `${tag}-daily-boost.png`);
+    await page.click('#sheet-close');
+    await sleep(300);
+    // day 7 — a skin, put on from its window
+    await setDaily(6, 1);
+    await page.waitForFunction(() => !document.querySelector('#btn-daily').classList.contains('hidden'));
+    await page.click('#btn-daily');
+    await windowUp();
+    await sleep(300);
+    await page.click('#daily-claim');
+    await page.waitForSelector('#skin-wear', { visible: true });
+    await sleep(400);
+    await smallText(page, `${tag} daily skin`);
+    if (safe) await checkSafeArea(page, `${tag} daily skin`);
+    await shot(page, `${tag}-daily-skin.png`);
+    await page.click('#skin-wear');
+    await sleep(400);
+    const skin = await page.evaluate(() => ({ on: window.__shine.state.skin, owned: window.__shine.state.skinsOwned }));
+    if (skin.on !== 'moonlight' || !skin.owned.includes('moonlight')) bad(`day 7: ${JSON.stringify(skin)}`);
   } finally {
     await page.close();
   }
@@ -2296,11 +2445,13 @@ if (isMain) {
     if (on('play')) reports.play = await run(browser, 375, 667, '375x667', true);
     if (on('screens')) {
       reports.screens = await run(browser, 375, 667, '375x667', false);
-      step('375x667 screens done', true);
+      step('375x667 screens done', true); await checkDaily(browser, 375, 667, '375x667', false);
+      step('daily reward checked', true);
     }
     if (on('wide')) {
       reports.wide = await run(browser, 430, 932, '430x932', false, true);
-      step('430x932 done', true); await checkNoWebgl();
+      step('430x932 done', true); await checkDaily(browser, 430, 932, '430x932', true);
+      step('daily reward checked'); await checkNoWebgl();
       step('no-webgl checked'); await checkV1Save(browser);
       step('v1 save checked'); await checkReducedMotion(browser);
       step('reduced motion checked', true);

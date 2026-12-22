@@ -254,6 +254,8 @@ export interface SkinDef {
   accent: string;
   /** Not sold: the reward for this complete collection (4.2). */
   collection?: CollectionId;
+  /** Not sold: the 7th day of the daily reward (7.1), in the order of this list. */
+  daily?: boolean;
 }
 
 export const SKINS: SkinDef[] = [
@@ -266,7 +268,37 @@ export const SKINS: SkinDef[] = [
   { id: 'oak', cost: 0, color: '#c08a55', accent: '#5a3416', collection: 'workshop' },
   { id: 'marine', cost: 0, color: '#6cb3dc', accent: '#1d4e6e', collection: 'sea' },
   { id: 'velvet', cost: 0, color: '#d06a8c', accent: '#5e1a35', collection: 'living' },
+  // the daily reward, day 7 (7.1)
+  { id: 'moonlight', cost: 0, color: '#b9c8ff', accent: '#3f4f9c', daily: true },
+  { id: 'amber', cost: 0, color: '#ff9a3c', accent: '#8a3a08', daily: true },
+  { id: 'emerald', cost: 0, color: '#2fc07f', accent: '#0b4f33', daily: true },
 ];
+
+/**
+ * Daily reward (7.1): one step a local day, 7 in a week (daily.ts). Coins grow with the player: the larger of
+ * `items` average prices of the open items and `minutes` of helper income. Boost: the helpers work BOOST_MUL times
+ * faster for `minutes` of play (it waits while the game is closed or no helper works). Day 7 gives the next daily
+ * skin; once all are owned — DAILY_SKIN_SHINE instead. Checked by sim-economy in every profile.
+ */
+export interface DailyReward {
+  coins?: { items: number; minutes: number };
+  shine?: number;
+  boost?: number;
+  skin?: boolean;
+}
+export const DAILY_REWARDS: readonly DailyReward[] = [
+  { coins: { items: 6, minutes: 10 } },
+  { shine: 6 },
+  { boost: 15 },
+  { coins: { items: 9, minutes: 20 } },
+  { shine: 12 },
+  { boost: 30 },
+  { coins: { items: 14, minutes: 40 }, skin: true },
+];
+export const DAILY_SKIN_SHINE = 30;
+/** The calendar opens after this many restored items: the first minutes belong to cleaning. */
+export const DAILY_FROM = 5;
+export const BOOST_MUL = 2;
 
 export interface HelperDef {
   id: string;

@@ -1,11 +1,12 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
 import { DISPLAY_PLACES_MAX, FURNITURE_MAX_TIER, displayPlaceOpen, furnitureById, furnitureCost, hallOpen, shopBonuses, tierOf, type FurnitureCost, type ShopBonuses } from './shop';
-import { COLLECTIONS, DISPLAY_COINS_PER_HOUR, DISPLAY_SHINE_PER_HOUR, GOLDEN_EVERY, HELPERS, ITEMS, POLISH_FROM, SHINE_GOLDEN, SHINE_POLISH_BONUS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
+import { BOOST_MUL, COLLECTIONS, DAILY_FROM, DAILY_REWARDS, DAILY_SKIN_SHINE, DISPLAY_COINS_PER_HOUR, DISPLAY_SHINE_PER_HOUR, GOLDEN_EVERY, HELPERS, ITEMS, POLISH_FROM, SHINE_GOLDEN, SHINE_POLISH_BONUS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
 import {
   collectionCoins, collectionItems, collectionShine, itemShine, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
   canPolish, introItemAt, offlineCapSeconds, offlineItems, totalHelperRate, rarityById, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
+import { dailyStatus, emptyDaily, type DailyState } from './daily';
 import { decorOwnKey, decorPrice, decorSlotKey, decorVariants, emptyDecor, DECOR_SLOTS, type DecorCost, type DecorState } from './decor';
 import type { HallId } from './shop';
 import { makeOrder, ORDER_SLOTS, ORDER_WAIT_SECONDS, pieceFits, REP_FURNITURE, REP_MAX_TIER, REP_TIER_SHINE, repTier, type Order, type OrderPiece } from './orders';
@@ -62,6 +63,9 @@ export interface Stats {
   shineFromReputation: number;
   /** Decor variants bought (6.4). */
   decorBought: number;
+  /** Daily reward (7.1): coins and shine it gave. */
+  coinsFromDaily: number;
+  shineFromDaily: number;
 }
 
 /** Currencies (save v2): coins — for tools, helpers, skins; shine — for the shop (from stage 5). */
@@ -115,6 +119,10 @@ export interface GameState {
   decor: DecorState;
   /** The first furniture restore is free (6.4, the shop onboarding); false once used. */
   freeRestore: boolean;
+  /** Daily reward (7.1): the step of the week and the day of the last claim. */
+  daily: DailyState;
+  /** Seconds of the helper boost left (7.1): helpers work BOOST_MUL times faster while the game is open. */
+  boost: number;
 }
 
 export interface OrderBoard {
@@ -171,7 +179,7 @@ export function createState(seed: number): GameState {
     rng: seed >>> 0,
     current: null,
     recent: [],
-    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0, ordersDone: 0, coinsFromOrders: 0, shineFromOrders: 0, shineFromReputation: 0, decorBought: 0 },
+    stats: { coinsEarned: 0, coinsFromItems: 0, coinsFromHelpers: 0, coinsOffline: 0, playSeconds: 0, sessions: 0, activeItemSeconds: 0, timedItems: 0, polished: 0, coinsFromCollections: 0, coinsFromDisplay: 0, shineEarned: 0, shineFromItems: 0, shineFromCollections: 0, shineFromDisplay: 0, shineSpent: 0, ordersDone: 0, coinsFromOrders: 0, shineFromOrders: 0, shineFromReputation: 0, decorBought: 0, coinsFromDaily: 0, shineFromDaily: 0 },
     session: null,
     pendingOffline: null,
     workshopFurniture: 0,
@@ -183,6 +191,8 @@ export function createState(seed: number): GameState {
     repTierPaid: 0,
     decor: emptyDecor(),
     freeRestore: true,
+    daily: emptyDaily(),
+    boost: 0,
   };
   s.bag.golden = newGoldenSlot(s, true);
   return s;
@@ -323,7 +333,7 @@ export function sellCurrent(s: GameState): number {
   return price;
 }
 
-export type ShineSource = 'items' | 'collections' | 'display' | 'orders' | 'reputation';
+export type ShineSource = 'items' | 'collections' | 'display' | 'orders' | 'reputation' | 'daily';
 
 export function earnShine(s: GameState, amount: number, src: ShineSource) {
   if (!(amount > 0)) return;
@@ -334,6 +344,7 @@ export function earnShine(s: GameState, amount: number, src: ShineSource) {
   if (src === 'display') s.stats.shineFromDisplay += amount;
   if (src === 'orders') s.stats.shineFromOrders += amount;
   if (src === 'reputation') s.stats.shineFromReputation += amount;
+  if (src === 'daily') s.stats.shineFromDaily += amount;
 }
 
 /** Pays `amount` of shine (the shop, stage 6). False if there is not enough — nothing changes then. */
@@ -344,7 +355,7 @@ export function spendShine(s: GameState, amount: number): boolean {
   return true;
 }
 
-function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline' | 'collections' | 'display' | 'orders') {
+function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline' | 'collections' | 'display' | 'orders' | 'daily') {
   s.economy.coins += amount;
   s.stats.coinsEarned += amount;
   if (src === 'items') s.stats.coinsFromItems += amount;
@@ -353,7 +364,55 @@ function earn(s: GameState, amount: number, src: 'items' | 'helpers' | 'offline'
   if (src === 'collections') s.stats.coinsFromCollections += amount;
   if (src === 'display') s.stats.coinsFromDisplay += amount;
   if (src === 'orders') s.stats.coinsFromOrders += amount;
+  if (src === 'daily') s.stats.coinsFromDaily += amount;
 }
+
+// ---------- daily reward (7.1) ----------
+
+/** The calendar is there: a few items are restored. */
+export const dailyOpen = (s: GameState) => s.restored >= DAILY_FROM;
+/** Today's reward waits for the player. */
+export const dailyReady = (s: GameState, today: string) => dailyOpen(s) && dailyStatus(s.daily, today).ready;
+
+/** The daily skin the player gets next, or null when all are owned. */
+export const nextDailySkin = (s: GameState): string | null => SKINS.find((k) => k.daily && !s.skinsOwned.includes(k.id))?.id ?? null;
+
+/** What a step of the week gives this player now. */
+export interface DailyPrize {
+  coins: number;
+  shine: number;
+  /** Seconds of the helper boost. */
+  boost: number;
+  skin: string | null;
+}
+
+export function dailyPrize(s: GameState, step: number): DailyPrize {
+  const r = DAILY_REWARDS[step];
+  let coins = 0;
+  if (r.coins) {
+    const open = unlockedItems(s.restored);
+    const mean = open.reduce((a, i) => a + i.price, 0) / open.length;
+    coins = Math.round(Math.max(r.coins.items * mean * (1 + bonuses(s).pricePct / 100), r.coins.minutes * 60 * helperIncome(s)));
+  }
+  const skin = r.skin ? nextDailySkin(s) : null;
+  return { coins, shine: (r.shine ?? 0) + (r.skin && !skin ? DAILY_SKIN_SHINE : 0), boost: (r.boost ?? 0) * 60, skin };
+}
+
+/** Credits today's reward once; null if it is not there (claimed, the clock went back, the calendar is closed). */
+export function claimDaily(s: GameState, today: string): (DailyPrize & { step: number }) | null {
+  if (!dailyReady(s, today)) return null;
+  const { step } = dailyStatus(s.daily, today);
+  const prize = dailyPrize(s, step);
+  if (prize.coins > 0) earn(s, prize.coins, 'daily');
+  earnShine(s, prize.shine, 'daily');
+  s.boost += prize.boost;
+  if (prize.skin) s.skinsOwned.push(prize.skin);
+  s.daily = { step: (step + 1) % DAILY_REWARDS.length, last: today, claims: s.daily.claims + 1 };
+  return { step, ...prize };
+}
+
+/** Helper income now with the boost, coins per second (the header and the bubble). */
+export const helperIncomeNow = (s: GameState) => helperIncome(s) * (s.boost > 0 ? BOOST_MUL : 1);
 
 export type BuyResult = { ok: true; cost: number } | { ok: false; reason: 'owned' | 'coins' | 'locked' | 'max' };
 
@@ -497,7 +556,7 @@ export function buySkin(s: GameState, id: string): BuyResult {
   const sk = SKINS.find((x) => x.id === id);
   if (!sk) throw new Error(`unknown skin ${id}`);
   if (s.skinsOwned.includes(id)) return { ok: false, reason: 'owned' };
-  if (sk.collection) return { ok: false, reason: 'locked' }; // a collection reward, not sold
+  if (sk.collection || sk.daily) return { ok: false, reason: 'locked' }; // a collection or daily reward, not sold
   if (s.economy.coins < sk.cost) return { ok: false, reason: 'coins' };
   s.economy.coins -= sk.cost;
   s.skinsOwned.push(id);
@@ -523,13 +582,22 @@ const NO_PAYOUTS: readonly { id: string; coins: number }[] = Object.freeze([]);
 export function tickHelpers(s: GameState, dt: number): readonly { id: string; coins: number }[] {
   let out: { id: string; coins: number }[] | null = null;
   let mul = 0;
+  let t = dt;
   for (const def of HELPERS) {
     if (!(s.helpers[def.id] > 0)) continue;
-    if (!mul) mul = helperMul(s);
+    if (!mul) {
+      mul = helperMul(s);
+      // the boost (7.1) adds working time, so frames of any length give the same; it is spent only while someone works
+      if (s.boost > 0) {
+        const b = Math.min(dt, s.boost);
+        s.boost -= b;
+        t += b * (BOOST_MUL - 1);
+      }
+    }
     const lvl = s.helpers[def.id] ?? 0;
     if (lvl <= 0) continue;
     const cycle = helperCycle(def, lvl);
-    let p = (s.helperProgress[def.id] ?? 0) + dt;
+    let p = (s.helperProgress[def.id] ?? 0) + t;
     while (p >= cycle) {
       p -= cycle;
       const coins = Math.max(1, Math.round(helperRate(def, lvl) * mul * cycle));

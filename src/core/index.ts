@@ -11,3 +11,5 @@ export * from './economyModel';
 export * from './shop';
 export * from './orders';
 export * from './decor';
+export * from './calendar';
+export * from './daily';

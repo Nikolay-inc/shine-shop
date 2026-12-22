@@ -182,6 +182,54 @@ export function chestModel(): THREE.Group {
   return g;
 }
 
+/** A gift box with a brass bow: the daily reward (7.1). */
+export function giftModel(): THREE.Group {
+  const g = new THREE.Group();
+  const mint = new THREE.MeshPhysicalMaterial({ color: 0x35c795, metalness: 0.15, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.1 });
+  g.add(at(box(0.3, 0.22, 0.3, mint, 0.02), 0, 0.11, 0));
+  g.add(at(box(0.34, 0.07, 0.34, mint, 0.02), 0, 0.245, 0));
+  g.add(at(box(0.06, 0.225, 0.306, brass, 0.006), 0, 0.112, 0));
+  g.add(at(box(0.306, 0.225, 0.06, brass, 0.006), 0, 0.112, 0));
+  g.add(at(box(0.064, 0.075, 0.347, brass, 0.006), 0, 0.246, 0));
+  g.add(at(box(0.347, 0.075, 0.064, brass, 0.006), 0, 0.246, 0));
+  for (const k of [-1, 1]) {
+    const loop = at(new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.017, 14, 36), brass), k * 0.058, 0.33, 0);
+    loop.scale.set(1.15, 0.8, 1.5);
+    loop.rotation.z = k * 0.45;
+    g.add(loop);
+  }
+  g.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.03, 20, 14), brass), 0, 0.302, 0));
+  g.rotation.y = -0.55;
+  return g;
+}
+
+/** A brass gear with a mint bolt: the helper boost (7.1). */
+export function boostModel(): THREE.Group {
+  const g = new THREE.Group();
+  const teeth = 10, R = 0.12;
+  const sh = new THREE.Shape();
+  for (let i = 0; i < teeth; i++) {
+    for (const [k, r] of [[-0.42, R], [-0.24, R + 0.03], [0.24, R + 0.03], [0.42, R]] as const) {
+      const a = ((i + k) / teeth) * Math.PI * 2;
+      if (i || k > -0.42) sh.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      else sh.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+  }
+  sh.closePath();
+  const bevel = { bevelEnabled: true, bevelSize: 0.005, bevelThickness: 0.006, bevelSegments: 2 };
+  g.add(new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.03, ...bevel }), brass));
+  const plate = at(cyl(0.088, 0.088, 0.012, lacquer, 48), 0, 0, 0.038);
+  plate.rotation.x = Math.PI / 2;
+  g.add(plate);
+  const b = new THREE.Shape();
+  [[0.02, 0.105], [-0.052, -0.012], [-0.006, -0.012], [-0.022, -0.105], [0.054, 0.022], [0.008, 0.022]].forEach(([x, y], i) => (i ? b.lineTo(x, y) : b.moveTo(x, y)));
+  b.closePath();
+  const bolt = new THREE.MeshPhysicalMaterial({ color: 0x7df0c4, metalness: 0.1, roughness: 0.2, clearcoat: 1, emissive: 0x178a60, emissiveIntensity: 0.6 });
+  g.add(at(new THREE.Mesh(new THREE.ExtrudeGeometry(b, { depth: 0.022, ...bevel }), bolt), 0, 0, 0.05));
+  g.rotation.set(-0.12, 0.4, 0);
+  return g;
+}
+
 /** Studio light of the design scene's object shots, on a transparent background. */
 export function studioScene(env: THREE.Texture | null): THREE.Scene {
   const s = new THREE.Scene();

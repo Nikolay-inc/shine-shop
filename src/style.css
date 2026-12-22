@@ -263,6 +263,57 @@ button {
   color: var(--text-2);
 }
 
+/* 7.1: the gift — today's reward waits */
+.icon-btn.gift {
+  position: relative;
+  padding: 3px;
+  border: 2px solid var(--brass-solid);
+}
+.icon-btn.gift .spr {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.gift-dot {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--signal);
+  border: 2px solid var(--step);
+}
+.icon-btn.gift::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  border: 3px solid var(--brass-light);
+  opacity: 0;
+  pointer-events: none;
+  animation: glow 1.6s ease-in-out infinite;
+}
+/* Б20: long sums («148,3 млн», «12,4 тыс.») next to the round buttons — ui.fitHeader measures the row: first the
+   income leaves the coin pill (the helper bubble shows it too), then the sums get smaller */
+.top {
+  gap: 8px;
+}
+.wallet > .pill,
+.top-actions {
+  flex: none;
+}
+.top[data-fit='1'] #rate,
+.top[data-fit='2'] #rate {
+  display: none;
+}
+.top[data-fit='2'] .pill {
+  font-size: var(--fs-body);
+  padding-right: 10px;
+  gap: 4px;
+}
+
 /* Р.4 (01-workshop): the goal card across the top, the helper bubble under it on the left */
 #hud #hud-left {
   position: absolute;
@@ -2285,6 +2336,134 @@ button {
   pointer-events: none;
 }
 
+/* the week of daily rewards (7.1): 3 + 3 tiles and the wide 7th day */
+.modal-card.daily .modal-sub {
+  margin-top: calc(var(--sp-gap) * -0.5);
+}
+.days {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border-radius: 16px;
+  background: var(--pill);
+  border: 2px solid var(--card-border);
+  box-shadow: 0 4px 0 var(--step);
+}
+.day em {
+  font-style: normal;
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  color: var(--text-2);
+}
+.day-pic {
+  width: 44px;
+  height: 44px;
+}
+.day-pic .spr {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.day-val {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: var(--fs-caption);
+  line-height: 1.2;
+  color: var(--text);
+}
+.day-val .spr {
+  display: inline-block;
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 3px;
+  vertical-align: -0.2em;
+}
+.day.last {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 14px;
+}
+.day.last .day-val {
+  align-items: flex-start;
+  text-align: left;
+  font-size: var(--fs-body);
+}
+.day.last .day-pic {
+  width: 56px;
+  height: 56px;
+}
+.day.today {
+  background: var(--brass);
+  border-color: var(--brass-light);
+  box-shadow: 0 4px 0 var(--brass-step);
+}
+.day.today em,
+.day.today .day-val {
+  color: var(--on-color);
+}
+.day.got .day-pic {
+  opacity: 0.45;
+}
+.day-check {
+  position: absolute;
+  top: 28px;
+  left: 50%;
+  width: 34px;
+  height: 34px;
+  margin-left: -17px;
+  padding: 7px;
+  border-radius: 50%;
+  background: var(--mint-solid);
+  color: var(--on-color);
+}
+.day-check svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.boost-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 var(--sp-gap);
+  font-weight: 700;
+}
+.boost-line .spr {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+/* the boost on the helper bubble */
+.hw-boost {
+  position: absolute;
+  top: 46px;
+  left: 44px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--brass);
+  color: var(--on-color);
+  font-size: var(--fs-caption);
+  font-weight: 800;
+  box-shadow: 0 2px 0 var(--step);
+}
+
 /* orders sheet (6.3, mockup 13) */
 .orders-body {
   display: flex;
@@ -2700,6 +2879,7 @@ button {
 .sheet-head {
   display: flex;
   align-items: center;
+  gap: 8px;
   justify-content: space-between;
   padding: 14px 14px 6px 18px;
 }
@@ -2716,7 +2896,7 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-right: 10px;
+  margin-right: 2px;
   padding: 3px 14px 3px 4px;
   border-radius: 999px;
   border: 2px solid var(--pill-border);
@@ -2728,6 +2908,18 @@ button {
 .sheet-coins .ico {
   width: 30px;
   height: 30px;
+}
+.sheet-coins {
+  flex: none;
+}
+/* a long sum: the coins get smaller first, then the title (ui.fitHeader) */
+.sheet-head.tight .sheet-coins {
+  font-size: var(--fs-caption);
+  padding-right: 10px;
+}
+.sheet-head.tight .sheet-coins .ico {
+  width: 24px;
+  height: 24px;
 }
 .sheet-head .icon-btn {
   flex: none;
@@ -4289,6 +4481,9 @@ ul.events code {
   .tool.afford::after {
     animation: none;
     opacity: 1;
+  }
+  .icon-btn.gift::after {
+    animation: none;
   }
   #tip-hand .hand {
     animation: none;

@@ -3,7 +3,7 @@
 // npm run sim -- --check — exit 1 if a pacing target fails: a purchase every 1–3 min in the first 15 min,
 //                          a new album card at least every 4 min in the first hour (4.3)
 import {
-  HELPERS, ITEMS, SIM_PLAYER, TOOLS, buyCheapest, buyFurniture, helperIncome, createState, introErrors, introSequenceErrors, playItem, totalHelperRate,
+  HELPERS, ITEMS, SIM_PLAYER, TOOLS, buyCheapest, buyFurniture, claimModelDaily, helperIncome, createState, introErrors, introSequenceErrors, playItem, totalHelperRate,
   type Upgrade,
 } from '../src/core';
 import { hasKey, tk } from '../src/i18n';
@@ -57,6 +57,7 @@ export function simulate(seed: number, duration = DURATION) {
     t += r.seconds;
     if (r.isNew) cards.push({ t, id: r.itemId, n: s.restored });
     items++;
+    claimModelDaily(s, 0); // the first day's reward (7.1)
     // greedy: buy the cheapest available upgrade while affordable
     for (const u of buyCheapest(s)) purchases.push({ t, what: label(u), cost: u.cost, kind: u.kind });
     // shop furniture for shine (6.1) — its own list: the 1–3 min target is about coin purchases

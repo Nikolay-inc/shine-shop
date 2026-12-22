@@ -287,7 +287,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   page.on('console', (m) => m.type() === 'error' && out.push(`[${lang}] console: ${m.text()}`));
   await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: T > 1 ? 1 : 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
   await page.evaluateOnNewDocument(() => localStorage.clear());
-  const q = `lang=${lang}${T > 1 ? '&quality=low' : ''}`;
+  const q = `lang=${lang}&daily=off${T > 1 ? '&quality=low' : ''}`;
   await page.goto(`${url}${url.includes('?') ? '&' : '?'}${q}`, { waitUntil: 'load', timeout: 60_000 * T });
   await page.waitForFunction(() => (window as any).__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
   await sleep(600);
@@ -530,6 +530,43 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   out.push(...(await audit(page, `${lang} settings`)));
   await page.click('#settings-ok');
   await sleep(200);
+  // daily reward (7.1): the gift with long sums, the week after a missed day, day 7, its skin, the boost in the helpers sheet
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    (window as any).__keep = { coins: g.state.economy.coins, shine: g.state.economy.shine, restored: g.state.restored, daily: g.state.daily, helpers: { ...g.state.helpers } };
+    Object.assign(g.state.economy, { coins: 148_300_000, shine: 12_400 });
+    g.state.restored = Math.max(g.state.restored, 300);
+    Object.assign(g.state.helpers, { bench: 12, bath: 12, polisher: 12, blaster: 12 });
+    g.state.daily = { step: 3, last: '2026-01-01', claims: 3 };
+    g.ui.refresh();
+    g.ui.setDaily(true);
+  });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} hud (gift)`)));
+  for (const [step, back] of [[2, true], [6, false]] as const) {
+    await page.evaluate((step, back) => void (window as any).__shine.ui.showDaily({ ready: true, step, back }), step, back);
+    await page.waitForSelector('.modal-card.daily', { visible: true });
+    await sleep(300);
+    out.push(...(await audit(page, `${lang} daily ${step + 1}`)));
+    await page.keyboard.press('Escape');
+    await sleep(300);
+  }
+  await page.evaluate(() => void (window as any).__shine.ui.showDailySkin('moonlight'));
+  await page.waitForSelector('#skin-wear', { visible: true });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} daily skin`)));
+  await page.keyboard.press('Escape');
+  await sleep(300);
+  await page.evaluate(() => ((window as any).__shine.state.boost = 2700));
+  await openSheet(page, 'helpers');
+  out.push(...(await audit(page, `${lang} helpers (boost)`)));
+  await closeSheet(page);
+  await page.evaluate(() => {
+    const g = (window as any).__shine, k = (window as any).__keep;
+    Object.assign(g.state.economy, { coins: k.coins, shine: k.shine });
+    Object.assign(g.state, { restored: k.restored, daily: k.daily, helpers: k.helpers, boost: 0 });
+    g.ui.refresh();
+  });
   // offline window
   // (5.3: items found and the capped time; the ×2 button switched on so its text is checked too)
   await page.evaluate(() => {
