@@ -5,7 +5,10 @@ export type EventType =
   | 'earn_shine' | 'spend_shine' | 'upgrade_tool' | 'furniture_up' | 'display_put' | 'display_sell' | 'order_take' | 'order_done' | 'decor_place'
   | 'daily_claim'
   | 'day_item'
-  | 'weekly_done';
+  | 'weekly_done'
+  | 'ad_reward'
+  | 'ad_interstitial'
+  | 'ad_failed';
 
 export interface GameEvent {
   t: number; // epoch ms

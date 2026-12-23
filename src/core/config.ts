@@ -417,12 +417,8 @@ export let OFFLINE_CAP_MAX_SECONDS = 8 * 60 * 60;
 /** «×2 за ролик» in the return window multiplies the offline reward by this. */
 export const OFFLINE_AD_MUL = 2;
 
-/**
- * Feature flags — changed at run time (later by Remote Config), so they live in one mutable object.
- * offlineDouble: the «×2 за ролик» button in the return window (the ad itself comes in stage 10).
- */
+/** Feature flags — changed at run time, so they live in one mutable object. */
 export const FLAGS = {
-  offlineDouble: false,
   /** The mint «+» on the coins pill (buying coins, stage 10); the button is built but hidden until then (Р.3). */
   coinShop: false,
   /** The privacy policy page (step 11.2); until it exists the button in the profile says so. */

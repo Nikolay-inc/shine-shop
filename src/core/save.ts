@@ -3,6 +3,7 @@
 // (name, language, sound and music volume, tips seen). Old saves are migrated on load without losing progress.
 import { AVATARS, isAvatar, sanitizeName, type AvatarId } from './player';
 import { normalizeDecor } from './decor';
+import { normalizeAds } from './ads';
 import { normalizeDaily } from './daily';
 import { normalizeDayItem, normalizeWeekly } from './today';
 import { DISPLAY_PLACES_MAX, furnitureById, shopBonuses, tierOf } from './shop';
@@ -152,6 +153,7 @@ function normalize(state: GameState): GameState {
     freeOrder: typeof state.freeOrder === 'boolean' ? state.freeOrder : !(num(state.stats?.ordersDone) > 0),
     daily: normalizeDaily(state.daily),
     boost: num(state.boost),
+    ads: normalizeAds(state.ads),
     dayItem: normalizeDayItem(state.dayItem),
     weekly: normalizeWeekly(state.weekly),
     helperProgress: { ...fresh.helperProgress, ...state.helperProgress },

@@ -292,7 +292,6 @@
   "look.silver": "silver",
   "offline.collect": "Collect",
   "offline.display": "Shop showcases",
-  "offline.double": "×{mul} for a video",
   "offline.items": "Restored {n, plural, one {# item} other {# items}}",
   "offline.shine_n": "{n, plural, one {+# shine} other {+# shine}}",
   "offline.title": "Welcome back!",
@@ -542,5 +541,15 @@
   "consent.yes": "Yes, I’ll help",
   "consent.no": "No, thanks",
   "consent.switch": "Help improve the game",
-  "consent.switch_text": "Statistics without your name or email"
+  "consent.switch_text": "Statistics without your name or email",
+  "ad.boost": "Speed up the helpers",
+  "ad.boost_done": "That’s all for today. Come back tomorrow",
+  "ad.boost_left": "×{mul} for {time}. {n} left today",
+  "ad.boost_watch": "For a video",
+  "ad.closed": "The video was closed early, so the reward is the usual one",
+  "ad.closed_boost": "The video was closed early — no boost",
+  "ad.double": "×{mul} for a video",
+  "ad.failed": "The video didn’t load. Nothing is lost: take the reward as usual",
+  "ad.failed_boost": "The video didn’t load. Try again a bit later",
+  "ad.loading": "Loading the video…"
 }

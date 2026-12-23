@@ -40,7 +40,7 @@ export const REMOTE_NUMBERS: Record<string, Num> = {
   display_shine_per_hour: num(B.displayShinePerHour, 0, 1),
 };
 
-/** Ads (stage 10 shows them, nothing does yet): switches and frequencies. */
+/** Ads (10.1, the rules are in ads.ts): switches and frequencies. */
 export const REMOTE_ADS = {
   ads_enabled: true,
   rewarded_sell_enabled: true,
@@ -52,6 +52,7 @@ export const REMOTE_ADS = {
   interstitial_from_item: 20,
   interstitial_every_items: 6,
   interstitial_gap_sec: 180,
+  interstitial_after_buy_sec: 60,
 };
 export type AdsConfig = typeof REMOTE_ADS;
 

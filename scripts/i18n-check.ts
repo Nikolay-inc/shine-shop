@@ -301,7 +301,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   page.on('console', (m) => m.type() === 'error' && out.push(`[${lang}] console: ${m.text()}`));
   await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: T > 1 ? 1 : 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
   await page.evaluateOnNewDocument(() => localStorage.clear());
-  const q = `lang=${lang}&daily=off&tips=off${T > 1 ? '&quality=low' : ''}`;
+  const q = `lang=${lang}&daily=off&tips=off&ads=off${T > 1 ? '&quality=low' : ''}`;
   await page.goto(`${url}${url.includes('?') ? '&' : '?'}${q}`, { waitUntil: 'load', timeout: 60_000 * T });
   await page.waitForFunction(() => (window as any).__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
   await sleep(600);
@@ -649,10 +649,33 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   out.push(...(await audit(page, `${lang} daily skin`)));
   await page.keyboard.press('Escape');
   await sleep(300);
-  await page.evaluate(() => ((window as any).__shine.state.boost = 2700));
+  // the boost for a video (10.1): offered, used up for today
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.state.boost = 2700;
+    g.debugAds({ ms: 50 });
+  });
   await openSheet(page, 'helpers');
   out.push(...(await audit(page, `${lang} helpers (boost)`)));
   await closeSheet(page);
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.keepAds = { ...g.state.ads };
+    const d = new Date();
+    Object.assign(g.state.ads, { day: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, boosts: 4 });
+    g.ui.setAdWait(true);
+  });
+  await sleep(200);
+  out.push(...(await audit(page, `${lang} video loading`)));
+  await page.evaluate(() => (window as any).__shine.ui.setAdWait(false));
+  await openSheet(page, 'helpers');
+  out.push(...(await audit(page, `${lang} helpers (no boosts left)`)));
+  await closeSheet(page);
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.state.ads = g.keepAds;
+    g.debugAds('off');
+  });
   await page.evaluate(() => {
     const g = (window as any).__shine, k = (window as any).__keep;
     Object.assign(g.state.economy, { coins: k.coins, shine: k.shine });
@@ -762,28 +785,38 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     await sleep(300);
   }
   // offline window
-  // (5.3: items found and the capped time; the ×2 button switched on so its text is checked too)
+  // (5.3: items found and the capped time; 10.1: «×2 за ролик», then the note of a video that did not load)
   await page.evaluate(() => {
     const g = (window as any).__shine;
-    (window as any).__shineFlags.offlineDouble = true;
-    g.state.pendingOffline = { coins: 123456, seconds: 28800, items: 12345, cap: 28800 };
+    g.debugAds({ ms: 50, result: 'failed' });
+    g.state.pendingOffline = { coins: 123456, seconds: 28800, items: 12345, cap: 28800, displayCoins: 23456, shine: 120 };
     void g.offerOffline();
   });
   await page.waitForSelector('#collect-btn', { visible: true });
   out.push(...(await audit(page, `${lang} offline`)));
+  await page.click('#double-btn');
+  await page.waitForSelector('#modal .ad-note', { visible: true });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} offline (no video)`)));
   await page.click('#collect-btn');
-  await page.evaluate(() => ((window as any).__shineFlags.offlineDouble = false));
   await sleep(800);
   // before / after window (golden look has the longest title)
   await page.evaluate(() => (window as any).__shine.debugCleanAll());
   await page.waitForSelector('#sell-btn', { visible: true, timeout: 30_000 * T });
   await sleep(300);
   out.push(...(await audit(page, `${lang} before/after`)));
+  await page.evaluate(() => (window as any).__shine.debugAds({ ms: 50, result: 'dismissed' }));
+  await page.click('#double-btn');
+  await page.waitForSelector('#modal .ad-note', { visible: true });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} before/after (video closed)`)));
+  await page.evaluate(() => (window as any).__shine.debugAds('off'));
   await page.click('#sell-btn');
   await sleep(800);
   // polishing from item #50 (the card was checked above): the choice, then the rag with a long price
   await page.evaluate(() => {
     const g = (window as any).__shine;
+    g.debugAds({ ms: 50 });
     void g.debugJump(50);
   });
   await page.waitForFunction(() => (window as any).__shine.state.current?.n === 50 && (window as any).__shine.debugInfo().phase === 'clean', { timeout: 30_000 * T });
@@ -791,6 +824,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   await page.waitForSelector('#modal #polish-btn', { visible: true, timeout: 30_000 * T });
   await sleep(300);
   out.push(...(await audit(page, `${lang} polish choice`)));
+  await page.evaluate(() => (window as any).__shine.debugAds('off'));
   // the curtain of the before/after window, with its «До» / «После» buttons
   await page.click('#ba-open');
   await sleep(200);

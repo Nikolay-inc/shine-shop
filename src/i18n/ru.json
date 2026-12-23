@@ -292,7 +292,6 @@
   "look.silver": "серебряная",
   "offline.collect": "Забрать",
   "offline.display": "Витрины лавки",
-  "offline.double": "×{mul} за ролик",
   "offline.items": "Восстановили {n, plural, one {# предмет} few {# предмета} many {# предметов} other {# предмета}}",
   "offline.shine_n": "{n, plural, one {+# блеск} few {+# блеска} many {+# блеска} other {+# блеска}}",
   "offline.title": "С возвращением!",
@@ -542,5 +541,15 @@
   "consent.yes": "Да, помогу",
   "consent.no": "Нет, спасибо",
   "consent.switch": "Помогать улучшать игру",
-  "consent.switch_text": "Статистика без имени и почты"
+  "consent.switch_text": "Статистика без имени и почты",
+  "ad.boost": "Ускорить помощников",
+  "ad.boost_done": "На сегодня всё. Завтра можно снова",
+  "ad.boost_left": "×{mul} на {time}. Сегодня ещё {n}",
+  "ad.boost_watch": "За ролик",
+  "ad.closed": "Ролик закрыт раньше конца, поэтому награда обычная",
+  "ad.closed_boost": "Ролик закрыт раньше конца — ускорения нет",
+  "ad.double": "×{mul} за ролик",
+  "ad.failed": "Ролик не загрузился. Ничего не потеряно: забери награду как обычно",
+  "ad.failed_boost": "Ролик не загрузился. Попробуй чуть позже",
+  "ad.loading": "Загружаем ролик…"
 }

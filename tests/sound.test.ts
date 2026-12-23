@@ -33,6 +33,22 @@ describe('Sound: hidden tab and interrupted gestures (Б7)', () => {
     expect(ctx.state).toBe('running');
   });
 
+  it('an ad silences the game: neither a touch nor the return of the tab wakes it before the ad is closed', () => {
+    const { s, ctx } = make();
+    s.holdForAd(true);
+    expect(ctx.state).toBe('suspended');
+    s.unlock();
+    s.hide();
+    s.show();
+    expect(ctx.state).toBe('suspended');
+    s.holdForAd(false);
+    expect(ctx.state).toBe('running');
+    s.setMuted(true);
+    s.holdForAd(true);
+    s.holdForAd(false);
+    expect(ctx.state).toBe('suspended');
+  });
+
   it('a touch while hidden does not resume the context', () => {
     const { s, ctx } = make();
     s.hide();

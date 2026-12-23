@@ -5,6 +5,7 @@
 // device is simply newer; the device has not been played since → the cloud is simply newer. Taking the maximum on
 // every start would hand spent coins back. Only when both were played apart are they merged: the maximum of the
 // currencies and of the progress, the union of the album and of everything bought.
+import { mergeAds } from './ads';
 import { COLLECTIONS, RARITIES, SKINS, TOOLS } from './config';
 import { rewardCollection, type AlbumEntry, type GameState, type PendingOffline, type Stats } from './state';
 import { upgradeSave, SAVE_VERSION, type Profile, type SaveData } from './save';
@@ -173,6 +174,7 @@ export function mergeStates(a: GameState, b: GameState): GameState {
     freeOrder: a.freeOrder && b.freeOrder,
     daily: { ...daily, claims: Math.max(a.daily.claims, b.daily.claims) },
     boost: Math.max(a.boost, b.boost),
+    ads: mergeAds(a.ads, b.ads),
     dayItem: day,
     weekly: week,
   };

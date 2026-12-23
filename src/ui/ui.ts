@@ -8,7 +8,7 @@ import {
   ORDER_POLISH, REP_TIERS, repTier, REP_MAX_TIER, REP_TIER_SHINE, REP_UNLOCKS, ordersOpen, repProgress, reputationTier, type Order,
   DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
   AVATARS, NAME_MAX, nameAllowed, sanitizeName, type AvatarId, type Profile,
-  layerRate, rarityById, offlineCap, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
+  layerRate, rarityById, offlineCap, remoteValues, SELL_AD_MUL, type AdPlace, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS } from './icons';
 import { avatarSvg } from './avatars';
@@ -51,6 +51,10 @@ export interface UiActions {
   openToday(): void;
   /** A weekly set's decor as a picture. */
   exclusivePicture(kind: DecorKind, variant: string): string | null;
+  /** A video with a reward may be offered here (10.1); the boost: how many are left today; the button in the helpers' sheet. */
+  adOffered(place: AdPlace): boolean;
+  boostsLeft(): number;
+  adBoost(): void;
   /** Sound off (settings window; player profile, not progress). */
   isMuted(): boolean;
   /** Statistics (9.1); null — a build without them: no switch. */
@@ -971,8 +975,8 @@ export class Ui {
    */
   async showFinish(opts: {
     before: string; after: string; id: string; rarity: RarityId; golden: boolean; price: number; shine: number; isNew: boolean;
-    display?: boolean; order?: boolean; day?: boolean; polish?: { pct: number; first: boolean };
-  }): Promise<'sell' | 'display' | 'order' | 'polish'> {
+    display?: boolean; order?: boolean; day?: boolean; polish?: { pct: number; first: boolean }; note?: string;
+  }): Promise<'sell' | 'double' | 'display' | 'order' | 'polish'> {
     const s = this.getState();
     const r = rarityById(opts.rarity);
     const col = itemById(opts.id).collection;
@@ -981,6 +985,8 @@ export class Ui {
     const buttons: ModalButton[] = [];
     if (opts.order) buttons.push({ id: 'order-btn', kind: 'dark', html: t('finish.order') });
     if (opts.display) buttons.push({ id: 'display-btn', kind: 'mint', html: t('finish.display') });
+    // a video did not work out: the note says so and the offer goes, the usual sale stays
+    if (!opts.note && this.a.adOffered('sell')) buttons.push({ id: 'double-btn', kind: 'dark', html: this.adDouble(SELL_AD_MUL, opts.price) });
     buttons.push({ id: 'sell-btn', kind: 'primary', big: true, html: `<span class="btn-txt">${t('finish.sell')} <span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(opts.price)}</span></span>` });
     const confetti = Array.from({ length: 8 }, (_, i) => `<i class="cf c${i}"></i>`).join('');
     const ribbon = `<span class="ribbon ${opts.golden ? 'golden' : r.id === 'common' ? '' : r.id}">${opts.golden ? t('hud.golden_find') : nm('rarity', r.id)}</span>`;
@@ -1006,11 +1012,28 @@ export class Ui {
         ${ribbon}
         <p class="finish-name">${nm('item', opts.id)}</p>
         <div class="finish-chips">${chips}</div>
+        ${this.adNote(opts.note)}
         ${opts.polish ? `<button class="btn dashed ${opts.polish.first ? 'pulse' : ''}" id="polish-btn" data-modal="polish-btn"><span class="ico">${ICONS.shine}</span>${t('finish.polish', { pct: opts.polish.pct })}</button>` : ''}`,
       buttons,
       after: (card) => this.wireCurtain(card),
     });
-    return res === 'display-btn' ? 'display' : res === 'order-btn' ? 'order' : res === 'polish-btn' ? 'polish' : 'sell';
+    return res === 'double-btn' ? 'double' : res === 'display-btn' ? 'display' : res === 'order-btn' ? 'order' : res === 'polish-btn' ? 'polish' : 'sell';
+  }
+
+  /** «×2 за ролик», with the sum it makes. */
+  private adDouble(mul: number, coins: number) {
+    return `<span class="btn-txt"><span class="ico">${ICONS.video}</span> ${t('ad.double', { mul })} <span class="nobr"><span class="ico">${ICONS.coin}</span>${fmt(coins * mul)}</span></span>`;
+  }
+
+  private adNote(note?: string) {
+    return note ? `<p class="ad-note" role="status">${note}</p>` : '';
+  }
+
+  /** From the press until the ad is closed: nothing under it can be touched. */
+  setAdWait(on: boolean) {
+    const el = this.root.querySelector('#ad-wait');
+    if (on && !el) this.root.insertAdjacentHTML('beforeend', `<div id="ad-wait" role="status"><span class="ad-wait-card">${ICONS.video}${t('ad.loading')}</span></div>`);
+    if (!on) el?.remove();
   }
 
   /** The «до/после» curtain: tap the «До» circle to open it, drag to move it; «До» / «После» buttons set it. */
@@ -1384,23 +1407,22 @@ export class Ui {
     return done;
   }
 
-  /** Offline reward; resolves on "Забрать" or when closed — either way the reward is collected, never lost. */
   /**
    * The return window (5.3): what the helpers earned, how many items they restored, how long they worked (and the cap
-   * if it was reached); «Забрать» and, behind FLAGS.offlineDouble, «×2 за ролик». Closing it = «Забрать».
-   * Resolves 'double' for the ×2 button, else 'collect'.
+   * if it was reached); «Забрать» and, where there are ads, «×2 за ролик». Closing it = «Забрать»: never lost.
+   * Resolves 'double' for the ×2 button, else 'collect'. `note` — why the video gave nothing.
    */
   /**
    * «С возвращением!» (Р.5, 05-return): a chest on rays over the card, how long the helpers worked (and the cap), the
    * big sum, how many items they restored, a row per helper and one for the showcases, «Забрать».
    */
-  async showOffline(p: { coins: number; seconds: number; items?: number; cap?: number; shine?: number; displayCoins?: number }): Promise<'collect' | 'double'> {
+  async showOffline(p: { coins: number; seconds: number; items?: number; cap?: number; shine?: number; displayCoins?: number }, note?: string): Promise<'collect' | 'double'> {
     const s = this.getState();
     const cap = p.cap ?? OFFLINE_CAP_SECONDS;
     const capped = p.seconds >= cap;
     const items = p.items ?? 0;
     const buttons: ModalButton[] = [];
-    if (FLAGS.offlineDouble) buttons.push({ id: 'double-btn', kind: 'mint', html: t('offline.double', { mul: OFFLINE_AD_MUL }) });
+    if (!note && p.coins > 0 && this.a.adOffered('offline')) buttons.push({ id: 'double-btn', kind: 'mint', html: this.adDouble(OFFLINE_AD_MUL, p.coins) });
     buttons.push({ id: 'collect-btn', kind: 'primary', big: true, html: t('offline.collect') });
     // the helpers' part split by what each earns now (the reward is one sum: this is how it came about)
     const working = HELPERS.filter((h) => (s.helpers[h.id] ?? 0) > 0).map((h) => ({ id: h.id, rate: helperRate(h, s.helpers[h.id]) }));
@@ -1413,7 +1435,7 @@ export class Ui {
     });
     if (p.shine || p.displayCoins) {
       const vals = [p.displayCoins ? `+${fmt(p.displayCoins)}` : '', p.shine ? t('offline.shine_n', { n: p.shine }) : ''].filter(Boolean);
-      rows.push(`<div class="ret-row"><span class="ret-ico display">${ICONS.store}</span><span class="ret-name">${t('offline.display')}</span><b class="ret-val shine">${vals.join(' · ')}</b></div>`);
+      rows.push(`<div class="ret-row"><span class="ret-ico display">${ICONS.store}</span><span class="ret-name">${t('offline.display')}</span><b class="ret-val shine">${vals.map(nobr).join(' · ')}</b></div>`);
     }
     const r = await this.modal.open({
       cls: 'offline',
@@ -1422,7 +1444,8 @@ export class Ui {
       subtitle: capped ? t('offline.worked_cap', { time: nobr(fmtDuration(Math.min(p.seconds, cap))), cap: nobr(fmtDuration(cap)) }) : t('offline.worked', { time: nobr(fmtDuration(p.seconds)) }),
       body: `<div class="offline-sum"><span class="ico">${ICONS.coin}</span><span class="nobr">+${fmt(p.coins)}</span></div>
         ${items > 0 ? `<p class="offline-items">${t('offline.items', { n: items })}</p>` : ''}
-        ${rows.length ? `<div class="ret-rows">${rows.join('')}</div>` : ''}`,
+        ${rows.length ? `<div class="ret-rows">${rows.join('')}</div>` : ''}
+        ${this.adNote(note)}`,
       buttons,
     });
     return r === 'double-btn' ? 'double' : 'collect';
@@ -2014,7 +2037,7 @@ export class Ui {
     const kind = this.sheet!;
     // re-render only when something relevant changed (avoids flicker while helpers earn)
     // the set of actions: owned / selected / levels (affordability changes are applied in place, see updatePriceButtons)
-    const stamp = JSON.stringify([kind, this.shopTab, s.toolsOwned, s.tool, s.toolLevels, TOOLS.map((x) => toolPrice(s, x) === 0), s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored)), kind === 'helpers' ? Math.ceil(s.boost / 60) : 0]);
+    const stamp = JSON.stringify([kind, this.shopTab, s.toolsOwned, s.tool, s.toolLevels, TOOLS.map((x) => toolPrice(s, x) === 0), s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored)), kind === 'helpers' ? [Math.ceil(s.boost / 60), this.a.adOffered('boost'), this.a.boostsLeft()] : 0]);
     if (!force && stamp === this.sheetStamp) return;
     this.sheetStamp = stamp;
     this.sheetRenders++;
@@ -2171,7 +2194,18 @@ export class Ui {
       });
     }).join('');
     const boost = s.boost > 0 ? `<p class="boost-line">${spriteImg('boost')}<span>${t('helpers.boost_left', { mul: BOOST_MUL, time: nobr(fmtDuration(Math.ceil(s.boost / 60) * 60)) })}</span></p>` : '';
-    return `${boost}<div class="tiles">${tiles}</div><p class="muted center">${t('helpers.note', { time: fmtDuration(offlineCap(s)) })}</p>`;
+    return `${boost}${this.boostOffer(s)}<div class="tiles">${tiles}</div><p class="muted center">${t('helpers.note', { time: fmtDuration(offlineCap(s)) })}</p>`;
+  }
+
+  /** «Ускорить помощников» for a video (10.1): only when there is someone to speed up. */
+  private boostOffer(s: GameState) {
+    const works = Object.values(s.helpers).some((l) => l > 0), left = this.a.boostsLeft();
+    const offered = this.a.adOffered('boost');
+    if (!works || (!offered && left > 0)) return '';
+    const time = nobr(fmtDuration(remoteValues().ads.rewarded_boost_minutes * 60));
+    return `<div class="boost-offer card"><span class="boost-pic">${spriteImg('boost')}</span>
+      <span class="boost-main"><b>${t('ad.boost')}</b><small>${offered ? t('ad.boost_left', { mul: BOOST_MUL, time, n: left }) : t('ad.boost_done')}</small></span>
+      ${offered ? `<button class="btn mint" id="boost-btn" data-action="ad-boost"><span class="ico">${ICONS.video}</span>${t('ad.boost_watch')}</button>` : ''}</div>`;
   }
 
   /** The album tab shown: the player's pick, else the collection of the next card, else the first not complete. */
@@ -2287,6 +2321,9 @@ export class Ui {
         break;
       case 'buy-helper':
         this.a.buyHelper(id);
+        break;
+      case 'ad-boost':
+        this.a.adBoost();
         break;
       case 'copy-stats':
         void copyText(this.a.statsText()).then((ok) => {

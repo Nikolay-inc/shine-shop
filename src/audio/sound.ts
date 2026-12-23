@@ -52,7 +52,7 @@ export class Sound {
   /** Must be called from a user gesture (autoplay policy). */
   unlock() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended' && !this.muted && !this.hidden) void this.ctx.resume();
+      if (this.ctx.state === 'suspended' && this.awake) void this.ctx.resume();
       return;
     }
     const ctx = this.createContext();
@@ -110,7 +110,7 @@ export class Sound {
     this.tickTimer = setInterval(() => this.tick(), 1000) as unknown as number;
     this.music.attach(ctx);
     this.musicTimer = setInterval(() => this.music.tick(), TICK_MS) as unknown as number;
-    if (this.muted || this.hidden) void ctx.suspend();
+    if (!this.awake) void ctx.suspend();
   }
 
   private level() {
@@ -139,7 +139,7 @@ export class Sound {
     if (!this.ctx) return;
     this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, 0.05);
     if (m) void this.ctx.suspend();
-    else if (!this.hidden) void this.ctx.resume();
+    else if (this.awake) void this.ctx.resume();
   }
 
   /** Tab hidden: silence the scrub / laser hum and suspend the whole context (workshop ambience too). */
@@ -152,7 +152,21 @@ export class Sound {
   /** Tab visible again: resume if sound is on. */
   show() {
     this.hidden = false;
-    if (this.ctx && !this.muted && this.ctx.state === 'suspended') void this.ctx.resume();
+    if (this.ctx && this.awake && this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  /** An ad plays its own sound over the game (10.1): ours is silent until it is closed. */
+  holdForAd(on: boolean) {
+    this.held = on;
+    this.scrub(0);
+    if (!this.ctx) return;
+    if (on) void this.ctx.suspend();
+    else if (this.awake) void this.ctx.resume();
+  }
+  private held = false;
+
+  private get awake() {
+    return !this.muted && !this.hidden && !this.held;
   }
 
   /** Any interrupted gesture: fade the scrub noise and the laser hum out right away. */

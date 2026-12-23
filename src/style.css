@@ -2528,6 +2528,90 @@ button {
   height: 32px;
   object-fit: contain;
 }
+/* a video that speeds up the helpers (10.1) */
+.boost-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 var(--sp-gap);
+  padding: 12px;
+}
+.boost-pic {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.boost-pic .spr {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.boost-main {
+  flex: 1000 1 130px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.boost-main small {
+  font-size: var(--fs-caption);
+  color: var(--text-2);
+}
+/* beside the text, or under it over the whole width */
+.boost-offer .btn {
+  flex: 1 0 auto;
+  white-space: normal;
+}
+/* why a video gave nothing, in the window it was offered in */
+.ad-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--card-2);
+  font-size: var(--fs-caption);
+  line-height: 1.35;
+  text-align: center;
+}
+/* from the press until the ad is closed */
+#ad-wait {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(2, 12, 8, 0.86);
+}
+.ad-wait-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  border: 2px solid var(--card-border);
+  border-radius: 18px;
+  background: var(--card-solid);
+  font-size: var(--fs-body);
+  font-weight: 700;
+}
+.ad-wait-card svg {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+/* the stand-in of an ad: dev server and e2e only */
+#test-ad {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-title);
+  font-weight: 800;
+}
 /* the window of the item of the day and the weekly set (7.2) */
 .today-card {
   display: flex;
@@ -3619,6 +3703,7 @@ button {
 }
 .btn.mint {
   --btn-step: var(--mint-step);
+  --cut: var(--mint-solid);
   background: var(--mint);
   border: 0;
   color: var(--on-color);
@@ -4235,9 +4320,10 @@ ul.events code {
   width: 100%;
   height: 100%;
 }
+/* the sum wraps, the name keeps its longest word */
 .ret-name {
   flex: 1;
-  min-width: 0;
+  min-width: min-content;
   font-size: var(--fs-body);
   font-weight: 700;
   line-height: 1.2;
@@ -4749,6 +4835,18 @@ ul.events code {
 }
 .modal-card.finish .modal-actions {
   width: 100%;
+}
+/* «×2 за ролик» shares a row with «Продать» or «На витрину»: the label over the price */
+.modal-card.finish #double-btn {
+  flex: 1 1 0;
+  min-width: 132px;
+}
+.modal-card.finish #double-btn ~ #sell-btn {
+  flex: 1.1 1 0;
+  min-width: 140px;
+}
+#double-btn .ico {
+  vertical-align: -0.2em;
 }
 /* «Отполировать · до +30 %» under the buttons: a dashed brass outline */
 .modal-card.finish #polish-btn {

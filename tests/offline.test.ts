@@ -1,7 +1,7 @@
 // 5.3: offline cap 2 → 8 h through workshop furniture, items found while away, ×2 collect, time-only income.
 import { describe, expect, it } from 'vitest';
 import {
-  FLAGS, HELPERS, OFFLINE_AD_MUL, OFFLINE_CAP_MAX_SECONDS, OFFLINE_CAP_SECONDS, addPendingOffline, collectPendingOffline,
+  HELPERS, OFFLINE_AD_MUL, OFFLINE_CAP_MAX_SECONDS, OFFLINE_CAP_SECONDS, addPendingOffline, collectPendingOffline,
   createState, helperCycle, offlineCap, offlineCapSeconds, offlineEarnings, offlineItems, tickHelpers, totalHelperRate,
 } from '../src/core';
 import { SaveService } from '../src/core/save';
@@ -77,9 +77,6 @@ describe('collect (5.3)', () => {
     expect(s.economy.coins).toBe(p * 2);
     expect(s.stats.coinsOffline).toBe(p * 2);
     expect(collectPendingOffline(s, 2)).toBe(0);
-  });
-  it('the ×2 button is off until the ad comes (stage 10)', () => {
-    expect(FLAGS.offlineDouble).toBe(false);
   });
 });
 

@@ -6,6 +6,7 @@ import {
   canPolish, introItemAt, offlineCapSeconds, offlineItems, totalHelperRate, rarityById, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
 } from './economy';
 import { nextRandom } from './rng';
+import { emptyAds, type AdState } from './ads';
 import { dailyStatus, emptyDaily, type DailyState } from './daily';
 import { dayItemDue, dayItemLayers, makeDayItem, makeWeeklySet, syncToday, weeklyDue, weeklyLeft, weeklyTheme, weekOf, type DayItem, type WeeklySet } from './today';
 import { decorOwnKey, decorPrice, decorSlotKey, decorVariants, emptyDecor, exclusiveVariants, DECOR_SLOTS, type DecorCost, type DecorState } from './decor';
@@ -135,6 +136,8 @@ export interface GameState {
   daily: DailyState;
   /** Seconds of the helper boost left (7.1): helpers work BOOST_MUL times faster while the game is open. */
   boost: number;
+  /** Ads watched (10.1): the daily limit of the boost, when and after which item the last one was. */
+  ads: AdState;
   /** Item of the day and weekly set (7.2); null — not open yet. */
   dayItem: DayItem | null;
   weekly: WeeklySet | null;
@@ -212,6 +215,7 @@ export function createState(seed: number): GameState {
     freeOrder: true,
     daily: emptyDaily(),
     boost: 0,
+    ads: emptyAds(),
     dayItem: null,
     weekly: null,
     aside: null,
@@ -412,10 +416,11 @@ export function currentShine(s: GameState): number {
 }
 
 /** Sells the finished current item: its price in coins and its shine (currentShine). Returns the coins. */
-export function sellCurrent(s: GameState): number {
+/** Sells the finished item; `mul` — coins ×2 for a video (10.1), the shine stays as it is. */
+export function sellCurrent(s: GameState, mul = 1): number {
   const c = s.current;
   if (!c || !c.done) return 0;
-  const price = currentPrice(s);
+  const price = currentPrice(s) * mul;
   earn(s, price, 'items');
   earnShine(s, currentShine(s), 'items');
   s.current = null;

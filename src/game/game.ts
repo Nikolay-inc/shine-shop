@@ -2,13 +2,14 @@
 import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
-  addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
+  addPendingOffline, collectPendingOffline, OFFLINE_AD_MUL, SELL_AD_MUL, interstitialDecision, recordInterstitial, recordRewarded, remoteValues, rewardedOffered, boostsLeft, type AdPlace, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   sanitizeName, nameAllowed, defaultProfile, goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, peekNextItem, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { supportUrl } from '../feedback';
+import { createAds, type FakeAds, type RewardedResult } from '../monetization/ads';
 import { APP_BUILD, APP_VERSION, DEBUG_MENU } from '../version';
 import { Account, appSignIn, type AppProvider } from '../cloud/account';
 import type { SyncHost } from '../cloud/sync';
@@ -61,6 +62,8 @@ const RARITY_ORDER = ['common', 'rare', 'epic'];
 /** Cleaning streak (Р.4): a new word every STREAK_STEP s of cleaning; a pause of STREAK_GAP s ends it; up to ×3. */
 /** Size of the before/after pictures: the window shows them ~300 px wide on phones with 2× screens. */
 const FINISH_SHOT = 600;
+/** After any of these no interstitial for a while (10.1). */
+const BUY_EVENTS: ReadonlySet<EventType> = new Set<EventType>(['buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'furniture_up', 'decor_place']);
 const STREAK_STEP = 2.5;
 const STREAK_GAP = 0.8;
 const STREAK_MAX = 3;
@@ -234,7 +237,6 @@ export class Game {
     this.clock.start(performance.now());
     requestAnimationFrame(this.frame);
     (window as unknown as { __shine: Game }).__shine = this; // debug / e2e hook (before any waiting window)
-    (window as unknown as { __shineFlags: typeof FLAGS }).__shineFlags = FLAGS; // feature flags for e2e (5.3)
     if (new URLSearchParams(location.search).get('debug') === 'uv') void this.showUvReport();
     if (DEBUG_MENU && safeStorage()?.getItem(OVERLAY_KEY)) this.overlay = true;
     this.reopenTab();
@@ -242,8 +244,82 @@ export class Game {
     this.account.onChange = () => this.ui.refreshAccount();
     void this.account.resume().catch(() => undefined); // no network for the client itself: a guest until the next start
     await this.askConsent();
+    void this.ads.start();
     await this.offerOffline();
     await this.offerDaily();
+  }
+
+  // ---------- ads (10.1): the rules are in core/ads.ts ----------
+
+  private ads = createAds();
+  /** An ad was asked for and is not closed yet. */
+  private adOn = false;
+  /** Epoch ms of the last purchase of any kind: no interstitial right after it. */
+  private lastBuyAt = 0;
+
+  private adOffered(place: AdPlace) {
+    return rewardedOffered(place, { ads: this.state.ads, today: dayOf(gameNow()), supported: this.ads.supported, config: remoteValues().ads });
+  }
+
+  /** Plays the ad: the game is silent and cannot be touched until it is closed. */
+  private async playAd<T>(show: () => Promise<T>, failed: T): Promise<T> {
+    this.adOn = true;
+    this.ui.setAdWait(true);
+    this.sound.holdForAd(true);
+    try {
+      return await show();
+    } catch {
+      return failed;
+    } finally {
+      this.adOn = false;
+      this.ui.setAdWait(false);
+      this.sound.holdForAd(false);
+    }
+  }
+
+  /** The video of this place; the caller gives the reward, and only for 'rewarded'. */
+  private async watchVideo(place: AdPlace): Promise<RewardedResult> {
+    if (this.adOn) return 'failed';
+    const r = await this.playAd(() => this.ads.rewarded(), 'failed');
+    if (r === 'rewarded') {
+      recordRewarded(this.state.ads, place, dayOf(gameNow()), gameNow(), remoteValues().ads);
+      this.logEvent('ad_reward', { place });
+    } else if (r === 'failed') this.logEvent('ad_failed', { place });
+    return r;
+  }
+
+  /** «Ускорить помощников» in their sheet. */
+  private async adBoost() {
+    if (!this.adOffered('boost')) return;
+    const r = await this.watchVideo('boost');
+    if (r === 'rewarded') {
+      this.state.boost += remoteValues().ads.rewarded_boost_minutes * 60;
+      this.save();
+      this.ui.toast(t('toast.boost', { mul: BOOST_MUL, time: fmtDuration(this.state.boost) }));
+    } else this.ui.toast(t(r === 'failed' ? 'ad.failed_boost' : 'ad.closed_boost'));
+    this.ui.refresh();
+  }
+
+  /** Between two items. `quiet` — nothing else was on the screen after the sale: an ad does not follow a window. */
+  private async maybeInterstitial(quiet: boolean) {
+    const due = () =>
+      interstitialDecision({
+        ads: this.state.ads, config: remoteValues().ads, supported: this.ads.supported, noAds: false, restored: this.state.restored, now: gameNow(), lastBuyAt: this.lastBuyAt,
+        between: quiet && !this.state.current && !this.away && !this.sheetOpen && !this.ui.modalOpen && !document.hidden,
+      }) === 'ok';
+    if (!due()) return;
+    await wait(1100); // the coins of the sale land first
+    if (!due() || !(await this.playAd(() => this.ads.interstitial(), false))) return;
+    recordInterstitial(this.state.ads, this.state.restored, gameNow());
+    this.logEvent('ad_interstitial', { item_number: this.state.restored });
+    this.save();
+  }
+
+  /** e2e and i18n-check: a stand-in with a given result, or 'off'. */
+  debugAds(v: 'off' | FakeAds) {
+    (globalThis as { __shineAds?: unknown }).__shineAds = v;
+    this.ads = createAds();
+    this.ui.refresh();
   }
 
   /** Statistics (9.1): asked once, only where the law needs a «yes» first; the switch in the profile changes it. */
@@ -287,7 +363,7 @@ export class Game {
     calm: () =>
       new Promise((resolve) => {
         const look = () => {
-          const free = !this.ui.modalOpen && !this.sheetOpen && !this.touring && (this.tab === 'profile' || (this.tab === 'workshop' && this.phase === 'clean' && this.cleaner.progress < 0.05));
+          const free = !this.ui.modalOpen && !this.adOn && !this.sheetOpen && !this.touring && (this.tab === 'profile' || (this.tab === 'workshop' && this.phase === 'clean' && this.cleaner.progress < 0.05));
           if (free) resolve();
           else setTimeout(look, 250);
         };
@@ -1261,6 +1337,7 @@ export class Game {
         this.save();
       }
     }
+    let note: string | undefined; // why a video gave nothing
     let after = this.stage.snapshot(FINISH_SHOT);
     setTimeout(() => void this.prepareAhead(), 700); // the window has opened
     const orderSlot = matchingOrders(this.state)[0];
@@ -1271,6 +1348,7 @@ export class Game {
       const finish = {
         before: this.beforeShot, after, id: def.id, rarity: c.rarity, golden: c.golden, price: currentPrice(this.state), shine: currentShine(this.state), isNew,
         display: displayOpen(this.state), order: orderSlot !== undefined, day: !!c.day, polish: canPolishNow ? { pct: Math.round(POLISH_MAX_BONUS * 100), first: firstPolish } : undefined,
+        note,
       };
       const choice = await this.ui.showFinish(finish);
       if (choice === 'polish') {
@@ -1284,6 +1362,17 @@ export class Game {
         continue;
       }
       this.phase = 'finishing';
+      if (choice === 'double') {
+        const r = await this.watchVideo('sell');
+        if (r !== 'rewarded') {
+          note = t(r === 'failed' ? 'ad.failed' : 'ad.closed');
+          continue;
+        }
+        this.saveThumb(def.id, c, after);
+        this.sell(false, SELL_AD_MUL);
+        this.save(); // the video is watched: a reload must not lose what it gave
+        break;
+      }
       if (choice === 'sell') {
         this.saveThumb(def.id, c, after);
         this.sell(false);
@@ -1305,10 +1394,12 @@ export class Game {
     // the set's reward before the next item: its «Новое» card must not open under this window
     if (collection) await this.collectionDone(collection);
     await this.todayDone(weekly);
-    if (this.dailyDue()) {
+    const daily = this.dailyDue();
+    if (daily) {
       if (!collection && !weekly?.reward) await wait(1100); // the coins of the sale land first
       await this.offerDaily();
     }
+    await this.maybeInterstitial(!collection && !weekly?.reward && !daily);
     this.newItem();
     await this.loadCurrent();
     this.save();
@@ -1762,12 +1853,12 @@ export class Game {
     }
   }
 
-  private sell(silent: boolean) {
+  private sell(silent: boolean, mul = 1) {
     const c = this.state.current;
     if (!c) return;
     const shine = currentShine(this.state);
-    const price = sellCurrent(this.state);
-    this.logEvent('sell', { item: c.itemId, coins: price, rarity: c.rarity, golden: c.golden });
+    const price = sellCurrent(this.state, mul);
+    this.logEvent('sell', { item: c.itemId, coins: price, rarity: c.rarity, golden: c.golden, mul });
     if (shine > 0) this.logEvent('earn_shine', { amount: shine, source: 'items', item: c.itemId });
     if (!silent) {
       const r = this.root.getBoundingClientRect();
@@ -1948,6 +2039,9 @@ export class Game {
 
   private uiActions(): UiActions {
     return {
+      adOffered: (place) => this.adOffered(place),
+      boostsLeft: () => boostsLeft(this.state.ads, dayOf(gameNow()), remoteValues().ads),
+      adBoost: () => void this.adBoost(),
       selectTool: (id: string) => {
         this.state.tool = id;
         this.syncCaches();
@@ -2254,7 +2348,7 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'order_take', 'order_done', 'decor_place', 'daily_claim', 'day_item', 'weekly_done', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'order_take', 'order_done', 'decor_place', 'daily_claim', 'day_item', 'weekly_done', 'ad_reward', 'ad_interstitial', 'ad_failed', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],
@@ -2319,12 +2413,20 @@ export class Game {
     if (!p || this.ui.modalOpen || this.offering) return;
     this.offering = true;
     this.sound.music.hold(true); // the sum is counted in quiet
-    const how = await this.ui.showOffline(p);
+    let mul = 1;
+    let note: string | undefined;
+    // «×2 за ролик»: the reward waits in the save while the video plays; it did not work out — the window is back with a note
+    while ((await this.ui.showOffline(this.state.pendingOffline ?? p, note)) === 'double') {
+      const r = await this.watchVideo('offline');
+      if (r === 'rewarded') {
+        mul = OFFLINE_AD_MUL;
+        break;
+      }
+      note = t(r === 'failed' ? 'ad.failed' : 'ad.closed');
+    }
     this.sound.music.hold(false);
     this.offering = false;
     const now = this.state.pendingOffline ?? p;
-    // «×2 за ролик» (behind FLAGS.offlineDouble): the rewarded ad plays here from stage 10
-    const mul = how === 'double' && FLAGS.offlineDouble ? OFFLINE_AD_MUL : 1;
     const shine0 = this.state.economy.shine;
     const coins = collectPendingOffline(this.state, mul);
     const shine = this.state.economy.shine - shine0;
@@ -2359,6 +2461,7 @@ export class Game {
 
   private logEvent(type: EventType, data?: GameEvent['data']) {
     this.log.log(type, data);
+    if (BUY_EVENTS.has(type)) this.lastBuyAt = gameNow();
     if (type !== 'item_start') this.account.mark();
   }
 
@@ -2399,7 +2502,7 @@ export class Game {
       this.cloudPlayed += c.playSeconds;
       this.state.stats.playSeconds += c.playSeconds;
       const cur = this.state.current;
-      if (cur && isCleaningActive(this.phase, this.sheetOpen || this.away, this.ui.modalOpen, document.hidden)) {
+      if (cur && isCleaningActive(this.phase, this.sheetOpen || this.away, this.ui.modalOpen || this.adOn, document.hidden)) {
         cur.activeSeconds = (cur.activeSeconds ?? 0) + c.playSeconds;
       }
     }

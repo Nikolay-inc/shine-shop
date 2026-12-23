@@ -36,9 +36,10 @@ const t0run = Date.now();
 /** On software GL the game runs with ?quality=low (no MSAA / shadows): frames are what costs there, logic is the same. */
 // the checks read Russian texts: the game picks the system language, so ask for Russian explicitly
 const withQuery = (u, q) => (u.includes(q.split('=')[0] + '=') ? u : u + (u.includes('?') ? '&' : '?') + q);
+// ?ads=off: the dev server has a stand-in for ads, the site has none (checkAds turns it on)
 // ?tips=off: neither the cat's introductions nor its gifts (checkCat opens the game with them)
 // ?daily=off: the daily reward's window does not open by itself in the middle of other checks (checkDaily opens the game without it)
-const URL_ = withQuery(withQuery(T > 1 ? withQuery(URL_RAW, 'quality=low') : URL_RAW, 'lang=ru'), 'daily=off&tips=off');
+const URL_ = withQuery(withQuery(T > 1 ? withQuery(URL_RAW, 'quality=low') : URL_RAW, 'lang=ru'), 'daily=off&tips=off&ads=off');
 /** Elapsed time per step in the log (CI shows where the time goes). */
 const step = (name, notice = false) => {
   const line = `[e2e ${((Date.now() - t0run) / 1000).toFixed(0).padStart(4)}s] ${name}`;
@@ -386,16 +387,16 @@ async function checkOtherWindows(page, label, safe) {
   if (!win.chest || win.rows !== win.helpers) failures.push(`[${label}] offline window: chest ${win.chest}, ${win.rows} rows for ${win.helpers} helpers`);
   if (!win.text.includes('Восстановили 321 предмет')) failures.push(`[${label}] offline window: no items line («${win.text.slice(0, 120)}»)`);
   if (!win.text.includes('максимум 2 ч')) failures.push(`[${label}] offline window: no cap («${win.text.slice(0, 160)}»)`);
-  if (win.double) failures.push(`[${label}] offline window: «×2 за ролик» shown with the flag off`);
+  if (win.double) failures.push(`[${label}] offline window: «×2 за ролик» on a page without ads`);
   await page.click('#modal .modal-x');
   await sleep(400);
   const after = await page.evaluate(() => ({ offline: window.__shine.state.stats.coinsOffline, pending: window.__shine.state.pendingOffline }));
   if (after.offline - before !== 12345 || after.pending) failures.push(`[${label}] closing the offline window by the cross did not collect the reward (${after.offline - before})`);
 
-  // with the flag on: the ×2 button doubles the reward (the ad itself comes in stage 10), text fits, logged with mul 2
+  // where there are ads (10.1): the ×2 button plays the video and doubles the reward, text fits, logged with mul 2
   const before2 = await page.evaluate(() => {
     const g = window.__shine;
-    window.__shineFlags.offlineDouble = true;
+    g.debugAds({ ms: 200 });
     g.state.pendingOffline = { coins: 1000, seconds: 600, items: 5, cap: 7200 };
     void g.offerOffline();
     return g.state.stats.coinsOffline;
@@ -407,10 +408,11 @@ async function checkOtherWindows(page, label, safe) {
   if (bad.length) failures.push(`[${label}] offline ×2 buttons: ${bad.join('; ')}`);
   if (safe) await checkSafeArea(page, `${label} offline ×2`);
   await page.click('#double-btn');
-  await sleep(400);
+  await page.waitForFunction(() => !window.__shine.state.pendingOffline, { timeout: 10_000 * T });
+  await sleep(200);
   const after2 = await page.evaluate(() => {
     const g = window.__shine;
-    window.__shineFlags.offlineDouble = false;
+    g.debugAds('off');
     const e = [...g.log.events].reverse().find((x) => x.type === 'offline_collect');
     return { offline: g.state.stats.coinsOffline, mul: e?.data?.mul, items: e?.data?.items };
   });
@@ -2125,6 +2127,137 @@ async function checkMusic(browser, vw, vh, tag) {
   }
 }
 
+/**
+ * 10.1: ads. Without them (the site) nothing offers a video. With the stand-in: the helpers' boost (×2, 4 a day, the
+ * button goes after that), ×2 for a sale and what happens when the video does not load or is closed early (the item is
+ * still there, a note, the usual sale), the game is silent and cannot be touched during an ad, an interstitial after
+ * item 20 between two items, and none after the next one or right after a purchase.
+ */
+async function checkAds(browser, vw, vh, tag, safe) {
+  const bad = (m) => failures.push(`[${tag} ads] ${m}`);
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000 * T);
+    page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag} ads] ${m.text()}`));
+    page.on('pageerror', (e) => errors.push(`[${tag} ads] ${e.message}`));
+    await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    await page.goto(URL_ + (safe ? '&safe=47,34' : ''), { waitUntil: 'load', timeout: 60_000 * T });
+    const clean = () => page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean' && !document.querySelector('#test-ad'), { timeout: 60_000 * T });
+    const st = () => page.evaluate(() => {
+      const g = window.__shine;
+      return { coins: g.state.economy.coins, items: g.state.stats.coinsFromItems, shine: g.state.stats.shineFromItems, boost: g.state.boost, n: g.state.restored, ads: { ...g.state.ads }, log: g.log.events.filter((e) => e.type.startsWith('ad_')).map((e) => `${e.type}:${e.data?.place ?? ''}`) };
+    });
+    const look = async (label, selector) => {
+      await smallText(page, `${tag} ${label}`);
+      const broken = await brokenText(page, selector);
+      if (broken.length) bad(`${label}: ${broken.join('; ')}`);
+      if (safe) await checkSafeArea(page, `${tag} ${label}`);
+    };
+    /** The item is done: waits for the before/after window and says what it offers. */
+    const finish = async () => {
+      await clean();
+      await page.evaluate(() => window.__shine.debugCleanAll());
+      await page.waitForSelector('#sell-btn', { visible: true });
+      await sleep(300);
+      return page.evaluate(() => ({ double: !!document.querySelector('#double-btn'), price: window.__shine.state.current && Number(document.querySelector('#sell-btn').textContent.replace(/\D/g, '')) }));
+    };
+    await clean();
+    await page.evaluate(() => {
+      const g = window.__shine;
+      g.data.profile.tipsSeen.push('hand', 'tip:goal', 'tip:helpers', ...g.introIds().map((id) => `intro:${id}`));
+      g.state.helpers.bench = 1;
+      g.state.restored = 3;
+      g.ui.openSheet('helpers');
+    });
+    await sleep(400);
+    if (await page.$('#boost-btn, .boost-offer')) bad('a page without ads offers a video in the helpers’ sheet');
+
+    // the boost: 4 a day
+    await page.evaluate(() => window.__shine.debugAds({ ms: 500 }));
+    await page.waitForSelector('#boost-btn', { visible: true });
+    await sleep(400);
+    await look('boost offer', '#sheet-body .boost-offer *');
+    await page.click('#boost-btn');
+    await page.waitForSelector('#test-ad', { visible: true });
+    const during = await page.evaluate(() => ({ audio: window.__shine.debugInfo().audio, wait: !!document.querySelector('#ad-wait'), on: document.elementFromPoint(innerWidth / 2, innerHeight - 40)?.id }));
+    if (during.audio === 'running') bad('the game sounds over the ad');
+    if (!during.wait || during.on !== 'test-ad') bad(`during the ad the game can be touched (${JSON.stringify(during)})`);
+    for (let i = 1; i <= 4; i++) {
+      await page.waitForFunction((n) => window.__shine.state.ads.boosts === n && !document.querySelector('#test-ad'), {}, i);
+      if (i < 4) await page.click('#boost-btn');
+    }
+    await sleep(300);
+    const b = await st();
+    if (b.boost < 4 * 1800 - 60 || b.boost > 4 * 1800) bad(`4 videos gave ${b.boost} s of boost, expected 7200`);
+    if (await page.$('#boost-btn')) bad('a fifth boost on the same day is offered');
+    await look('boost used up', '#sheet-body .boost-offer *');
+    await page.evaluate(() => window.__shine.ui.closeSheet());
+    await sleep(400);
+    if (await page.evaluate(() => window.__shine.debugInfo().audio === 'suspended')) bad('the sound did not come back after the ads');
+
+    // ×2 for a sale
+    let f = await finish();
+    if (!f.double) bad('no «×2 за ролик» in the before/after window');
+    await look('×2 for a sale', '#modal .btn, #modal .chip-r');
+    let s0 = await st();
+    await page.click('#double-btn');
+    await clean();
+    let s1 = await st();
+    if (s1.items - s0.items !== f.price * 2) bad(`×2 for a sale: +${s1.items - s0.items}, the price is ${f.price}`);
+
+    // the video does not load, then is closed early: nothing lost, the usual sale
+    for (const result of ['failed', 'dismissed']) {
+      f = await finish();
+      await page.evaluate((result) => window.__shine.debugAds({ result, ms: 200 }), result);
+      s0 = await st();
+      await page.click('#double-btn');
+      await page.waitForSelector('#modal .ad-note', { visible: true });
+      await sleep(300);
+      await look(`video ${result}`, '#modal .btn, #modal .ad-note');
+      if (await page.$('#double-btn')) bad(`${result}: the offer is still there`);
+      if ((await st()).items !== s0.items) bad(`${result}: coins changed before the sale`);
+      await page.click('#sell-btn');
+      await clean();
+      s1 = await st();
+      if (s1.items - s0.items !== f.price) bad(`${result}: the sale gave ${s1.items - s0.items}, the price is ${f.price}`);
+      await page.evaluate(() => window.__shine.debugAds({ ms: 500 }));
+    }
+
+    // an interstitial after item 20; not after the next one; not right after a purchase
+    const sellNow = async (setup) => {
+      await finish();
+      await page.evaluate(setup);
+      await page.click('#sell-btn');
+      const shown = await page.waitForFunction(() => (document.querySelector('#test-ad')?.dataset.kind === 'interstitial' ? 'ad' : window.__shine.debugInfo().phase === 'clean' ? 'clean' : null), { timeout: 30_000 * T, polling: 50 });
+      const r = await shown.jsonValue();
+      const now = await page.evaluate(() => ({ n: window.__shine.state.restored, current: !!window.__shine.state.current }));
+      await clean();
+      return { r, ...now };
+    };
+    const quiet = 'Object.assign(window.__shine.state.ads, { lastAt: 0 }); window.__shine.lastBuyAt = 0;';
+    await clean();
+    await page.evaluate(() => (window.__shine.state.restored = 18));
+    let i = await sellNow(quiet);
+    if (i.r !== 'clean') bad(`an interstitial after item ${i.n}, they start at 20`);
+    i = await sellNow(quiet);
+    if (i.r !== 'ad' || i.n !== 20 || i.current) bad(`after item 20: ${JSON.stringify(i)}, expected an ad between the items`);
+    i = await sellNow(quiet);
+    if (i.r !== 'clean') bad(`an interstitial after item ${i.n}, the next one is due at 26`);
+    await page.evaluate(() => (window.__shine.state.restored = 26));
+    i = await sellNow('window.__shine.state.ads.lastAt = 0; window.__shine.lastBuyAt = Date.now();');
+    if (i.r !== 'clean') bad('an interstitial right after a purchase');
+    const end = (await st()).log.join(' ');
+    const want = 'ad_reward:boost ad_reward:boost ad_reward:boost ad_reward:boost ad_reward:sell ad_failed:sell ad_interstitial:';
+    if (end !== want) bad(`events: ${end}`);
+    await page.reload({ waitUntil: 'load' });
+    await clean();
+    if ((await st()).ads.boosts !== 4) bad('a reload forgets the boosts of the day');
+  } finally {
+    await context.close();
+  }
+}
+
 /** A stand-in for Google: installations, Remote Config with a balance, an empty gtag.js (calls stay in `dataLayer`). */
 class FakeGoogle {
   constructor(entries = {}) {
@@ -3565,7 +3698,11 @@ if (isMain) {
   try {
     const on = (part) => PART === undefined || PART === part;
     const reports = {};
-    if (on('play')) reports.play = await run(browser, 375, 667, '375x667', true);
+    if (on('play')) {
+      reports.play = await run(browser, 375, 667, '375x667', true);
+      step('played', true); await checkAds(browser, 375, 667, '375x667', false);
+      step('ads checked', true);
+    }
     if (on('screens')) {
       reports.screens = await run(browser, 375, 667, '375x667', false);
       step('375x667 screens done', true); await checkDaily(browser, 375, 667, '375x667', false);
@@ -3588,7 +3725,8 @@ if (isMain) {
       step('account checked'); await checkTelemetry(browser, 430, 932, '430x932', true);
       step('statistics checked'); await checkNoWebgl();
       step('no-webgl checked'); await checkPerf(browser);
-      step('performance tools checked'); await checkV1Save(browser);
+      step('performance tools checked'); await checkAds(browser, 430, 932, '430x932', true);
+      step('ads checked'); await checkV1Save(browser);
       step('v1 save checked'); await checkReducedMotion(browser);
       step('reduced motion checked', true);
     }

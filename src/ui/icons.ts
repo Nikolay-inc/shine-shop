@@ -24,6 +24,8 @@ export const ICONS = {
   hourglass: svg('<path d="M14 6h20M14 42h20M16 6c0 10 16 12 16 18S16 32 16 42M32 6c0 10-16 12-16 18s16 8 16 18" stroke="currentColor" stroke-width="4" fill="none" stroke-linecap="round"/>'),
   orders: svg('<rect x="10" y="6" width="28" height="36" rx="3" stroke="currentColor" stroke-width="4" fill="none"/><path d="M17 17h14M17 25h14M17 33h8" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>'),
   decor: svg('<path d="M24 42V24M24 24c-8 0-12-6-12-12 8 0 12 6 12 12zM24 28c6 0 10-5 10-10-6 0-10 5-10 10z" stroke="currentColor" stroke-width="4" fill="none" stroke-linejoin="round"/>'),
+  /** A video with a reward (10.1). */
+  video: svg('<rect x="5" y="9" width="38" height="30" rx="7" fill="currentColor"/><path d="M20 17l12 7-12 7z" style="fill:var(--cut)"/>'),
   sparkle: svg('<path d="M24 4l4 16 16 4-16 4-4 16-4-16-16-4 16-4z" fill="currentColor"/>'),
   /** Shine (the second currency): the mint crystal. */
   shine: spriteImg('gem'),

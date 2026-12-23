@@ -292,7 +292,6 @@
   "look.silver": "срібна",
   "offline.collect": "Забрати",
   "offline.display": "Вітрини крамниці",
-  "offline.double": "×{mul} за ролик",
   "offline.items": "Відновили {n, plural, one {# річ} few {# речі} many {# речей} other {# речі}}",
   "offline.shine_n": "{n, plural, one {+# блиск} few {+# блиску} many {+# блиску} other {+# блиску}}",
   "offline.title": "З поверненням!",
@@ -542,5 +541,15 @@
   "consent.yes": "Так, допоможу",
   "consent.no": "Ні, дякую",
   "consent.switch": "Допомагати поліпшувати гру",
-  "consent.switch_text": "Статистика без імені та пошти"
+  "consent.switch_text": "Статистика без імені та пошти",
+  "ad.boost": "Прискорити помічників",
+  "ad.boost_done": "На сьогодні все. Завтра можна знову",
+  "ad.boost_left": "×{mul} на {time}. Сьогодні ще {n}",
+  "ad.boost_watch": "За ролик",
+  "ad.closed": "Ролик закрито раніше кінця, тому нагорода звичайна",
+  "ad.closed_boost": "Ролик закрито раніше кінця — прискорення немає",
+  "ad.double": "×{mul} за ролик",
+  "ad.failed": "Ролик не завантажився. Нічого не втрачено: забери нагороду як завжди",
+  "ad.failed_boost": "Ролик не завантажився. Спробуй трохи згодом",
+  "ad.loading": "Завантажуємо ролик…"
 }
