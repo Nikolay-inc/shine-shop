@@ -1,35 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Sound } from '../src/audio/sound';
-
-/** Minimal fake of the Web Audio graph: records AudioContext state and the last gain targets. */
-function fakeContext() {
-  const param = () => {
-    const p = { value: 0, target: NaN, setTargetAtTime: (v: number) => (p.target = v), setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
-    return p;
-  };
-  const node = () => ({ connect: (n: unknown) => n, start() {}, stop() {} });
-  const gains: ReturnType<typeof param>[] = [];
-  const ctx = {
-    state: 'running' as AudioContextState,
-    currentTime: 0,
-    sampleRate: 8000,
-    destination: {},
-    gains,
-    createGain: () => {
-      const g = { ...node(), gain: param() };
-      gains.push(g.gain);
-      return g;
-    },
-    createBuffer: (_c: number, n: number) => ({ getChannelData: () => new Float32Array(n) }),
-    createBufferSource: () => ({ ...node(), buffer: null, loop: false }),
-    createBiquadFilter: () => ({ ...node(), type: '', Q: param(), frequency: param() }),
-    createOscillator: () => ({ ...node(), type: '', frequency: param() }),
-    suspend: async () => void (ctx.state = 'suspended'),
-    resume: async () => void (ctx.state = 'running'),
-    close: async () => void (ctx.state = 'closed'),
-  };
-  return ctx;
-}
+import { fakeContext } from './fakeAudio';
 
 let sound: Sound | null = null;
 afterEach(() => sound?.dispose());
@@ -95,5 +66,21 @@ describe('Sound: hidden tab and interrupted gestures (Б7)', () => {
     expect(ctx.gains[0].target).toBe(0);
     s.setMuted(false);
     expect(ctx.gains[0].target).toBeCloseTo(0.9);
+  });
+});
+
+describe('Sound: music under the effects (8.3)', () => {
+  it('rubbing lowers the music by 40 %, the finish chime more; its slider does not touch the effects', () => {
+    const { s, ctx } = make();
+    s.setMusicVolume(1);
+    expect(s.music.level).toBe(1);
+    s.scrub(0.5);
+    expect(s.music.level).toBeCloseTo(0.6);
+    s.chime();
+    expect(s.music.level).toBeCloseTo(0.35);
+    ctx.currentTime = 3;
+    s.music.tick();
+    expect(s.music.level).toBe(1);
+    expect(ctx.gains[0].target).toBeNaN(); // the effects' master was not moved
   });
 });

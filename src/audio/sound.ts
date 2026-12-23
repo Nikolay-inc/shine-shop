@@ -1,6 +1,8 @@
 // ASMR audio with WebAudio only (no files): filtered-noise scrubbing, finish chime, coin blips,
 // quiet workshop ambience (brown noise + slow clock ticks).
 
+import { LofiMusic, TICK_MS, type Mood } from './music';
+
 interface ToolVoice {
   freq: number;
   range: number;
@@ -35,6 +37,9 @@ export class Sound {
   private volume = 1;
   /** The tab is hidden: the context stays suspended until show(). */
   private hidden = false;
+  /** Generative lo-fi (8.3): its own volume, past the effects' master. */
+  readonly music = new LofiMusic();
+  private musicTimer = 0;
 
   /** `createContext` is injectable for tests; by default the browser's AudioContext. */
   constructor(private createContext: () => AudioContext | null = defaultContext) {}
@@ -103,6 +108,8 @@ export class Sound {
     amb.connect(lp).connect(this.ambGain).connect(this.master);
     amb.start();
     this.tickTimer = setInterval(() => this.tick(), 1000) as unknown as number;
+    this.music.attach(ctx);
+    this.musicTimer = setInterval(() => this.music.tick(), TICK_MS) as unknown as number;
     if (this.muted || this.hidden) void ctx.suspend();
   }
 
@@ -114,6 +121,16 @@ export class Sound {
   setVolume(v: number) {
     this.volume = Math.min(1, Math.max(0, v));
     if (this.ctx) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, 0.03);
+  }
+
+  /** The «Музыка» slider. */
+  setMusicVolume(v: number) {
+    this.music.setVolume(v);
+  }
+
+  /** Workshop beat or the shop's waltz, faded one into the other. */
+  setMood(m: Mood) {
+    this.music.setMood(m);
   }
 
   /** Muted = silent and the context suspended (no audio thread work); unmuting resumes it. */
@@ -161,6 +178,7 @@ export class Sound {
     const t = this.ctx.currentTime;
     const v = this.voice;
     const k = Math.min(1, Math.max(0, intensity));
+    if (k > 0) this.music.scrub(); // the rubbing is in front, the music steps back
     // slight random wobble keeps the texture organic
     const wobble = 1 + (Math.random() - 0.5) * 0.15;
     this.scrubGain.gain.setTargetAtTime(k * v.gain * wobble, t, k > 0 ? 0.03 : 0.08);
@@ -171,6 +189,7 @@ export class Sound {
   /** Bright bell chord for a finished item. Golden = longer and higher. */
   chime(golden = false) {
     if (!this.ctx) return;
+    this.music.chime();
     const ctx = this.ctx;
     const base = golden ? 1046.5 : 784;
     const notes = [1, 1.25, 1.5, 2, golden ? 2.5 : 3];
@@ -331,6 +350,7 @@ export class Sound {
 
   dispose() {
     clearInterval(this.tickTimer);
+    clearInterval(this.musicTimer);
     void this.ctx?.close();
   }
 }

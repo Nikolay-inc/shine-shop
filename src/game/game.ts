@@ -179,6 +179,7 @@ export class Game {
     this.root.addEventListener('pointerdown', () => this.sound.unlock(), { capture: true });
     this.sound.setMuted(this.data.profile.muted);
     this.sound.setVolume(this.data.profile.sound);
+    this.sound.setMusicVolume(this.data.profile.music);
     this.sound.setTool(this.state.tool);
     this.ui.setCursorTool(this.state.tool, this.state.skin);
     this.syncCaches();
@@ -1121,6 +1122,7 @@ export class Game {
       sessions: this.state.stats.sessions,
       itemActiveSeconds: this.state.current?.activeSeconds ?? 0,
       audio: this.sound.state,
+      music: { mood: this.sound.music.mood, level: this.sound.music.level, notes: this.sound.music.liveNodes },
       pendingOffline: this.state.pendingOffline?.coins ?? 0,
       contextLost: this.stage.contextLost,
       tab: this.ui.tab,
@@ -1993,6 +1995,7 @@ export class Game {
         this.sound.unlock();
         this.sound.setMuted(p.muted);
         this.sound.setVolume(p.sound);
+        this.sound.setMusicVolume(p.music);
         if (!done) return;
         if (kind === 'sound') this.sound.coin(0);
         this.save();
@@ -2034,6 +2037,7 @@ export class Game {
       tabChanged: (tab: TabId) => {
         this.tab = tab;
         if (tab === 'store') this.openShop();
+        this.sound.setMood(tab === 'store' ? 'shop' : 'workshop');
         this.away = tab !== 'workshop';
         if (!this.away) this.updateHudZones();
         if (this.away) {
@@ -2170,7 +2174,9 @@ export class Game {
     const p = this.state.pendingOffline;
     if (!p || this.ui.modalOpen || this.offering) return;
     this.offering = true;
+    this.sound.music.hold(true); // the sum is counted in quiet
     const how = await this.ui.showOffline(p);
+    this.sound.music.hold(false);
     this.offering = false;
     const now = this.state.pendingOffline ?? p;
     // «×2 за ролик» (behind FLAGS.offlineDouble): the rewarded ad plays here from stage 10

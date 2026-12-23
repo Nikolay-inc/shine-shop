@@ -2052,6 +2052,77 @@ async function checkReducedMotion(browser) {
   }
 }
 
+/**
+ * 8.3: the music — starts with the first touch, a mood per tab, steps back while the finger cleans (−40 %), under the
+ * chime and under the return window; its slider at 0 stops it and leaves the effects alone.
+ */
+async function checkMusic(browser, vw, vh, tag) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(30_000 * T);
+  page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag} music] ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`[${tag} music] ${e.message}`));
+  const bad = (m) => failures.push(`[${tag} music] ${m}`);
+  const music = () => page.evaluate(() => window.__shine.debugInfo().music);
+  /** Waits for a level (0..1 of full volume): ducking ends on the music's own clock. */
+  const level = (v, what) =>
+    page
+      .waitForFunction((v) => Math.abs(window.__shine.debugInfo().music.level - v) < 0.005, { timeout: 12_000 * T, polling: 50 }, v)
+      .catch(async () => bad(`${what}: level ${(await music()).level}, expected ${v}`));
+  try {
+    await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    await page.evaluateOnNewDocument(() => localStorage.clear());
+    await page.goto(URL_, { waitUntil: 'load', timeout: 60_000 * T });
+    await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+    await page.evaluate(() => window.__shine.data.profile.tipsSeen.push('tour:shop1', 'tour:shop')); // no shop tour card over the tabs
+    if ((await music()).notes) bad('it plays before the first touch');
+    await page.click('[data-tab="store"]');
+    await page.waitForFunction(() => window.__shine.debugInfo().music.notes > 0, { timeout: 10_000 * T }).catch(() => bad('no notes after the first touch'));
+    if ((await music()).mood !== 'shop') bad('the shop has the workshop’s mood');
+    await page.click('[data-tab="workshop"]');
+    await sleep(300);
+    if ((await music()).mood !== 'workshop') bad('back in the workshop the mood did not change');
+    await level(0.5, 'by default');
+    // the finger rubs the item: seen from inside the page, a slow machine may miss the moment from outside
+    await page.evaluate(() => {
+      window.__low = 1;
+      const look = () => {
+        window.__low = Math.min(window.__low, window.__shine.debugInfo().music.level);
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    const it = await page.evaluate(() => (({ x, y }) => ({ x, y }))(window.__shine.debugInfo()));
+    await page.mouse.move(it.x - 20, it.y);
+    await page.mouse.down();
+    for (let i = 0; i < 24; i++) {
+      await page.mouse.move(it.x - 20 + 40 * (i % 2), it.y + (i % 5) * 4);
+      await sleep(30);
+    }
+    await page.mouse.up();
+    const low = await page.evaluate(() => window.__low);
+    if (Math.abs(low - 0.3) > 0.005) bad(`while cleaning the level is ${low}, expected 0.3 (−40 %)`);
+    await level(0.5, 'after the stroke');
+    await page.evaluate(() => window.__shine.sound.chime());
+    await level(0.175, 'under the chime');
+    await level(0.5, 'after the chime');
+    await page.evaluate(() => {
+      const g = window.__shine;
+      g.state.pendingOffline = { coins: 500, seconds: 3600, items: 5, cap: 7200 };
+      void g.offerOffline();
+    });
+    await page.waitForSelector('#collect-btn', { visible: true });
+    await level(0.15, 'under the return window');
+    await page.click('#collect-btn');
+    await level(0.5, 'after the return window');
+    // the slider at 0: silence, the effects stay
+    await page.evaluate(() => window.__shine.ui.a.setVolume('music', 0, true));
+    await page.waitForFunction(() => window.__shine.debugInfo().music.notes === 0, { timeout: 15_000 * T }).catch(() => bad('at 0 % notes are still planned'));
+    if ((await page.evaluate(() => window.__shine.debugInfo().audio)) !== 'running') bad('at 0 % of music the effects are off too');
+  } finally {
+    await page.close();
+  }
+}
+
 /** A stand-in for the player's Supabase project: Auth with a code from a letter and the `saves` table, in memory. */
 class FakeCloud {
   constructor() {
@@ -3150,7 +3221,8 @@ if (isMain) {
       step('item of the day checked', true); await checkCat(browser, 375, 667, '375x667', false);
       step('cat checked', true); await checkProfile(browser, 375, 667, '375x667', false);
       step('profile checked', true); await checkCloud(browser, 375, 667, '375x667', false);
-      step('account checked', true);
+      step('account checked', true); await checkMusic(browser, 375, 667, '375x667');
+      step('music checked', true);
     }
     if (on('wide')) {
       reports.wide = await run(browser, 430, 932, '430x932', false, true);
