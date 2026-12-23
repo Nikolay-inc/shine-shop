@@ -41,7 +41,7 @@ export class CatTip {
     this.end?.('gone');
     const first = this.find(o.target);
     if (!first) return Promise.resolve('gone');
-    first.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    this.reveal(first);
     this.box.querySelector('.tip-line')!.innerHTML = o.text;
     this.box.querySelector('.tip-foot small')!.textContent = o.count ?? '';
     this.box.querySelector('.tip-foot b')!.textContent = o.next;
@@ -53,7 +53,9 @@ export class CatTip {
         if (!el) return done('gone');
         const r = el.getBoundingClientRect();
         const at = `${Math.round(r.left)},${Math.round(r.top)}`;
-        if (at === was) {
+        // on a busy phone a sheet stands below the screen for a moment before it starts to slide in
+        const app = this.root.getBoundingClientRect();
+        if (at === was && r.top < app.bottom && r.bottom > app.top) {
           this.box.classList.remove('hidden');
           this.ring.classList.remove('hidden');
         }
@@ -84,6 +86,20 @@ export class CatTip {
 
   dismiss() {
     this.end?.('gone');
+  }
+
+  /**
+   * Scrolls the lists around the element until it is seen. Not `scrollIntoView`: that one also scrolls #app while a
+   * sheet is still below the screen, and the whole game stays shifted.
+   */
+  private reveal(el: HTMLElement) {
+    const r = el.getBoundingClientRect();
+    const by = (from: number, to: number, lo: number, hi: number) => (from < lo ? from - lo : to > hi ? Math.min(to - hi, from - lo) : 0);
+    for (let a = el.parentElement; a && a !== this.root; a = a.parentElement) {
+      const st = getComputedStyle(a), b = a.getBoundingClientRect();
+      if (/auto|scroll/.test(st.overflowY)) a.scrollTop += by(r.top, r.bottom, b.top, b.bottom);
+      if (/auto|scroll/.test(st.overflowX)) a.scrollLeft += by(r.left, r.right, b.left, b.right);
+    }
   }
 
   /** The element if the player can see it: shown, and not under a window or a sheet. */

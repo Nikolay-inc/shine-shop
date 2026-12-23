@@ -2837,7 +2837,16 @@ async function checkCat(browser, vw, vh, tag, safe) {
       g.data.profile.tipsSeen.push('hand', 'tip:goal', 'tip:helpers', 'tour:shop1', 'tour:shop');
       g.ui.refresh();
     });
+    // a busy phone: the sheet has not started to slide in yet, the bubble waits for it
+    const late = await page.addStyleTag({ content: '#sheet { animation-play-state: paused !important; }' });
     await page.click('#goals .goal');
+    await sleep(1200);
+    const early = await page.evaluate(() => ({
+      shown: !document.querySelector('#cat-tip').classList.contains('hidden'),
+      scrolled: [...document.querySelectorAll('#app, #app *')].filter((e) => e.scrollTop && !e.closest('.sheet-body, #sheet-body')).map((e) => e.id || e.className),
+    }));
+    if (early.shown || early.scrolled.length) bad(`the sheet is still below the screen: ${JSON.stringify(early)}`);
+    await late.evaluate((e) => e.remove());
     await tip('tools:1', true);
     await next();
     await tip('tools:2', true);
