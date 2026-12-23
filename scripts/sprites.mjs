@@ -7,7 +7,7 @@ import { createServer } from 'vite';
 import { chromeArgs, findChrome } from './shots.mjs';
 
 /** name → render size (px): about 2× the largest size on screen. */
-const SKIN_IDS = ['classic', 'mint', 'gold', 'clockwork', 'porcelain', 'oak', 'marine', 'velvet', 'moonlight', 'amber', 'emerald'];
+const SKIN_IDS = ['classic', 'mint', 'gold', 'clockwork', 'porcelain', 'oak', 'marine', 'velvet', 'moonlight', 'amber', 'emerald', 'royal'];
 const SPRITES = { coin: 128, gem: 128, chest: 320, gift: 160, boost: 160 };
 const only = process.argv[2]?.split(',');
 for (const tool of ['sponge', 'brush', 'washer', 'laser', 'putty', 'rag']) for (const skin of SKIN_IDS) SPRITES[`tool-${tool}-${skin}`] = 160;

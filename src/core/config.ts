@@ -258,6 +258,8 @@ export interface SkinDef {
   collection?: CollectionId;
   /** Not sold: the 7th day of the daily reward (7.1), in the order of this list. */
   daily?: boolean;
+  /** Not sold for coins: part of the starter pack (10.2). */
+  pack?: boolean;
 }
 
 export const SKINS: SkinDef[] = [
@@ -274,7 +276,32 @@ export const SKINS: SkinDef[] = [
   { id: 'moonlight', cost: 0, color: '#b9c8ff', accent: '#3f4f9c', daily: true },
   { id: 'amber', cost: 0, color: '#ff9a3c', accent: '#8a3a08', daily: true },
   { id: 'emerald', cost: 0, color: '#2fc07f', accent: '#0b4f33', daily: true },
+  // the starter pack (10.2)
+  { id: 'royal', cost: 0, color: '#ffc72e', accent: '#7d1836', pack: true },
 ];
+
+// ---------- purchases (10.2), the rules are in purchases.ts; prices come from the store ----------
+
+export type ProductKey = 'starter' | 'noads' | 'shine_s' | 'shine_m' | 'shine_l';
+
+export interface ProductGrant {
+  coins?: number;
+  shine?: number;
+  skin?: string;
+  noAds?: boolean;
+}
+
+/** An average player earns ~300 shine a day (sim-economy), so the smallest pack is less than a day of play. */
+export const PRODUCTS: Record<ProductKey, ProductGrant> = {
+  starter: { coins: 3000, shine: 300, skin: 'royal' },
+  noads: { noAds: true },
+  shine_s: { shine: 200 },
+  shine_m: { shine: 650 },
+  shine_l: { shine: 1500 },
+};
+
+/** The starter pack is offered in its own window once, after this item. */
+export const STARTER_FROM = 15;
 
 /**
  * Daily reward (7.1): one step a local day, 7 in a week (daily.ts). Coins grow with the player: the larger of
@@ -419,8 +446,6 @@ export const OFFLINE_AD_MUL = 2;
 
 /** Feature flags — changed at run time, so they live in one mutable object. */
 export const FLAGS = {
-  /** The mint «+» on the coins pill (buying coins, stage 10); the button is built but hidden until then (Р.3). */
-  coinShop: false,
   /** The privacy policy page (step 11.2); until it exists the button in the profile says so. */
   privacyPage: false,
 };

@@ -36,10 +36,10 @@ const t0run = Date.now();
 /** On software GL the game runs with ?quality=low (no MSAA / shadows): frames are what costs there, logic is the same. */
 // the checks read Russian texts: the game picks the system language, so ask for Russian explicitly
 const withQuery = (u, q) => (u.includes(q.split('=')[0] + '=') ? u : u + (u.includes('?') ? '&' : '?') + q);
-// ?ads=off: the dev server has a stand-in for ads, the site has none (checkAds turns it on)
+// ?ads=off, ?store=off: the dev server has stand-ins for ads and purchases, the site has none (checkAds and checkStore turn them on)
 // ?tips=off: neither the cat's introductions nor its gifts (checkCat opens the game with them)
 // ?daily=off: the daily reward's window does not open by itself in the middle of other checks (checkDaily opens the game without it)
-const URL_ = withQuery(withQuery(T > 1 ? withQuery(URL_RAW, 'quality=low') : URL_RAW, 'lang=ru'), 'daily=off&tips=off&ads=off');
+const URL_ = withQuery(withQuery(T > 1 ? withQuery(URL_RAW, 'quality=low') : URL_RAW, 'lang=ru'), 'daily=off&tips=off&ads=off&store=off');
 /** Elapsed time per step in the log (CI shows where the time goes). */
 const step = (name, notice = false) => {
   const line = `[e2e ${((Date.now() - t0run) / 1000).toFixed(0).padStart(4)}s] ${name}`;
@@ -2258,6 +2258,169 @@ async function checkAds(browser, vw, vh, tag, safe) {
   }
 }
 
+/**
+ * 10.2: purchases. The site has no store: no «+», no skin of the starter pack. With the stand-in: the sheet with the
+ * store's prices, a purchase credited once with its event, a cancel and an error that change nothing, a purchase whose
+ * answer never came credited on the next start (once), «Без рекламы» stops interstitials and keeps the videos, the
+ * starter pack's window once after item 15, a reset keeps what was paid for, «Восстановить покупки».
+ */
+async function checkStore(browser, vw, vh, tag, safe) {
+  const bad = (m) => failures.push(`[${tag} store] ${m}`);
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000 * T);
+    page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag} store] ${m.text()}`));
+    page.on('pageerror', (e) => errors.push(`[${tag} store] ${e.message}`));
+    await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    await page.goto(URL_ + (safe ? '&safe=47,34' : ''), { waitUntil: 'load', timeout: 60_000 * T });
+    const clean = () => page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+    const st = () => page.evaluate(() => {
+      const g = window.__shine;
+      return { coins: g.state.economy.coins, shine: g.state.economy.shine, own: { ...g.data.profile.purchases }, skins: g.state.skinsOwned.join(), log: g.log.events.filter((e) => e.type.startsWith('purchase')).map((e) => `${e.type}:${e.data.product}:${e.data.price ?? e.data.why}`) };
+    });
+    const look = async (label, selector) => {
+      await smallText(page, `${tag} ${label}`);
+      const broken = await brokenText(page, selector);
+      if (broken.length) bad(`${label}: ${broken.join('; ')}`);
+      if (safe) await checkSafeArea(page, `${tag} ${label}`);
+    };
+    const press = async (sel) => {
+      await page.waitForSelector(sel, { visible: true });
+      await page.$eval(sel, (e) => e.scrollIntoView({ block: 'nearest' }));
+      await sleep(100);
+      await page.click(sel);
+    };
+    const buy = async (key, answer = 'buy') => {
+      await press(`[data-action="market-buy"][data-id="${key}"]`);
+      await page.waitForSelector('#test-store', { visible: true });
+      if (!(await page.$('#ad-wait'))) bad(`${key}: the game under the store can be touched`);
+      await page.click(`#test-store [data-id="${answer}"]`);
+    };
+    const thanks = async (label) => {
+      await page.waitForSelector('.modal-card.purchased', { visible: true });
+      await sleep(400);
+      await look(label, '#modal .btn, #modal .chip-r');
+      await page.click('#bought-ok');
+      await sleep(400);
+    };
+    const toast = (text) => page.waitForFunction((x) => document.querySelector('#toasts').textContent.includes(x), {}, text).catch(() => bad(`no message «${text}»`));
+    await clean();
+    if (await page.evaluate(() => getComputedStyle(document.querySelector('#btn-market')).display !== 'none')) bad('«+» on a page without a store');
+    await page.evaluate(() => {
+      const g = window.__shine;
+      g.data.profile.tipsSeen.push('hand', 'tip:goal', 'tip:helpers', ...g.introIds().map((id) => `intro:${id}`));
+      g.ui.openSheet('shop');
+      document.querySelector('[data-action="shop-tab"][data-id="skins"]').click();
+    });
+    if (await page.evaluate(() => document.querySelector('#sheet-body').textContent.includes('Королевский'))) bad('the skin of the starter pack is shown where it cannot be bought');
+    await page.evaluate(() => {
+      window.__shine.ui.closeSheet();
+      return window.__shine.debugStore({});
+    });
+
+    // the sheet, a purchase, a cancel, an error
+    await press('#btn-market');
+    await page.waitForSelector('.market-row', { visible: true });
+    await sleep(400);
+    await look('purchases', '#sheet-body .btn, #sheet-body b, #sheet-body small');
+    const sheet = await page.$$eval('.market-buy', (b) => b.map((x) => `${x.dataset.id} ${x.textContent}`).join(', '));
+    if (sheet !== 'starter $4.99, shine_s $1.99, shine_m $4.99, shine_l $9.99, noads $3.99') bad(`the sheet offers: ${sheet}`);
+    const s0 = await st();
+    await buy('shine_s');
+    await thanks('thanks for the purchase');
+    let s1 = await st();
+    if (s1.shine - s0.shine !== 200) bad(`a pack of 200 shine gave ${s1.shine - s0.shine}`);
+    await buy('shine_m', 'cancel');
+    await toast('Покупка отменена');
+    await page.evaluate(() => (window.__shineStore.result = 'error'));
+    await buy('shine_l');
+    await toast('Покупка не прошла');
+    s1 = await st();
+    if (s1.shine - s0.shine !== 200) bad('a cancelled or failed purchase gave shine');
+    const want = 'purchase:shine_s:1.99 purchase_fail:shine_m:cancelled purchase_fail:shine_l:error';
+    if (s1.log.join(' ') !== want) bad(`events: ${s1.log.join(' ')}`);
+
+    // the answer never came (shine_l is still waited for): the next start finds the payment, the one after it does not
+    await page.evaluate(() => {
+      const k = 'shine-shop/test-store';
+      localStorage.setItem(k, JSON.stringify([...JSON.parse(localStorage.getItem(k)), { key: 'shine_l', txId: 'late' }]));
+    });
+    await page.evaluateOnNewDocument(() => (window.__shineStore = {}));
+    await page.reload({ waitUntil: 'load' });
+    await thanks('a late purchase');
+    let s2 = await st();
+    if (s2.shine - s1.shine !== 1500 || s2.own.buying) bad(`a late purchase gave ${s2.shine - s1.shine}, waiting for ${s2.own.buying}`);
+    await page.reload({ waitUntil: 'load' });
+    await clean();
+    await page.waitForFunction(() => window.__shine.marketState === 'ready');
+    await sleep(500);
+    if ((await st()).shine !== s2.shine) bad('a late purchase was credited twice');
+
+    // «Без рекламы»: no interstitial after item 20, the video for a reward stays; the starter pack is offered once
+    await press('#btn-market');
+    await buy('noads');
+    await thanks('thanks for «Без рекламы»');
+    if (!(await page.$('.market-row.noads .tag'))) bad('«Без рекламы» is not marked as bought');
+    await page.evaluate(() => {
+      const g = window.__shine;
+      g.ui.closeSheet();
+      g.debugAds({ ms: 200 });
+      g.state.restored = 18; // sold as items 19 and 20
+      g.lastBuyAt = 0;
+    });
+    for (const n of [19, 20]) {
+      await clean();
+      await page.evaluate(() => window.__shine.debugCleanAll());
+      await page.waitForSelector('#sell-btn', { visible: true });
+      if (n === 20 && !(await page.$('#double-btn'))) bad('«Без рекламы» took away the video for a reward');
+      await page.click('#sell-btn');
+      const seen = await (await page.waitForFunction(() => (document.querySelector('.starter-offer') ? 'offer' : document.querySelector('#test-ad') ? 'ad' : window.__shine.debugInfo().phase === 'clean' ? 'clean' : null), { polling: 50, timeout: 60_000 * T })).jsonValue();
+      if (seen !== (n === 19 ? 'offer' : 'clean')) bad(`after item ${n}: ${seen}`);
+      if (seen !== 'offer') continue;
+      await sleep(400);
+      await look('starter pack', '#modal .btn, #modal .chip-r');
+      await page.click('#modal .modal-x');
+    }
+    await clean();
+
+    // the pack, a reset of the progress, a device that knows nothing
+    await press('#btn-market');
+    const b0 = await st();
+    await buy('starter');
+    await thanks('thanks for the starter pack');
+    const b1 = await st();
+    if (b1.shine - b0.shine !== 300 || b1.coins - b0.coins < 3000 || !b1.skins.includes('royal')) bad(`the starter pack gave ${JSON.stringify({ shine: b1.shine - b0.shine, coins: b1.coins - b0.coins, skins: b1.skins })}`);
+    if (await page.$('.market-starter')) bad('the starter pack is offered again');
+    await page.evaluate(() => {
+      const g = window.__shine;
+      g.resetting = true;
+      g.saves.reset(g.data.profile);
+      location.reload();
+    });
+    await page.waitForFunction(() => window.__shine?.state?.restored === 0 && window.__shine.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+    const r0 = await st();
+    if (!r0.skins.includes('royal') || !r0.own.noAds || r0.shine !== 0) bad(`after a reset: ${JSON.stringify(r0)}`);
+    await page.waitForFunction(() => window.__shine.marketState === 'ready');
+    await page.evaluate(() => {
+      const g = window.__shine;
+      Object.assign(g.data.profile.purchases, { noAds: false, starter: false, tx: [] });
+      g.state.skinsOwned = ['classic'];
+    });
+    await press('#btn-market');
+    await press('.market-restore');
+    await toast('Покупки восстановлены');
+    const r1 = await st();
+    if (!r1.own.noAds || !r1.own.starter || !r1.skins.includes('royal') || r1.shine !== 0) bad(`«Восстановить покупки»: ${JSON.stringify(r1)}`);
+    await page.evaluate(() => window.__shine.debugStore({ empty: true }));
+    await page.waitForSelector('.market-note .btn', { visible: true });
+    await sleep(300);
+    await look('no answer of the store', '#sheet-body .btn, #sheet-body p');
+  } finally {
+    await context.close();
+  }
+}
+
 /** A stand-in for Google: installations, Remote Config with a balance, an empty gtag.js (calls stay in `dataLayer`). */
 class FakeGoogle {
   constructor(entries = {}) {
@@ -3713,7 +3876,8 @@ if (isMain) {
       step('account checked', true); await checkMusic(browser, 375, 667, '375x667');
       step('music checked', true); await checkTelemetry(browser, 375, 667, '375x667', false);
       step('statistics checked', true); await checkSentry(browser);
-      step('error reports checked', true);
+      step('error reports checked'); await checkStore(browser, 375, 667, '375x667', false);
+      step('purchases checked', true);
     }
     if (on('wide')) {
       reports.wide = await run(browser, 430, 932, '430x932', false, true);
@@ -3726,7 +3890,8 @@ if (isMain) {
       step('statistics checked'); await checkNoWebgl();
       step('no-webgl checked'); await checkPerf(browser);
       step('performance tools checked'); await checkAds(browser, 430, 932, '430x932', true);
-      step('ads checked'); await checkV1Save(browser);
+      step('ads checked'); await checkStore(browser, 430, 932, '430x932', true);
+      step('purchases checked'); await checkV1Save(browser);
       step('v1 save checked'); await checkReducedMotion(browser);
       step('reduced motion checked', true);
     }

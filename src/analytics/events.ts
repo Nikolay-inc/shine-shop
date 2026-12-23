@@ -10,6 +10,9 @@ const EVENT_NAMES: Partial<Record<EventType, string>> = { session_start: 'game_s
 /** Names Google Analytics gives its own meaning: `items` is a shopping list, `source` — where the visitor came from. */
 const PARAM_NAMES: Record<string, string> = { items: 'items_count', source: 'earned_from', id: 'object_id' };
 
+/** `purchase` is an event of Google Analytics itself: it counts the revenue from `value` and `currency`. */
+const PURCHASE_NAMES: Record<string, string> = { price: 'value' };
+
 /** Firebase limits: 25 parameters, a string of 100 characters. */
 const MAX_PARAMS = 25;
 const MAX_TEXT = 100;
@@ -17,7 +20,7 @@ const MAX_TEXT = 100;
 export function firebaseEvent(e: GameEvent): { name: string; params: EventParams } {
   const params: EventParams = {};
   for (const [k, v] of Object.entries(e.data ?? {}).slice(0, MAX_PARAMS)) {
-    const key = PARAM_NAMES[k] ?? k;
+    const key = (e.type === 'purchase' ? PURCHASE_NAMES[k] : undefined) ?? PARAM_NAMES[k] ?? k;
     if (typeof v === 'boolean') params[key] = v ? 1 : 0;
     else if (typeof v === 'number') {
       if (Number.isFinite(v)) params[key] = Math.round(v * 1000) / 1000;

@@ -103,10 +103,13 @@ async function contrast(page: Page): Promise<string[]> {
       // the cat's bubble (7.3) lies over a part of a line, its ring crosses one: such a line is not what is read then
       const tip = document.querySelector('#cat-tip:not(.hidden)'), ring = document.querySelector('#cat-ring:not(.hidden)');
       const tb = tip && !tip.contains(el) ? tip.getBoundingClientRect() : null, rb = ring && !tip?.contains(el) ? ring.getBoundingClientRect() : null;
+      // a message (a toast) covers a part of a line for two seconds: the same
+      const toasts = [...document.querySelectorAll('.toast')].filter((t) => !t.contains(el)).map((t) => t.getBoundingClientRect());
       const meets = (r: { x: number; y: number; w: number; h: number }, b: DOMRect, d: number) => r.x < b.right + d && r.x + r.w > b.left - d && r.y < b.bottom + d && r.y + r.h > b.top - d;
       const inside = (r: { x: number; y: number; w: number; h: number }, b: DOMRect) => r.x > b.left + 3 && r.x + r.w < b.right - 3 && r.y > b.top + 3 && r.y + r.h < b.bottom - 3;
       const seen = rects.filter((r) => {
         if ((tb && meets(r, tb, 2)) || (rb && meets(r, rb, 8) && !inside(r, rb))) return false;
+        if (toasts.some((b) => meets(r, b, 6))) return false; // 6: its border and step
         const hit = document.elementFromPoint(r.x + r.w / 2, r.y + r.h / 2);
         if (!hit || hit === el || el.contains(hit) || hit.contains(el)) return true;
         if (hit.closest('img, canvas, svg')) return false;
@@ -301,7 +304,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   page.on('console', (m) => m.type() === 'error' && out.push(`[${lang}] console: ${m.text()}`));
   await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: T > 1 ? 1 : 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
   await page.evaluateOnNewDocument(() => localStorage.clear());
-  const q = `lang=${lang}&daily=off&tips=off&ads=off${T > 1 ? '&quality=low' : ''}`;
+  const q = `lang=${lang}&daily=off&tips=off&ads=off&store=off${T > 1 ? '&quality=low' : ''}`;
   await page.goto(`${url}${url.includes('?') ? '&' : '?'}${q}`, { waitUntil: 'load', timeout: 60_000 * T });
   await page.waitForFunction(() => (window as any).__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
   await sleep(600);
@@ -784,6 +787,47 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     });
     await sleep(300);
   }
+  // purchases (10.2): prices of the longest kind, the sheet from top to bottom, no answer, the two windows
+  await page.evaluate(() => (window as any).__shine.debugStore({ price: '1 299,99 ₴' }));
+  await sleep(200);
+  out.push(...(await audit(page, `${lang} header with purchases`)));
+  await openSheet(page, 'market');
+  out.push(...(await audit(page, `${lang} purchases`)));
+  await page.evaluate(() => ((document.querySelector('#sheet-body') as HTMLElement).scrollTop = 1e5));
+  await sleep(200);
+  out.push(...(await audit(page, `${lang} purchases (end)`)));
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.data.profile.purchases.noAds = true;
+    g.ui.marketChanged();
+    (document.querySelector('#sheet-body') as HTMLElement).scrollTop = 1e5;
+  });
+  await sleep(200);
+  out.push(...(await audit(page, `${lang} purchases (no ads bought)`)));
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.data.profile.purchases.noAds = false;
+    return g.debugStore({ empty: true });
+  });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} purchases (no answer)`)));
+  await closeSheet(page);
+  for (const [name, open] of [['starter pack', `offerStarter('1 299,99 ₴')`], ['thanks', `showPurchased({ coins: 3000, shine: 300, skin: 'royal' })`], ['thanks (no ads)', 'showPurchased({ noAds: true })']]) {
+    await page.evaluate(`void window.__shine.ui.${open}`);
+    await page.waitForSelector('#modal .modal-card', { visible: true });
+    await sleep(400);
+    out.push(...(await audit(page, `${lang} ${name}`)));
+    await page.keyboard.press('Escape');
+    await sleep(300);
+  }
+  for (const key of ['cancelled', 'pending', 'error', 'restored', 'restore_failed', 'restore_none']) {
+    // the page's own texts (the pseudo-language is made on the fly)
+    await page.evaluate(`import('/src/i18n/index.ts').then(({ t }) => window.__shine.ui.toast(t('market.${key}')))`);
+    await sleep(250);
+    out.push(...(await audit(page, `${lang} toast market.${key}`)));
+    await page.evaluate(() => (document.querySelector('#toasts')!.innerHTML = ''));
+  }
+  await page.evaluate(() => (window as any).__shine.debugStore('off'));
   // offline window
   // (5.3: items found and the capped time; 10.1: «×2 за ролик», then the note of a video that did not load)
   await page.evaluate(() => {

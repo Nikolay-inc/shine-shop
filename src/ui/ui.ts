@@ -8,7 +8,7 @@ import {
   ORDER_POLISH, REP_TIERS, repTier, REP_MAX_TIER, REP_TIER_SHINE, REP_UNLOCKS, ordersOpen, repProgress, reputationTier, type Order,
   DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
   AVATARS, NAME_MAX, nameAllowed, sanitizeName, type AvatarId, type Profile,
-  layerRate, rarityById, offlineCap, remoteValues, SELL_AD_MUL, type AdPlace, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
+  layerRate, rarityById, offlineCap, remoteValues, SELL_AD_MUL, type AdPlace, PRODUCTS, type ProductGrant, type ProductKey, type Purchases, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS } from './icons';
 import { avatarSvg } from './avatars';
@@ -55,6 +55,11 @@ export interface UiActions {
   adOffered(place: AdPlace): boolean;
   boostsLeft(): number;
   adBoost(): void;
+  /** Purchases (10.2). */
+  market(): MarketInfo | null;
+  marketOpen(): void;
+  marketBuy(key: ProductKey): void;
+  marketRestore(): void;
   /** Sound off (settings window; player profile, not progress). */
   isMuted(): boolean;
   /** Statistics (9.1); null — a build without them: no switch. */
@@ -118,7 +123,14 @@ export interface UiActions {
   decorPicture(slot: number, variant: string): string | null;
 }
 
-type SheetKind = 'shop' | 'helpers';
+type SheetKind = 'shop' | 'helpers' | 'market';
+
+/** The purchases sheet (10.2): null — this build has no store. Prices are written by the store. */
+export interface MarketInfo {
+  state: 'loading' | 'ready' | 'empty';
+  prices: Partial<Record<ProductKey, string>>;
+  owned: Purchases;
+}
 export type TabId = 'workshop' | 'store' | 'collection' | 'profile';
 /** Debug menu actions (a developer's tool, in English like ?debug=uv). */
 export const DEBUG_ACTIONS = { coins: '+10 000 coins', shine: '+500 shine', hour: '+1 hour', day: '+1 day', now: 'Real time', perf: 'FPS overlay', bench: 'Benchmark', reset: 'Reset progress' } as const;
@@ -178,8 +190,8 @@ export class Ui {
       <div id="hud">
         <header class="top">
           <div class="wallet">
-            <div class="pill coins" id="coins-pill" aria-label="${t('hud.coins')}"><span class="ico">${ICONS.coin}</span><b id="coins">0</b><small id="rate"></small>${FLAGS.coinShop ? `<button class="pill-plus" id="coin-shop" aria-label="${t('hud.coins')}">+</button>` : ''}</div>
-            <div class="pill shine" id="shine-pill" aria-label="${t('hud.shine')}"><span class="ico">${ICONS.shine}</span><b id="shine">0</b></div>
+            <div class="pill coins" id="coins-pill" aria-label="${t('hud.coins')}"><span class="ico">${ICONS.coin}</span><b id="coins">0</b><small id="rate"></small></div>
+            <div class="pill shine" id="shine-pill" aria-label="${t('hud.shine')}"><span class="ico">${ICONS.shine}</span><b id="shine">0</b><button class="pill-plus hidden" id="btn-market" aria-label="${t('market.open')}">+</button></div>
           </div>
           <div class="top-actions">
             <button class="icon-btn gift hidden" id="btn-daily" aria-label="${t('daily.title')}">${spriteImg('gift')}<span class="gift-dot" aria-hidden="true"></span></button>
@@ -238,7 +250,7 @@ export class Ui {
       <div id="hint" class="hidden"><div class="hand">${ICONS.hand}</div><div class="trail"></div></div>
       <div id="sheet-backdrop" class="hidden"></div>
       <section id="sheet" class="hidden" role="dialog" aria-modal="true">
-        <div class="sheet-head"><h2 id="sheet-title"></h2><span class="sheet-coins"><span class="ico">${ICONS.coin}</span><b id="sheet-coins"></b></span><button class="icon-btn" id="sheet-close" aria-label="${t('common.close')}">${ICONS.close}</button></div>
+        <div class="sheet-head"><h2 id="sheet-title"></h2><span class="sheet-coins"><span class="ico" id="sheet-ico">${ICONS.coin}</span><b id="sheet-coins"></b></span><button class="icon-btn" id="sheet-close" aria-label="${t('common.close')}">${ICONS.close}</button></div>
         <div id="sheet-body"></div>
       </section>
       <div id="toasts"></div>
@@ -270,6 +282,7 @@ export class Ui {
       else this.openSheet(g.dataset.kind === 'helper' ? 'helpers' : 'shop');
     });
     $('#btn-settings', this.root).addEventListener('click', () => void this.showSettings());
+    $('#btn-market', this.root).addEventListener('click', () => this.openSheet('market'));
     $('#btn-daily', this.root).addEventListener('click', () => this.a.openDaily());
     $('#today-bubble', this.root).addEventListener('click', () => this.a.openToday());
     $('#polish-done', this.root).addEventListener('click', () => {
@@ -449,7 +462,7 @@ export class Ui {
     if (this.sheet) {
       this.renderSheet(false);
       this.updatePriceButtons(s.economy.coins);
-      $('#sheet-coins', this.root).textContent = fmt(s.economy.coins);
+      this.sheetMoney(s);
       this.fitHeader();
     }
   }
@@ -1030,9 +1043,9 @@ export class Ui {
   }
 
   /** From the press until the ad is closed: nothing under it can be touched. */
-  setAdWait(on: boolean) {
+  setAdWait(on: boolean, text = t('ad.loading')) {
     const el = this.root.querySelector('#ad-wait');
-    if (on && !el) this.root.insertAdjacentHTML('beforeend', `<div id="ad-wait" role="status"><span class="ad-wait-card">${ICONS.video}${t('ad.loading')}</span></div>`);
+    if (on && !el) this.root.insertAdjacentHTML('beforeend', `<div id="ad-wait" role="status"><span class="ad-wait-card">${text}</span></div>`);
     if (!on) el?.remove();
   }
 
@@ -1498,6 +1511,7 @@ export class Ui {
     $('#sheet', this.root).classList.remove('hidden');
     $('#sheet-backdrop', this.root).classList.remove('hidden');
     $('#sheet', this.root).dataset.kind = kind;
+    if (kind === 'market') this.a.marketOpen(); // prices still unknown are asked for
     this.renderSheet(true);
     this.a.sheetChanged(true, kind);
   }
@@ -2032,21 +2046,27 @@ export class Ui {
     }
   }
 
+  /** The purse of the open sheet: shine where shine is sold, coins elsewhere. */
+  private sheetMoney(s: GameState) {
+    $('#sheet-coins', this.root).textContent = fmt(this.sheet === 'market' ? s.economy.shine : s.economy.coins);
+  }
+
   private renderSheet(force: boolean) {
     const s = this.getState();
     const kind = this.sheet!;
     // re-render only when something relevant changed (avoids flicker while helpers earn)
     // the set of actions: owned / selected / levels (affordability changes are applied in place, see updatePriceButtons)
-    const stamp = JSON.stringify([kind, this.shopTab, s.toolsOwned, s.tool, s.toolLevels, TOOLS.map((x) => toolPrice(s, x) === 0), s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored)), kind === 'helpers' ? [Math.ceil(s.boost / 60), this.a.adOffered('boost'), this.a.boostsLeft()] : 0]);
+    const stamp = JSON.stringify([kind, this.shopTab, s.toolsOwned, s.tool, s.toolLevels, TOOLS.map((x) => toolPrice(s, x) === 0), s.skin, s.skinsOwned, s.helpers, SPECIAL_TOOLS.map((x) => specialAvailable(x, s.restored)), kind === 'helpers' ? [Math.ceil(s.boost / 60), this.a.adOffered('boost'), this.a.boostsLeft()] : kind === 'market' ? this.a.market() : 0]);
     if (!force && stamp === this.sheetStamp) return;
     this.sheetStamp = stamp;
     this.sheetRenders++;
     $('#sheet-title', this.root).textContent = t(`sheet.${kind}`);
-    $('#sheet-coins', this.root).textContent = fmt(s.economy.coins);
+    $('#sheet-ico', this.root).innerHTML = kind === 'market' ? ICONS.shine : ICONS.coin;
+    this.sheetMoney(s);
     this.fitHeader();
     const body = $('#sheet-body', this.root);
     const scroll = body.scrollTop;
-    body.innerHTML = kind === 'shop' ? this.shopHtml(s) : this.helpersHtml(s);
+    body.innerHTML = kind === 'shop' ? this.shopHtml(s) : kind === 'market' ? this.marketHtml() : this.helpersHtml(s);
     body.scrollTop = scroll;
   }
 
@@ -2148,7 +2168,7 @@ export class Ui {
   }
 
   private skinsHtml(s: GameState): string {
-    const skins = SKINS.map((k) => {
+    const skins = SKINS.filter((k) => !k.pack || s.skinsOwned.includes(k.id) || this.a.market()).map((k) => {
       const owned = s.skinsOwned.includes(k.id);
       const on = s.skin === k.id;
       const act = owned
@@ -2159,6 +2179,8 @@ export class Ui {
           ? `<small class="skin-reward">${t('shop.skin_reward', { name: tk(`collection.${k.collection}`) })}</small>`
           : k.daily
             ? `<small class="skin-reward">${t('shop.skin_daily')}</small>`
+            : k.pack
+            ? `<small class="skin-reward">${t('shop.skin_pack')}</small>`
             : this.priceBtn(k.cost, s.economy.coins, 'buy-skin', k.id);
       return this.tile({
         cls: `skin ${on ? 'owned hand' : ''}`,
@@ -2169,6 +2191,69 @@ export class Ui {
       });
     }).join('');
     return `<div class="tiles">${skins}</div>`;
+  }
+
+  // ---------- purchases (10.2) ----------
+
+  /** What a product gives, as chips. */
+  private grantChips(g: ProductGrant): string {
+    return [
+      g.coins ? `<span class="chip-r"><span class="ico">${ICONS.coin}</span>+${fmt(g.coins)}</span>` : '',
+      g.shine ? `<span class="chip-r"><span class="ico">${ICONS.shine}</span>+${fmt(g.shine)}</span>` : '',
+      g.skin ? `<span class="chip-r"><span class="ico">${toolSprite(this.getState().tool, g.skin)}</span>${nm('skin', g.skin)}</span>` : '',
+    ].join('');
+  }
+
+  private marketHtml(): string {
+    const m = this.a.market();
+    if (!m || m.state !== 'ready')
+      return `<div class="market-note" role="status"><p>${t(m?.state === 'loading' ? 'market.loading' : 'market.empty')}</p>${m?.state === 'loading' ? '<div class="spinner"></div>' : `<button class="btn primary" data-action="market-retry">${t('market.retry')}</button>`}</div>`;
+    const buy = (key: ProductKey) => `<button class="btn primary market-buy" data-action="market-buy" data-id="${key}">${m.prices[key]}</button>`;
+    const tag = `<span class="tag">${ICONS.check}${t('market.owned')}</span>`;
+    const row = (cls: string, pic: string, title: string, text: string, act: string) =>
+      `<div class="card market-row ${cls}"><span class="market-pic">${pic}</span><span class="market-main"><b>${title}</b><small>${text}</small></span><span class="market-act">${act}</span></div>`;
+    const starter = m.prices.starter && !m.owned.starter
+      ? `<div class="card market-starter"><span class="ribbon golden">${t('market.starter_once')}</span><div class="market-hero">${spriteImg('chest')}<div><h3>${t('market.starter')}</h3><p>${t('market.starter_text')}</p></div></div><div class="market-chips">${this.grantChips(PRODUCTS.starter)}</div>${buy('starter')}</div>`
+      : '';
+    const packs = (['shine_s', 'shine_m', 'shine_l'] as const).filter((k) => m.prices[k]).map((k, i) => row(`pack p${i + 1}`, spriteImg('gem').repeat(i + 1), t('market.shine', { n: fmt(PRODUCTS[k].shine!) }), t('market.shine_text'), buy(k))).join('');
+    const noads = m.prices.noads || m.owned.noAds ? row('noads', ICONS.no_ads, t('market.noads'), t('market.noads_text'), m.owned.noAds ? tag : buy('noads')) : '';
+    return `<div class="market">${starter}${packs}${noads}<button class="btn market-restore" data-action="market-restore">${t('market.restore')}</button></div>`;
+  }
+
+  /** Prices came, something was bought: the open sheet and the «+» in the header. */
+  marketChanged() {
+    $('#btn-market', this.root).classList.toggle('hidden', !this.a.market());
+    this.fitKey = '';
+    if (this.sheet === 'market' || this.sheet === 'shop') this.renderSheet(false);
+    this.fitHeader();
+  }
+
+  /** The starter pack in a window of its own, once (10.2); true — the player wants it. */
+  async offerStarter(price: string): Promise<boolean> {
+    const r = await this.modal.open({
+      cls: 'collection-done starter-offer',
+      image: `<div class="finish-fx" aria-hidden="true"><div class="rays"></div></div><span class="col-done-ico">${spriteImg('chest')}</span>`,
+      title: t('market.starter'),
+      text: t('market.starter_text'),
+      body: `<div class="market-chips">${this.grantChips(PRODUCTS.starter)}</div>`,
+      buttons: [{ id: 'starter-buy', kind: 'primary', big: true, html: price }],
+    });
+    return r === 'starter-buy';
+  }
+
+  /** Paid and credited; true — the player puts the new skin on. */
+  async showPurchased(g: ProductGrant): Promise<boolean> {
+    const buttons: ModalButton[] = [{ id: 'bought-ok', kind: g.skin ? undefined : 'primary', big: true, html: t('collection_done.ok') }];
+    if (g.skin) buttons.push({ id: 'skin-wear', kind: 'primary', big: true, html: t('daily.wear') });
+    const r = await this.modal.open({
+      cls: 'collection-done purchased',
+      image: `<div class="finish-fx" aria-hidden="true"><div class="rays"></div></div><span class="col-done-ico">${g.noAds ? ICONS.no_ads : spriteImg(g.skin ? 'chest' : 'gem')}</span>`,
+      title: t('market.thanks'),
+      text: g.noAds ? t('market.thanks_noads') : '',
+      body: g.noAds ? '' : `<div class="market-chips">${this.grantChips(g)}</div>`,
+      buttons,
+    });
+    return r === 'skin-wear';
   }
 
   private helpersHtml(s: GameState): string {
@@ -2321,6 +2406,15 @@ export class Ui {
         break;
       case 'buy-helper':
         this.a.buyHelper(id);
+        break;
+      case 'market-buy':
+        this.a.marketBuy(id as ProductKey);
+        break;
+      case 'market-restore':
+        this.a.marketRestore();
+        break;
+      case 'market-retry':
+        this.a.marketOpen();
         break;
       case 'ad-boost':
         this.a.adBoost();

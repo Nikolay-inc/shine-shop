@@ -664,7 +664,7 @@ export function buySkin(s: GameState, id: string): BuyResult {
   const sk = SKINS.find((x) => x.id === id);
   if (!sk) throw new Error(`unknown skin ${id}`);
   if (s.skinsOwned.includes(id)) return { ok: false, reason: 'owned' };
-  if (sk.collection || sk.daily) return { ok: false, reason: 'locked' }; // a collection or daily reward, not sold
+  if (sk.collection || sk.daily || sk.pack) return { ok: false, reason: 'locked' }; // a reward or a part of the starter pack
   if (s.economy.coins < sk.cost) return { ok: false, reason: 'coins' };
   s.economy.coins -= sk.cost;
   s.skinsOwned.push(id);

@@ -464,7 +464,7 @@ e2e: экранные координаты и радиус предмета, ф�
     ленточка редкости через `clip-path`. `.count-badge` / `.new-badge`. `.card` / `.acard` — рамка и ступенька.
     Инструмент — кружок с латунной рамкой; в руке — крупнее, латунный, точки уровня (`.tool-lvl`); закрыт —
     пунктир, замок `.tool-lock` и цена. Таб-бар плавает, активная вкладка — латунная, счётчик — тёмная пилюля.
-    У плашки монет мятный «+» (`.pill-plus`) — за флагом `FLAGS.coinShop` до этапа 10.
+    У плашки блеска мятный «+» (`.pill-plus`, `#btn-market`) — покупки (10.2), только где есть магазин.
   - 3D-спрайты (`src/ui/sprites.ts`, `spriteImg` / `toolSprite`): монета, кристалл блеска, сундук и каждый
     инструмент в каждом скине (`tool-<id>-<skin>.webp`) — рендеры `src/game/spriteArt.ts` (по
     `docs/design/lavka-scene.js`), `npm run sprites` (`scripts/sprites.mjs` → `scripts/sprites.html`). В тексте спрайт
@@ -729,6 +729,20 @@ e2e: экранные координаты и радиус предмета, ф�
     `#ad-wait` на весь экран. `maybeInterstitial` — в `finish()` после продажи, если за ней не было другого окна.
   - События `ad_reward {place}`, `ad_failed {place}`, `ad_interstitial {item_number}`; `sell` получил `mul`.
   - Тесты — `tests/ads.test.ts` (правила и AdMob на поддельном плагине), e2e — `checkAds`; `debugAds({ms, result} | 'off')`.
+- Покупки (10.2). Правила — `src/core/purchases.ts`, чистые; что даёт товар — `PRODUCTS` в `config.ts`; цены — только из стора.
+  Настройка AdMob и RevenueCat — `docs/MONETIZATION.md`.
+  - `profile.purchases {noAds, starter, tx, buying, offered, paid}` — в профиле, поэтому сброс прогресса их не стирает (выход из
+    аккаунта — стирает: они в облаке у аккаунта); слияние — `mergePurchases`, непотраченные
+    купленные монеты и блеск не теряются (`paid`, `paidOnTop`). Транзакция начисляется один раз (`tx`). `buying`
+    пишется до запроса к стору: игру закрыли до ответа — на следующем старте `applyOwned` находит платёж и начисляет. Монеты и
+    блеск старых покупок «Восстановить покупки» не возвращает, только «Без рекламы» и скин набора (`syncPurchased`).
+  - `src/monetization/store.ts` — `StoreProvider` и `createStore()`: в приложении RevenueCat (`revenueCatStore`, плагин из `appShell`),
+    на сайте магазина нет, на дев-сервере заглушка с кнопками Buy / Cancel (`?store=off` — без неё).
+  - В игре: лист `market` (`ui.marketHtml`) — «+» у блеска; `Game.buyProduct` / `restorePurchases` / `takeOwned`; стартовый набор —
+    своё окно один раз с `STARTER_FROM` (15-й предмет) между предметами (`maybeStarter`), после него рекламы нет. Скин набора —
+    `SkinDef.pack`: за монеты не продаётся, без магазина в «Скинах» не виден.
+  - События `purchase {product, price, currency}` (в Firebase цена — `value`) и `purchase_fail {product, why}`.
+  - Тесты — `tests/purchases.test.ts`, e2e — `checkStore`; `debugStore({result, price, empty, offline} | 'off')`.
 - `scripts/perf.mjs` — замер кадров и сборок мусора за 30 с чистки (A/B до и после изменений); `--size=430x932` — другой экран.
 - `scripts/sim.ts` — симуляция темпа (4.3: 2 часа; `simulate(seed, duration)` отдаёт покупки, карточки `{t, id, n}`
   и срез каждые 10 минут; `cardGaps` — самая долгая пауза между карточками в первый час, цель ≤ 240 с на 90 % сидов).

@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
-  addPendingOffline, collectPendingOffline, OFFLINE_AD_MUL, SELL_AD_MUL, interstitialDecision, recordInterstitial, recordRewarded, remoteValues, rewardedOffered, boostsLeft, type AdPlace, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
+  addPendingOffline, collectPendingOffline, OFFLINE_AD_MUL, SELL_AD_MUL, interstitialDecision, recordInterstitial, recordRewarded, remoteValues, rewardedOffered, boostsLeft, type AdPlace, PRODUCTS, STARTER_FROM, applyOwned, creditPurchase, starterDue, type ProductKey, type StoreOwned, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   sanitizeName, nameAllowed, defaultProfile, goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, peekNextItem, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
@@ -10,6 +10,7 @@ import {
 import { Sound } from '../audio/sound';
 import { supportUrl } from '../feedback';
 import { createAds, type FakeAds, type RewardedResult } from '../monetization/ads';
+import { createStore, type FakeStore, type StoreProduct } from '../monetization/store';
 import { APP_BUILD, APP_VERSION, DEBUG_MENU } from '../version';
 import { Account, appSignIn, type AppProvider } from '../cloud/account';
 import type { SyncHost } from '../cloud/sync';
@@ -63,7 +64,7 @@ const RARITY_ORDER = ['common', 'rare', 'epic'];
 /** Size of the before/after pictures: the window shows them ~300 px wide on phones with 2× screens. */
 const FINISH_SHOT = 600;
 /** After any of these no interstitial for a while (10.1). */
-const BUY_EVENTS: ReadonlySet<EventType> = new Set<EventType>(['buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'furniture_up', 'decor_place']);
+const BUY_EVENTS: ReadonlySet<EventType> = new Set<EventType>(['buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'furniture_up', 'decor_place', 'purchase']);
 const STREAK_STEP = 2.5;
 const STREAK_GAP = 0.8;
 const STREAK_MAX = 3;
@@ -245,6 +246,7 @@ export class Game {
     void this.account.resume().catch(() => undefined); // no network for the client itself: a guest until the next start
     await this.askConsent();
     void this.ads.start();
+    void this.startStore();
     await this.offerOffline();
     await this.offerDaily();
   }
@@ -304,7 +306,7 @@ export class Game {
   private async maybeInterstitial(quiet: boolean) {
     const due = () =>
       interstitialDecision({
-        ads: this.state.ads, config: remoteValues().ads, supported: this.ads.supported, noAds: false, restored: this.state.restored, now: gameNow(), lastBuyAt: this.lastBuyAt,
+        ads: this.state.ads, config: remoteValues().ads, supported: this.ads.supported, noAds: this.data.profile.purchases.noAds, restored: this.state.restored, now: gameNow(), lastBuyAt: this.lastBuyAt,
         between: quiet && !this.state.current && !this.away && !this.sheetOpen && !this.ui.modalOpen && !document.hidden,
       }) === 'ok';
     if (!due()) return;
@@ -320,6 +322,136 @@ export class Game {
     (globalThis as { __shineAds?: unknown }).__shineAds = v;
     this.ads = createAds();
     this.ui.refresh();
+  }
+
+  // ---------- purchases (10.2): the rules are in core/purchases.ts ----------
+
+  private shopStore = createStore();
+  private products: StoreProduct[] = [];
+  private marketState: 'loading' | 'ready' | 'empty' = 'loading';
+  /** The store was asked and has not answered yet. */
+  private paying = false;
+
+  /** Whose purchases these are: the account's id and nothing else about the player. */
+  private storeUser = () => this.shopStore.setUser(this.account.user?.id ?? null);
+
+  /** In the background after the start: purchases made elsewhere or cut short, then the prices. */
+  private async startStore() {
+    if (!this.shopStore.supported) return;
+    this.ui.marketChanged();
+    await this.storeUser();
+    await this.loadPrices(); // first: the statistics of a purchase need its price
+    const owned = await this.shopStore.owned();
+    if (owned) await this.takeOwned(owned);
+  }
+
+  private async loadPrices() {
+    this.marketState = 'loading';
+    this.ui.marketChanged();
+    this.products = await this.shopStore.products();
+    this.marketState = this.products.length ? 'ready' : 'empty';
+    this.ui.marketChanged();
+  }
+
+  /** Nothing covers the screen: a window about a purchase may open. */
+  private async whenFree() {
+    while (this.ui.modalOpen || this.adOn || this.touring || document.hidden) await wait(400);
+  }
+
+  /** The store's own list; says what came back. */
+  private async takeOwned(owned: StoreOwned): Promise<boolean> {
+    const r = applyOwned(this.state, this.data.profile.purchases, owned);
+    this.save();
+    if (r.credited) this.logPurchase(r.credited);
+    if (r.credited || r.restored.length) this.ui.refresh();
+    this.ui.marketChanged();
+    if (r.credited) {
+      await this.whenFree();
+      await this.thank(r.credited);
+    }
+    return !!r.credited || r.restored.length > 0;
+  }
+
+  private logPurchase(product: ProductKey) {
+    const p = this.products.find((x) => x.key === product);
+    this.logEvent('purchase', { product, ...(p && { price: p.amount, currency: p.currency }) });
+  }
+
+  private async thank(key: ProductKey) {
+    const g = PRODUCTS[key];
+    this.sound.chime(true);
+    const wear = await this.ui.showPurchased(g);
+    const box = this.root.getBoundingClientRect();
+    if (g.coins) this.ui.coinPop(box.width / 2, box.height * 0.45, g.coins, true);
+    if (g.shine) this.ui.shinePop(box.width / 2, box.height * 0.5, g.shine);
+    if (wear && g.skin) this.selectSkin(g.skin);
+  }
+
+  /** The payment itself is a window of the store over the game. */
+  private async withStore<T>(ask: () => Promise<T>): Promise<T> {
+    this.paying = true;
+    this.ui.setAdWait(true, t('market.busy'));
+    try {
+      await this.storeUser();
+      return await ask();
+    } finally {
+      this.paying = false;
+      this.ui.setAdWait(false);
+    }
+  }
+
+  private async buyProduct(key: ProductKey) {
+    if (this.paying || this.adOn) return;
+    const own = this.data.profile.purchases;
+    own.buying = key;
+    this.save(); // the game may be closed before the answer: the next start finds the purchase (applyOwned)
+    const r = await this.withStore(() => this.shopStore.purchase(key));
+    if (r.ok) {
+      const given = creditPurchase(this.state, own, key, r.txId);
+      this.save();
+      if (!given) return;
+      this.logPurchase(key);
+      this.ui.refresh();
+      this.ui.marketChanged();
+      await this.whenFree();
+      return this.thank(key);
+    }
+    this.logEvent('purchase_fail', { product: key, why: r.why });
+    if (r.why === 'cancelled') own.buying = null;
+    this.save();
+    if (r.why === 'owned') return this.restorePurchases();
+    this.ui.toast(t(`market.${r.why}`));
+  }
+
+  /** «Восстановить покупки». */
+  private async restorePurchases() {
+    if (this.paying || this.adOn) return;
+    const owned = await this.withStore(() => this.shopStore.restore());
+    if (!owned) return this.ui.toast(t('market.restore_failed'));
+    this.ui.toast(t((await this.takeOwned(owned)) ? 'market.restored' : 'market.restore_none'));
+  }
+
+  /** Between two items, once; true — the window was shown. */
+  private async maybeStarter(quiet: boolean): Promise<boolean> {
+    const own = this.data.profile.purchases;
+    const price = this.products.find((p) => p.key === 'starter')?.price;
+    const due = () => !!price && starterDue(this.state.restored, STARTER_FROM, own) && quiet && !this.away && !this.sheetOpen && !this.ui.modalOpen && !document.hidden;
+    if (!due()) return false;
+    await wait(1100); // the coins of the sale land first
+    if (!due()) return false;
+    own.offered = true;
+    this.save();
+    if (await this.ui.offerStarter(price!)) await this.buyProduct('starter');
+    return true;
+  }
+
+  /** e2e and i18n-check: a stand-in with given answers, or 'off'. */
+  debugStore(v: 'off' | FakeStore) {
+    (globalThis as { __shineStore?: unknown }).__shineStore = v;
+    this.shopStore = createStore();
+    this.products = [];
+    this.ui.marketChanged();
+    return this.startStore();
   }
 
   /** Statistics (9.1): asked once, only where the law needs a «yes» first; the switch in the profile changes it. */
@@ -363,7 +495,7 @@ export class Game {
     calm: () =>
       new Promise((resolve) => {
         const look = () => {
-          const free = !this.ui.modalOpen && !this.adOn && !this.sheetOpen && !this.touring && (this.tab === 'profile' || (this.tab === 'workshop' && this.phase === 'clean' && this.cleaner.progress < 0.05));
+          const free = !this.ui.modalOpen && !this.adOn && !this.paying && !this.sheetOpen && !this.touring && (this.tab === 'profile' || (this.tab === 'workshop' && this.phase === 'clean' && this.cleaner.progress < 0.05));
           if (free) resolve();
           else setTimeout(look, 250);
         };
@@ -1399,7 +1531,9 @@ export class Game {
       if (!collection && !weekly?.reward) await wait(1100); // the coins of the sale land first
       await this.offerDaily();
     }
-    await this.maybeInterstitial(!collection && !weekly?.reward && !daily);
+    const quiet = !collection && !weekly?.reward && !daily;
+    const starter = await this.maybeStarter(quiet);
+    await this.maybeInterstitial(quiet && !starter);
     this.newItem();
     await this.loadCurrent();
     this.save();
@@ -2042,6 +2176,13 @@ export class Game {
       adOffered: (place) => this.adOffered(place),
       boostsLeft: () => boostsLeft(this.state.ads, dayOf(gameNow()), remoteValues().ads),
       adBoost: () => void this.adBoost(),
+      market: () =>
+        this.shopStore.supported ? { state: this.marketState, prices: Object.fromEntries(this.products.map((p) => [p.key, p.price])), owned: this.data.profile.purchases } : null,
+      marketOpen: () => {
+        if (this.marketState === 'empty') void this.loadPrices();
+      },
+      marketBuy: (key) => void this.buyProduct(key),
+      marketRestore: () => void this.restorePurchases(),
       selectTool: (id: string) => {
         this.state.tool = id;
         this.syncCaches();
@@ -2348,7 +2489,7 @@ export class Game {
 
   private statsData() {
     const s = this.state;
-    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'order_take', 'order_done', 'decor_place', 'daily_claim', 'day_item', 'weekly_done', 'ad_reward', 'ad_interstitial', 'ad_failed', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
+    const counts: [string, number][] = (['item_start', 'item_done', 'sell', 'polish_done', 'collection_done', 'buy_tool', 'upgrade_tool', 'buy_skin', 'buy_helper', 'offline_collect', 'earn_shine', 'spend_shine', 'furniture_up', 'display_put', 'display_sell', 'order_take', 'order_done', 'decor_place', 'daily_claim', 'day_item', 'weekly_done', 'ad_reward', 'ad_interstitial', 'ad_failed', 'purchase', 'purchase_fail', 'session_start', 'session_end'] as EventType[]).map((e) => [e, this.log.count(e)]);
     const golden = Object.values(s.album).reduce((a, e) => a + e.golden, 0);
     const rows: [string, string][] = [
       [t('stats.player'), this.data.playerId.slice(0, 8)],

@@ -6,6 +6,7 @@
 // every start would hand spent coins back. Only when both were played apart are they merged: the maximum of the
 // currencies and of the progress, the union of the album and of everything bought.
 import { mergeAds } from './ads';
+import { mergePurchases, paidOnTop, syncPurchased } from './purchases';
 import { COLLECTIONS, RARITIES, SKINS, TOOLS } from './config';
 import { rewardCollection, type AlbumEntry, type GameState, type PendingOffline, type Stats } from './state';
 import { upgradeSave, SAVE_VERSION, type Profile, type SaveData } from './save';
@@ -55,8 +56,8 @@ export function toCloudPayload(d: SaveData): CloudPayload {
   return JSON.parse(JSON.stringify({ version: SAVE_VERSION, playerId: d.playerId, createdAt: d.createdAt, lastSeen: d.lastSeen, profile: d.profile, state: { ...d.state, session: null } }));
 }
 
-/** Anything to lose: a restored item, earned coins or a name. */
-export const hasProgress = (d: Pick<SaveData, 'state' | 'profile'>): boolean => d.state.restored > 0 || d.state.stats.coinsEarned > 0 || d.profile.name !== '';
+/** Anything to lose: a restored item, earned coins, shine (bought before the first item) or a name. */
+export const hasProgress = (d: Pick<SaveData, 'state' | 'profile'>): boolean => d.state.restored > 0 || d.state.stats.coinsEarned > 0 || d.state.economy.shine > 0 || d.profile.name !== '';
 
 export type SyncPlan =
   /** The cloud has nothing newer: send ours (`dirty`) or do nothing. */
@@ -91,12 +92,20 @@ function mergeProfile(local: Profile, first: Profile, second: Profile): Profile 
     avatar: first.name || !second.name ? first.avatar : second.avatar,
     analytics: local.analytics || (first.analytics === 'no' || second.analytics === 'no' ? 'no' : ''),
     tipsSeen: union(local.tipsSeen, union(first.tipsSeen, second.tipsSeen)),
+    purchases: mergePurchases(local.purchases, first.purchases, second.purchases),
   };
+}
+
+/** What was paid for on either device is in the game that goes on. */
+function paid(d: SaveData): SaveData {
+  d.state.skinsOwned = [...d.state.skinsOwned];
+  syncPurchased(d.state, d.profile.purchases);
+  return d;
 }
 
 /** The cloud save goes on here: progress from the cloud, settings and the event log from the device. */
 function takeCloud(local: SaveData, cloud: SaveData): SaveData {
-  return { ...cloud, profile: mergeProfile(local.profile, cloud.profile, local.profile), state: { ...cloud.state, session: local.state.session }, events: local.events };
+  return paid({ ...cloud, profile: mergeProfile(local.profile, cloud.profile, local.profile), state: { ...cloud.state, session: local.state.session }, events: local.events });
 }
 
 /**
@@ -105,15 +114,17 @@ function takeCloud(local: SaveData, cloud: SaveData): SaveData {
  */
 export function mergeSaves(local: SaveData, cloud: SaveData, main: 'local' | 'cloud'): SaveData {
   const [a, b] = main === 'local' ? [local, cloud] : [cloud, local];
-  return {
+  const state = mergeStates(a.state, b.state);
+  const extra = paidOnTop({ economy: a.state.economy, paid: a.profile.purchases.paid }, { economy: b.state.economy, paid: b.profile.purchases.paid });
+  return paid({
     version: SAVE_VERSION,
     playerId: cloud.playerId,
     createdAt: Math.min(local.createdAt, cloud.createdAt),
     lastSeen: Math.max(local.lastSeen, cloud.lastSeen),
     profile: mergeProfile(local.profile, a.profile, b.profile),
-    state: { ...mergeStates(a.state, b.state), session: local.state.session },
+    state: { ...state, economy: { coins: state.economy.coins + extra.coins, shine: state.economy.shine + extra.shine }, session: local.state.session },
     events: local.events,
-  };
+  });
 }
 
 function maxRecord(a: Record<string, number>, b: Record<string, number>): Record<string, number> {

@@ -26,6 +26,8 @@ export const ICONS = {
   decor: svg('<path d="M24 42V24M24 24c-8 0-12-6-12-12 8 0 12 6 12 12zM24 28c6 0 10-5 10-10-6 0-10 5-10 10z" stroke="currentColor" stroke-width="4" fill="none" stroke-linejoin="round"/>'),
   /** A video with a reward (10.1). */
   video: svg('<rect x="5" y="9" width="38" height="30" rx="7" fill="currentColor"/><path d="M20 17l12 7-12 7z" style="fill:var(--cut)"/>'),
+  /** «Без рекламы» (10.2). */
+  no_ads: svg('<rect x="5" y="9" width="38" height="30" rx="7" fill="currentColor"/><path d="M20 17l12 7-12 7z" style="fill:var(--cut)"/><path d="M8 42L40 6" style="stroke:var(--cut)" stroke-width="9"/><path d="M8 42L40 6" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>'),
   sparkle: svg('<path d="M24 4l4 16 16 4-16 4-4 16-4-16-16-4 16-4z" fill="currentColor"/>'),
   /** Shine (the second currency): the mint crystal. */
   shine: spriteImg('gem'),

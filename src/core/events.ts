@@ -8,7 +8,9 @@ export type EventType =
   | 'weekly_done'
   | 'ad_reward'
   | 'ad_interstitial'
-  | 'ad_failed';
+  | 'ad_failed'
+  | 'purchase'
+  | 'purchase_fail';
 
 export interface GameEvent {
   t: number; // epoch ms

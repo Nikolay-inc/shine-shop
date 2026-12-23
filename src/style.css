@@ -2572,6 +2572,168 @@ button {
   line-height: 1.35;
   text-align: center;
 }
+/* purchases (10.2): the starter pack, then a row per product with the store's own price */
+.market {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-gap);
+}
+.market .card {
+  margin: 0;
+}
+.market-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 12px;
+}
+.market-pic {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--card-2);
+  box-shadow: 0 4px 0 var(--step);
+  color: var(--mint-light);
+}
+.market-pic .spr,
+.market-pic svg {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+.market-row.p2 .spr {
+  width: 26px;
+  height: 26px;
+  margin: 0 -2px;
+}
+/* three crystals: one over two */
+.market-row.p3 .market-pic {
+  flex-wrap: wrap;
+  align-content: center;
+}
+.market-row.p3 .spr {
+  width: 24px;
+  height: 24px;
+  margin: -1px;
+}
+.market-row.p3 .spr:first-child {
+  margin: 0 14px -4px;
+}
+/* a long explanation: its price is under it */
+.market-row.noads .market-act {
+  flex-basis: 100%;
+}
+.market-main {
+  flex: 1000 1 110px;
+  min-width: min-content;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.market-main b {
+  font-size: var(--fs-body);
+}
+.market-main small {
+  font-size: var(--fs-caption);
+  color: var(--text-2);
+  line-height: 1.3;
+}
+.market-act {
+  flex: 1 0 auto;
+  display: flex;
+  justify-content: center;
+}
+.market-buy {
+  flex: 1 0 auto;
+  min-width: 92px;
+  white-space: nowrap;
+}
+.market-starter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 14px 16px;
+  border-color: var(--brass-solid);
+}
+.market-starter .market-buy {
+  width: 100%;
+}
+.market-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.market-hero > .spr {
+  flex: none;
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+}
+#sheet-body .market-hero h3 {
+  margin: 0 0 4px;
+  padding: 0;
+  color: var(--text);
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: var(--fs-number);
+}
+.market-hero p {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: 1.35;
+}
+.market-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.market-chips .spr {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.market-restore {
+  align-self: center;
+}
+.market-note {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 24px 12px;
+  text-align: center;
+}
+.market-note p {
+  margin: 0;
+}
+.starter-offer .col-done-ico,
+.purchased .col-done-ico {
+  width: 120px;
+  height: 120px;
+  color: var(--mint-light);
+}
+/* the stand-in of the store: dev server and e2e only */
+#test-store {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-body);
+}
 /* from the press until the ad is closed */
 #ad-wait {
   position: absolute;
@@ -4519,7 +4681,7 @@ ul.events code {
   font-weight: 800;
   letter-spacing: -0.01em;
 }
-/* the currency pill's mint «+» (behind FLAGS.coinShop until stage 10) */
+/* the currency pill's mint «+»: purchases (10.2), only where there is a store */
 .pill-plus {
   flex: none;
   display: grid;

@@ -19,3 +19,4 @@ export * from './player';
 export * from './cloudSave';
 export * from './remote';
 export * from './ads';
+export * from './purchases';
