@@ -85,4 +85,15 @@ describe('Sound: hidden tab and interrupted gestures (Б7)', () => {
     expect(scrub.target).toBe(0);
     expect(hum.target).toBe(0);
   });
+
+  it('the «Звук» slider sets the effects volume; mute wins over it (8.1)', () => {
+    const { s, ctx } = make();
+    s.setVolume(0.5);
+    expect(ctx.gains[0].target).toBeCloseTo(0.45);
+    s.setMuted(true);
+    s.setVolume(1);
+    expect(ctx.gains[0].target).toBe(0);
+    s.setMuted(false);
+    expect(ctx.gains[0].target).toBeCloseTo(0.9);
+  });
 });

@@ -2962,28 +2962,229 @@ button {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-.stub {
-  margin-top: 4px;
+/* profile (8.1): the player's card, volume sliders, language, links, the version */
+.player-card {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: var(--sp-gap);
-  padding: var(--sp-pad) var(--sp-card);
-  text-align: center;
-  color: var(--text-2);
-  font-size: var(--fs-body);
+  gap: 14px;
+  margin: 4px 0 0;
+  padding: 14px;
 }
-.stub p {
-  margin: 0;
-}
-.stub-ico {
-  width: 76px;
-  height: 76px;
-  padding: 16px;
+.avatar-btn {
+  position: relative;
+  flex: none;
+  width: 84px;
+  height: 84px;
+  padding: 4px;
+  border: 0;
   border-radius: 50%;
   background: var(--brass);
-  color: var(--on-color);
   box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 4px 0 var(--brass-step);
+  cursor: pointer;
+}
+.avatar-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.edit-dot {
+  position: absolute;
+  right: -4px;
+  bottom: -2px;
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border-radius: 50%;
+  background: var(--card-2);
+  border: 2px solid var(--card-border);
+  color: var(--brass-light);
+}
+.name-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 2px solid var(--card-border);
+  border-radius: 16px;
+  background: var(--card-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.name-btn b {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-number);
+  font-weight: 800;
+  line-height: 1.15;
+  /* a 16-letter word of wide letters goes to a second line instead of being cut */
+  overflow-wrap: anywhere;
+}
+.edit-ico {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--brass-light);
+}
+.volumes {
+  display: block;
+  margin: 0;
+  padding: 4px 14px 6px;
+}
+.vol {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 8px 0 4px;
+  font-size: var(--fs-body);
+  font-weight: 700;
+}
+.vol-val {
+  color: var(--brass-light);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.vol input {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+  /* a sideways drag moves the knob, an up / down one scrolls the screen */
+  touch-action: pan-y;
+}
+.vol input::-webkit-slider-runnable-track {
+  height: 14px;
+  border-radius: 999px;
+  background: linear-gradient(var(--mint-solid), var(--mint-solid)) 0 / var(--p) 100% no-repeat, var(--step);
+  border: 1px solid var(--card-border);
+}
+.vol input::-moz-range-track {
+  height: 14px;
+  border-radius: 999px;
+  background: linear-gradient(var(--mint-solid), var(--mint-solid)) 0 / var(--p) 100% no-repeat, var(--step);
+  border: 1px solid var(--card-border);
+}
+.vol input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 32px;
+  height: 32px;
+  margin-top: -10px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--brass);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 3px 0 var(--brass-step);
+}
+.vol input::-moz-range-thumb {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--brass);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 3px 0 var(--brass-step);
+}
+.langs {
+  margin: 0;
+}
+.langs .pill-tab {
+  /* by the word's length: «Українська» is longer than the other two */
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 4px;
+}
+.profile-links {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 18px 0 4px;
+}
+.profile-links .btn.wide {
+  margin: 0;
+}
+.version-line {
+  display: block;
+  width: 100%;
+  margin: 18px 0 0;
+  padding: 12px 4px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-caption);
+  text-align: center;
+  touch-action: manipulation;
+}
+/* the name window stands in the upper half: the keyboard opens below */
+#modal:has(> .modal-card.name-win) {
+  align-items: flex-start;
+  padding-top: calc(var(--safe-t) + 9vh);
+}
+.text-input {
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 14px;
+  border: 2px solid var(--card-border);
+  border-radius: 16px;
+  background: var(--card-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-number);
+  font-weight: 700;
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.text-input::placeholder {
+  color: var(--text-2);
+  opacity: 1;
+}
+.text-input:focus {
+  outline: 3px solid var(--mint-solid);
+  outline-offset: 1px;
+}
+.input-error {
+  min-height: 1.3em;
+  margin: -12px 0 0;
+  color: var(--brass-light);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+}
+.avatars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.avatar-pick {
+  aspect-ratio: 1;
+  padding: 3px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--card-2);
+  box-shadow: 0 0 0 2px var(--card-border), 0 4px 0 2px var(--step);
+  cursor: pointer;
+}
+.avatar-pick.on {
+  background: var(--brass);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.6), 0 0 0 2px var(--brass-solid), 0 4px 0 2px var(--brass-step);
+}
+.debug-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.debug-list .btn,
+.debug-list .btn.danger {
+  margin: 0;
+  padding: 8px 6px;
+  white-space: normal;
 }
 
 /* «Новое» card: live preview of the new layer with a hand doing the gesture */

@@ -4,7 +4,7 @@
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { COLLECTIONS, DECOR_KINDS, DECOR_VARIANTS, HELPERS, ITEMS, LAYERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, WEEKLY_THEMES, TOUR_IDS, tourLeft, introKey, needsIntro } from '../src/core';
+import { COLLECTIONS, DECOR_KINDS, DECOR_VARIANTS, HELPERS, ITEMS, LAYERS, RARITIES, SKINS, SPECIAL_TOOLS, TOOLS, WEEKLY_THEMES, TOUR_IDS, tourLeft, AVATARS, introKey, needsIntro } from '../src/core';
 import { CUSTOMERS, ORDER_LOOKS } from '../src/core/orders';
 import { LANGS, matchBrace, parseForms, table } from '../src/i18n';
 
@@ -67,6 +67,9 @@ export function dataKeys(): string[] {
     // decor (6.4): every kind (drawer tabs) and every variant
     ...DECOR_KINDS.map((k) => `decor.kind.${k}`),
     ...TOUR_IDS.flatMap((id) => tourLeft(id, []).map((n) => `cat.${id}.${n}`)),
+    // profile (8.1): portraits (read aloud) and languages
+    ...AVATARS.map((id) => `avatar.${id}`),
+    ...LANGS.map((l) => `lang.${l}`),
     ...WEEKLY_THEMES.flatMap((w) => [`weekly.${w.id}`, `decor.${w.decor}`]),
     ...DECOR_KINDS.flatMap((k) => DECOR_VARIANTS[k].map((v) => `decor.${v}`)),
   ];

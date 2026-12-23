@@ -527,6 +527,36 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     g.data.profile.tipsSeen.push(...g.introIds().map((id: string) => `intro:${id}`));
   });
   await openTab(page, 'profile');
+  // profile (8.1): scrolled to the language and the links, a long name, the name window with its error, the portraits
+  await page.evaluate(() => {
+    const g = (window as any).__shine;
+    g.data.profile.name = 'Максимиліана Щу';
+    g.ui.renderScreen(true);
+  });
+  for (const sel of ['.player-card', '.langs', '.version-line']) {
+    await page.$eval(`#screen-body ${sel}`, (e) => e.scrollIntoView({ block: 'center' }));
+    await sleep(200);
+    out.push(...(await audit(page, `${lang} profile ${sel}`)));
+  }
+  await page.evaluate(() => void (window as any).__shine.ui.askName());
+  await page.waitForSelector('#name-input', { visible: true });
+  await page.$eval('#name-input', (e) => {
+    (e as HTMLInputElement).value = 'fuck';
+    e.dispatchEvent(new Event('input'));
+  });
+  await page.click('#name-ok');
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} profile name`)));
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => void (window as any).__shine.ui.askAvatar());
+  await page.waitForSelector('.avatar-pick', { visible: true });
+  await sleep(400);
+  out.push(...(await audit(page, `${lang} profile avatars`)));
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => {
+    (window as any).__shine.data.profile.name = '';
+    document.querySelector('#screen-body')!.scrollTop = 0;
+  });
   // reset confirmation (from the profile)
   await page.click('[data-action="reset"]');
   await sleep(400);

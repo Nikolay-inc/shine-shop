@@ -88,7 +88,7 @@ export class Modal {
       ${o.subtitle ? `<div class="modal-sub">${o.subtitle}</div>` : ''}
       ${o.text ? `<p class="modal-text">${o.text}</p>` : ''}
       ${o.body ?? ''}
-      <div class="modal-actions ${o.buttons.length > 1 ? 'multi' : ''}">${o.buttons.map(btn).join('')}</div>`;
+      ${o.buttons.length ? `<div class="modal-actions ${o.buttons.length > 1 ? 'multi' : ''}">${o.buttons.map(btn).join('')}</div>` : ''}`;
     if (o.title) this.card.setAttribute('aria-labelledby', 'modal-title');
     else this.card.removeAttribute('aria-labelledby');
     this.root.classList.remove('hidden');

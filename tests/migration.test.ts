@@ -87,7 +87,7 @@ describe('profile', () => {
     const kv = new MemKV();
     const svc = new SaveService(kv);
     const { data } = svc.load();
-    kv.setItem(SAVE_KEY, JSON.stringify({ ...data, profile: { name: 7, lang: '', sound: 3, music: -1, muted: 'yes', tipsSeen: ['a', 'a', 5] } }));
+    kv.setItem(SAVE_KEY, JSON.stringify({ ...data, profile: { name: 7, avatar: 1, lang: '', sound: 3, music: -1, muted: 'yes', tipsSeen: ['a', 'a', 5] } }));
     expect(svc.load().data.profile).toEqual({ ...defaultProfile(), sound: 1, music: 0, tipsSeen: ['a'] });
   });
 
@@ -97,7 +97,7 @@ describe('profile', () => {
     const { data } = svc.load();
     data.state.economy.coins = 500;
     data.state.restored = 9;
-    data.profile = { name: 'Аня', lang: 'uk', sound: 0.4, music: 0.2, muted: true, tipsSeen: [TIP_HAND] };
+    data.profile = { name: 'Аня', avatar: 'fox', lang: 'uk', sound: 0.4, music: 0.2, muted: true, tipsSeen: [TIP_HAND] };
     svc.save(data);
     svc.reset(data.profile);
     const after = svc.load();

@@ -7,16 +7,20 @@ import {
   DECOR_KINDS, HALL_DECOR, decorPrice, decorVariants, decorOwned, decorPlaced, furnitureCostFor, type DecorKind, type DecorResult, type HallId,
   ORDER_POLISH, REP_TIERS, repTier, REP_MAX_TIER, REP_TIER_SHINE, REP_UNLOCKS, ordersOpen, repProgress, reputationTier, type Order,
   DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
+  AVATARS, NAME_MAX, nameAllowed, sanitizeName, type AvatarId, type Profile,
   layerRate, rarityById, offlineCap, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS } from './icons';
+import { avatarSvg } from './avatars';
+import { APP_BUILD, APP_VERSION, DEBUG_MENU } from '../version';
 import { spriteImg, toolSprite } from './sprites';
 import { CatLife, catBox, catHead } from './cat';
 import { CatTip, type TipEnd } from './catTip';
 import { Modal, type ModalButton } from './modal';
 import { CustomerBubble, DecorSlot, DecorTile, OrderCard, OrderWait, REP_ICON, ReputationBar, ShowcaseSlot, StoreButton, TierChip, TierStars, amount, rewardChip, spriteIco } from './shopParts';
-import { fmtDec, fmtDuration, fmtShort, t, tk } from '../i18n';
+import { LANGS, fmtDec, fmtDuration, fmtShort, getLocale, t, tk, type Lang } from '../i18n';
 import { reducedMotion } from './motion';
+import { PRIVACY_URL } from '../feedback';
 
 /** A filled star (restore stars, Р.7). */
 const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" fill="currentColor"/></svg>';
@@ -30,6 +34,17 @@ export interface UiActions {
   exclusivePicture(kind: DecorKind, variant: string): string | null;
   /** Sound off (settings window; player profile, not progress). */
   isMuted(): boolean;
+  /** The player's card (8.1): name, portrait, language, volumes. */
+  profile(): Readonly<Profile>;
+  setName(name: string): void;
+  setAvatar(id: AvatarId): void;
+  /** Saves the language and opens the game in it. */
+  setLang(lang: Lang): void;
+  /** `done` — the finger is off the slider: save it. */
+  setVolume(kind: 'sound' | 'music', v: number, done: boolean): void;
+  support(): void;
+  /** Debug menu (dev and test builds). */
+  debugAction(id: DebugAction): void;
   /** The player tapped the place a tip pointed at (Р.4: the goal opens the shop, the bubble the helpers). */
   tipDone(kind: 'goal' | 'helpers'): void;
   selectTool(id: string): void;
@@ -72,6 +87,9 @@ export interface UiActions {
 
 type SheetKind = 'shop' | 'helpers';
 export type TabId = 'workshop' | 'store' | 'collection' | 'profile';
+/** Debug menu actions (a developer's tool, in English like ?debug=uv). */
+export const DEBUG_ACTIONS = { coins: '+10 000 coins', shine: '+500 shine', hour: '+1 hour', day: '+1 day', now: 'Real time', reset: 'Reset progress' } as const;
+export type DebugAction = keyof typeof DEBUG_ACTIONS;
 export const TABS: readonly TabId[] = ['workshop', 'store', 'collection', 'profile'];
 const TAB_ICON: Record<TabId, string> = { workshop: ICONS.workshop, store: ICONS.store, collection: ICONS.album, profile: ICONS.profile };
 
@@ -229,6 +247,14 @@ export class Ui {
     });
     this.root.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => b.addEventListener('click', () => this.setTab(b.dataset.tab as TabId)));
     $('#screen-body', this.root).addEventListener('click', (e) => this.onSheetClick(e));
+    // volume sliders (8.1): heard while they move, saved when the finger is off
+    for (const type of ['input', 'change'] as const)
+      $('#screen-body', this.root).addEventListener(type, (e) => {
+        const el = (e.target as HTMLElement).closest<HTMLInputElement>('input[data-vol]');
+        if (!el) return;
+        this.a.setVolume(el.dataset.vol as 'sound' | 'music', Number(el.value) / 100, type === 'change');
+        this.syncVolumes();
+      });
     $('#helper-widget', this.root).addEventListener('click', () => {
       this.a.tipDone('helpers');
       this.openSheet('helpers');
@@ -468,7 +494,7 @@ export class Ui {
       case 'collection':
         return ['#screen-body .col-tabs', '#screen-body .col-reward', '#screen-body .acard.owned'][n - 1];
       case 'profile':
-        return ['#screen-body h3 + *', '#btn-settings'][n - 1];
+        return ['#screen-body .player-card', '#screen-body .volumes'][n - 1];
       case 'today':
         return '#today-bubble';
     }
@@ -592,6 +618,7 @@ export class Ui {
     this.root.querySelector('.set-list')?.addEventListener('click', (e) => {
       if (!(e.target as HTMLElement).closest('#set-sound')) return;
       this.a.toggleSound();
+      this.syncVolumes(); // the gear is on the profile screen too
       (this.root.querySelector('.set-list') as HTMLElement).innerHTML = row();
     });
     await p;
@@ -1627,10 +1654,120 @@ export class Ui {
     return r === 'furn-buy' ? 'buy' : null;
   }
 
-  /** Profile: name / language / volume come in later steps; statistics moved here from the header. */
+  /** Profile (8.1): the player's card, volumes, language, support and privacy, statistics, the version. */
   private profileHtml(): string {
-    return `<div class="stub card"><div class="stub-ico">${ICONS.profile}</div><p>${t('profile.soon')}</p></div>
-      <h3>${t('sheet.stats')}</h3>${this.statsHtml()}`;
+    const p = this.a.profile();
+    const vol = (kind: 'sound' | 'music') => {
+      const pct = this.volumePct(kind);
+      return `<label class="vol"><span class="vol-name">${t(kind === 'sound' ? 'hud.sound' : 'profile.music')}</span><b class="vol-val">${this.volumeText(kind)}</b>
+        <input type="range" min="0" max="100" step="5" value="${pct}" data-vol="${kind}" style="--p:${pct}%"></label>`;
+    };
+    const lang = getLocale();
+    const langs = LANGS.map((l) => `<button class="pill-tab${l === lang ? ' on' : ''}" role="radio" aria-checked="${l === lang}" data-action="lang" data-id="${l}">${tk(`lang.${l}`)}</button>`).join('');
+    return `<div class="card player-card">
+        <button class="avatar-btn" data-action="avatar" aria-label="${t('profile.avatar_title')}">${avatarSvg(p.avatar)}<span class="edit-dot">${ICONS.pencil}</span></button>
+        <button class="name-btn" data-action="name" aria-label="${t('profile.name_change')}"><b>${esc(p.name) || t('profile.default_name')}</b><span class="edit-ico">${ICONS.pencil}</span></button>
+      </div>
+      <h3>${t('profile.volume')}</h3><div class="card volumes">${vol('sound')}${vol('music')}</div>
+      <h3>${t('profile.language')}</h3><div class="pill-tabs langs" role="radiogroup" aria-label="${t('profile.language')}">${langs}</div>
+      <div class="profile-links">
+        <button class="btn wide" data-action="support"><span class="ico">${ICONS.mail}</span>${t('profile.support')}</button>
+        <button class="btn wide" data-action="privacy"><span class="ico">${ICONS.shield}</span>${t('profile.privacy')}</button>
+      </div>
+      <h3>${t('sheet.stats')}</h3>${this.statsHtml()}
+      <button class="version-line" data-action="version">${t(APP_BUILD ? 'profile.version_build' : 'profile.version', { version: APP_VERSION, build: String(APP_BUILD) })}</button>`;
+  }
+
+  /** What the slider shows: with the sound off in the settings both stand at 0. */
+  private volumePct(kind: 'sound' | 'music'): number {
+    const p = this.a.profile();
+    return p.muted ? 0 : Math.round(p[kind] * 20) * 5;
+  }
+
+  private volumeText(kind: 'sound' | 'music'): string {
+    const v = this.volumePct(kind);
+    return v ? t('profile.percent', { n: v }) : t('settings.off');
+  }
+
+  /** Both sliders after a change, in place: the one under the finger is not replaced. */
+  private syncVolumes() {
+    this.root.querySelectorAll<HTMLInputElement>('#screen-body input[data-vol]').forEach((el) => {
+      const kind = el.dataset.vol as 'sound' | 'music';
+      const v = this.volumePct(kind);
+      if (Number(el.value) !== v) el.value = String(v);
+      el.style.setProperty('--p', `${v}%`);
+      el.closest('.vol')!.querySelector('.vol-val')!.textContent = this.volumeText(kind);
+    });
+  }
+
+  /** «Как тебя зовут?»: an empty name is the default one; a name the filter stops keeps the window open. */
+  async askName(): Promise<void> {
+    let value = this.a.profile().name;
+    const r = await this.modal.open({
+      cls: 'name-win',
+      title: t('profile.name_title'),
+      body: `<input id="name-input" class="text-input" type="text" maxlength="${NAME_MAX * 2}" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" placeholder="${t('profile.default_name')}" aria-label="${t('profile.name_title')}" value="${esc(value)}"><p class="input-error" id="name-error" role="alert"></p>`,
+      buttons: [{ id: 'name-ok', html: t('common.done'), kind: 'primary', big: true }],
+      after: (card) => {
+        const input = card.querySelector<HTMLInputElement>('#name-input')!;
+        const err = card.querySelector<HTMLElement>('#name-error')!;
+        const ok = card.querySelector<HTMLButtonElement>('#name-ok')!;
+        input.addEventListener('input', () => {
+          value = input.value;
+          err.textContent = '';
+        });
+        input.addEventListener('keydown', (e) => e.key === 'Enter' && ok.click());
+        // stopped before the window sees the tap: it stays open with the reason
+        ok.addEventListener('click', (e) => {
+          if (nameAllowed(sanitizeName(value))) return;
+          e.stopPropagation();
+          err.textContent = t('profile.name_bad');
+        });
+        input.focus();
+      },
+    });
+    if (r !== 'name-ok') return;
+    this.a.setName(value);
+    this.renderScreen(true);
+  }
+
+  async askAvatar(): Promise<void> {
+    const cur = this.a.profile().avatar;
+    const r = await this.modal.open({
+      cls: 'avatar-win',
+      title: t('profile.avatar_title'),
+      body: `<div class="avatars" role="radiogroup">${AVATARS.map((id) => `<button class="avatar-pick${id === cur ? ' on' : ''}" role="radio" aria-checked="${id === cur}" aria-label="${tk(`avatar.${id}`)}" data-modal="${id}">${avatarSvg(id)}</button>`).join('')}</div>`,
+      buttons: [],
+    });
+    if (!r) return;
+    this.a.setAvatar(r as AvatarId);
+    this.renderScreen(true);
+  }
+
+  private versionTaps: number[] = [];
+  /** 5 taps on the version within 3 s: the debug menu, in dev and test builds. */
+  private versionTap() {
+    if (!DEBUG_MENU) return;
+    const now = performance.now();
+    this.versionTaps = [...this.versionTaps.filter((x) => now - x < 3000), now];
+    if (this.versionTaps.length < 5) return;
+    this.versionTaps = [];
+    void this.debugMenu();
+  }
+
+  /** Coins, shine and time travel for checks; every action keeps the menu open until the game reloads. */
+  async debugMenu(): Promise<void> {
+    for (;;) {
+      const r = await this.modal.open({
+        cls: 'debug-menu',
+        title: 'Debug',
+        body: `<div class="debug-list">${Object.entries(DEBUG_ACTIONS).map(([id, name]) => `<button class="btn${id === 'reset' ? ' danger' : ''}" data-modal="${id}">${name}</button>`).join('')}</div>`,
+        buttons: [],
+      });
+      if (!r) return;
+      this.a.debugAction(r as DebugAction);
+      if (r !== 'coins' && r !== 'shine') return;
+    }
   }
 
   private renderSheet(force: boolean) {
@@ -1918,6 +2055,25 @@ export class Ui {
           setTimeout(() => (b.textContent = t('stats.copy')), 1600);
         });
         break;
+      case 'avatar':
+        void this.askAvatar();
+        break;
+      case 'name':
+        void this.askName();
+        break;
+      case 'lang':
+        if (id !== getLocale()) this.a.setLang(id as Lang);
+        break;
+      case 'support':
+        this.a.support();
+        break;
+      case 'privacy':
+        if (FLAGS.privacyPage) window.open(PRIVACY_URL, '_blank', 'noopener');
+        else this.toast(t('profile.privacy_soon'));
+        break;
+      case 'version':
+        this.versionTap();
+        break;
       case 'reset':
         // own dialog: window.confirm() does not work in in-app browsers (Telegram, Instagram) and some WebViews
         void this.confirm({ title: t('reset.title'), text: t('reset.text'), ok: t('reset.ok'), cancel: t('reset.cancel') }).then((ok) => ok && this.a.resetProgress());
@@ -1925,6 +2081,9 @@ export class Ui {
     }
   }
 }
+
+/** Player's own text inside HTML. */
+const esc = (s: string) => s.replace(/[&<>\u0022\u0027]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** A coin amount that does not break between the coin and the number. */
 function coinHtml(n: number): string {

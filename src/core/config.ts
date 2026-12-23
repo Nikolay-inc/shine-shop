@@ -423,6 +423,8 @@ export const FLAGS = {
   offlineDouble: false,
   /** The mint «+» on the coins pill (buying coins, stage 10); the button is built but hidden until then (Р.3). */
   coinShop: false,
+  /** The privacy policy page (step 11.2); until it exists the button in the profile says so. */
+  privacyPage: false,
 };
 
 /** A pause without frames shorter than this is credited quietly as helper work; longer goes through the offline window. */

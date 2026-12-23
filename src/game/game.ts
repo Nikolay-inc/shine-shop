@@ -3,12 +3,15 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  sanitizeName, nameAllowed, goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
 import { Sound } from '../audio/sound';
-import { Ui, type TabId, type UiActions } from '../ui/ui';
+import { supportUrl } from '../feedback';
+import { APP_BUILD, APP_VERSION, DEBUG_MENU } from '../version';
+import { gameNow, moveTime, timeShift } from './gameTime';
+import { Ui, type DebugAction, type TabId, type UiActions } from '../ui/ui';
 import { fmtDec, fmtDuration, fmtNum, hasKey, t, tk } from '../i18n';
 import { showWebglScreen } from '../ui/fatal';
 import { BRUSH_SCALE, DAB } from './brush';
@@ -39,6 +42,8 @@ export function safeStorage(): Storage | null {
   }
 }
 
+/** Tab to open after the game reloads itself (another language). */
+const REOPEN_KEY = 'shine-shop/reopen';
 const RARITY_ORDER = ['common', 'rare', 'epic'];
 /** Cleaning streak (Р.4): a new word every STREAK_STEP s of cleaning; a pause of STREAK_GAP s ends it; up to ×3. */
 /** Size of the before/after pictures: the window shows them ~300 px wide on phones with 2× screens. */
@@ -48,7 +53,7 @@ const STREAK_GAP = 0.8;
 const STREAK_MAX = 3;
 
 export class Game {
-  private saves = new SaveService(safeStorage());
+  private saves = new SaveService(safeStorage(), gameNow);
   private data!: SaveData;
   state!: GameState;
   private log!: EventLog;
@@ -138,9 +143,9 @@ export class Game {
     this.data = data;
     this.state = data.state;
     if (this.tipsOff) this.state.freeTool = this.state.freeOrder = false;
-    this.log = new EventLog(data.events);
+    this.log = new EventLog(data.events, gameNow);
     this.sessions = new SessionTracker(() => this.state.session, (v) => (this.state.session = v));
-    this.logSessions(this.sessions.start(Date.now()), isNew);
+    this.logSessions(this.sessions.start(gameNow()), isNew);
 
     const gl = this.root.querySelector<HTMLCanvasElement>('#gl')!;
     const fxc = this.root.querySelector<HTMLCanvasElement>('#fx')!;
@@ -167,6 +172,7 @@ export class Game {
     // unlock audio on the very first touch anywhere (autoplay policy)
     this.root.addEventListener('pointerdown', () => this.sound.unlock(), { capture: true });
     this.sound.setMuted(this.data.profile.muted);
+    this.sound.setVolume(this.data.profile.sound);
     this.sound.setTool(this.state.tool);
     this.ui.setCursorTool(this.state.tool, this.state.skin);
     this.syncCaches();
@@ -210,9 +216,21 @@ export class Game {
     (window as unknown as { __shine: Game }).__shine = this; // debug / e2e hook (before any waiting window)
     (window as unknown as { __shineFlags: typeof FLAGS }).__shineFlags = FLAGS; // feature flags for e2e (5.3)
     if (new URLSearchParams(location.search).get('debug') === 'uv') void this.showUvReport();
+    this.reopenTab();
     this.save(); // the pending reward is saved before the window shows: a reload cannot lose or double it
     await this.offerOffline();
     await this.offerDaily();
+  }
+
+  private reopenTab() {
+    let tab: string | null = null;
+    try {
+      tab = sessionStorage.getItem(REOPEN_KEY);
+      sessionStorage.removeItem(REOPEN_KEY);
+    } catch {
+      /* storage blocked */
+    }
+    if (tab === 'profile') this.ui.setTab(tab);
   }
 
   // ---------- the cat's introductions (7.3) ----------
@@ -267,7 +285,7 @@ export class Game {
   }
 
   private dailyDue(): boolean {
-    const today = dayOf(Date.now());
+    const today = dayOf(gameNow());
     if (this.dailyShown === 'off' || this.dailyShown === today) return false;
     syncDaily(this.state.daily, today);
     return dailyReady(this.state, today);
@@ -275,12 +293,12 @@ export class Game {
 
   /** The week's window; «Забрать» credits today's reward, closing leaves it for later (the gift in the header). */
   async openDaily() {
-    const today = dayOf(Date.now());
+    const today = dayOf(gameNow());
     if (this.ui.modalOpen || !dailyReady(this.state, today)) return;
     if (this.dailyShown !== 'off') this.dailyShown = today;
     if (!(await this.ui.showDaily(dailyStatus(this.state.daily, today)))) return;
     // the day of the click: the window may have stood open over midnight
-    const r = claimDaily(this.state, dayOf(Date.now()));
+    const r = claimDaily(this.state, dayOf(gameNow()));
     if (!r) return;
     this.logEvent('daily_claim', { day: r.step + 1, coins: r.coins, shine: r.shine, boost: r.boost, skin: r.skin ?? '' });
     if (r.shine > 0) this.logEvent('earn_shine', { amount: r.shine, source: 'daily' });
@@ -306,7 +324,7 @@ export class Game {
     this.dailyT -= dt;
     if (this.dailyT > 0) return;
     this.dailyT = 0.5;
-    const today = dayOf(Date.now());
+    const today = dayOf(gameNow());
     this.ui.setDaily(dailyOpen(this.state) && dailyReady(this.state, today));
     syncTodayState(this.state, today);
     if (this.ui.updateToday()) this.updateHudZones();
@@ -408,7 +426,7 @@ export class Game {
   private itemStarted() {
     const c = this.state.current!;
     if (c.day) this.dayNext = false;
-    c.startedAt = Date.now();
+    c.startedAt = gameNow();
     c.activeSeconds = 0;
     this.logEvent('item_start', { item: c.itemId, rarity: c.rarity, golden: c.golden, n: c.n, ...(c.day && { day: true }) });
   }
@@ -452,7 +470,7 @@ export class Game {
     this.syncCaches();
     resetQuality(this.quality);
     this.qWin.loading = true; // the window that saw the preparation does not count
-    c.startedAt ??= Date.now();
+    c.startedAt ??= gameNow();
     c.activeSeconds ??= 0;
     this.phase = 'clean';
     await this.introduceNew(def);
@@ -979,7 +997,7 @@ export class Game {
     for (const it of items.slice(0, -1)) this.state.album[it.id] ??= { count: 1, best: 'common', golden: 0 };
     delete this.state.album[last.id];
     this.state.restored = Math.max(this.state.restored, last.unlockAt);
-    this.state.current = { itemId: last.id, rarity: 'common', golden: false, n: this.state.restored + 1, done: false, startedAt: Date.now() };
+    this.state.current = { itemId: last.id, rarity: 'common', golden: false, n: this.state.restored + 1, done: false, startedAt: gameNow() };
     await this.loadCurrent();
   }
 
@@ -1007,7 +1025,7 @@ export class Game {
 
   /** e2e / i18n-check (7.2): today's item and the weekly set with `have` items restored. */
   debugToday(itemId: string, rarity: RarityId, theme: string, have: number) {
-    const today = dayOf(Date.now());
+    const today = dayOf(gameNow());
     const set = themeItems(weeklyTheme(theme), Infinity).map((x) => x.id);
     this.state.dayItem = { day: today, itemId, rarity, done: false };
     this.state.weekly = { week: weekOf(today), theme, items: set.slice(0, WEEKLY_ITEMS), have: set.slice(0, have), done: false };
@@ -1023,6 +1041,8 @@ export class Game {
   debugInfo() {
     const c = this.stage.itemScreen({ x: 0, y: 0, r: 0 });
     return {
+      debugMenu: DEBUG_MENU,
+      timeShift: timeShift(),
       x: c.x,
       y: c.y,
       r: c.r,
@@ -1096,7 +1116,7 @@ export class Game {
       rarity: c.rarity,
       golden: c.golden,
       seconds: Math.round(active * 10) / 10,
-      wallSeconds: Math.round((Date.now() - (c.startedAt ?? Date.now())) / 100) / 10,
+      wallSeconds: Math.round((gameNow() - (c.startedAt ?? gameNow())) / 100) / 10,
     });
     if (!this.handTipSeen()) {
       this.data.profile.tipsSeen.push(TIP_HAND);
@@ -1882,6 +1902,37 @@ export class Game {
         this.ui.refresh();
         this.save();
       },
+      profile: () => this.data.profile,
+      setName: (raw) => {
+        const name = sanitizeName(raw);
+        if (!nameAllowed(name)) return;
+        this.data.profile.name = name;
+        this.save();
+      },
+      setAvatar: (id) => {
+        this.data.profile.avatar = id;
+        this.sound.click();
+        this.save();
+      },
+      setLang: (lang) => {
+        this.data.profile.lang = lang;
+        this.save();
+        this.reopen('profile');
+      },
+      setVolume: (kind, v, done) => {
+        const p = this.data.profile;
+        // sound off in the settings: moving a slider turns it on, the other one returns to its own volume
+        if (p.muted && v > 0) p.muted = false;
+        if (!p.muted) p[kind] = v;
+        this.sound.unlock();
+        this.sound.setMuted(p.muted);
+        this.sound.setVolume(p.sound);
+        if (!done) return;
+        if (kind === 'sound') this.sound.coin(0);
+        this.save();
+      },
+      support: () => (location.href = this.debugSupportUrl()),
+      debugAction: (id) => this.debugAction(id),
       statsData: () => this.statsData(),
       isMuted: () => this.data.profile.muted,
       statsText: () => this.statsText(),
@@ -1938,6 +1989,38 @@ export class Game {
         if (kind === 'shop' && (gift || taken)) void this.runTour('tools');
       },
     };
+  }
+
+  /** The support letter's address (e2e reads it: a headless browser has no mail app). */
+  debugSupportUrl = () => supportUrl({ version: APP_VERSION, build: APP_BUILD, playerId: this.data.playerId });
+
+  /** Loads the game anew (another language, moved clock) and opens the same tab; ?lang= must not override the choice. */
+  private reopen(tab: TabId) {
+    try {
+      sessionStorage.setItem(REOPEN_KEY, tab);
+    } catch {
+      /* no storage: the game opens in the workshop */
+    }
+    const url = new URL(location.href);
+    url.searchParams.delete('lang');
+    if (url.href === location.href) location.reload();
+    else location.replace(url.href);
+  }
+
+  /** Debug menu (8.1). Time travel saves at the present moment, moves the clock and reloads: the game sees a real absence. */
+  private debugAction(id: DebugAction) {
+    if (id === 'coins') this.state.economy.coins += 10_000;
+    else if (id === 'shine') this.state.economy.shine += 500;
+    else if (id === 'reset') this.uiActions().resetProgress();
+    else {
+      this.save();
+      this.resetting = true; // the unload must not stamp the save with the moved clock
+      moveTime(id === 'now' ? null : id === 'hour' ? 3_600_000 : 86_400_000);
+      this.reopen('workshop');
+      return;
+    }
+    this.save();
+    this.ui.refresh();
   }
 
   private selectSkin(id: string) {
@@ -2059,7 +2142,7 @@ export class Game {
 
   private save() {
     if (this.resetting) return;
-    this.sessions.touch(Date.now());
+    this.sessions.touch(gameNow());
     this.data.state = this.state;
     this.data.events = this.log.events;
     this.saves.save(this.data);
@@ -2125,7 +2208,7 @@ export class Game {
   private onHide() {
     if (this.resetting || this.clock.hidden) return;
     this.credit(this.clock.hide(performance.now()));
-    this.logSessions(this.sessions.hide(Date.now()));
+    this.logSessions(this.sessions.hide(gameNow()));
     this.input.cancel();
     this.sound.hide();
     this.save();
@@ -2137,14 +2220,14 @@ export class Game {
     this.qWin.hidden = true; // the window spanning the hidden period does not count
     this.sound.show();
     this.credit(this.clock.show(performance.now()));
-    this.logSessions(this.sessions.show(Date.now()));
+    this.logSessions(this.sessions.show(gameNow()));
     this.save();
   }
 
   private onPageHide() {
     if (this.resetting) return;
     if (!this.clock.hidden) this.credit(this.clock.hide(performance.now()));
-    this.logSessions(this.sessions.pagehide(Date.now()));
+    this.logSessions(this.sessions.pagehide(gameNow()));
     this.input.cancel();
     this.sound.hide();
     this.save();

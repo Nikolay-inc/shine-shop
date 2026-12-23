@@ -31,6 +31,8 @@ export class Sound {
   private tickTimer = 0;
   private voice: ToolVoice = VOICES.sponge;
   muted = false;
+  /** Effects volume 0..1 (the «Звук» slider). */
+  private volume = 1;
   /** The tab is hidden: the context stays suspended until show(). */
   private hidden = false;
 
@@ -52,7 +54,7 @@ export class Sound {
     if (!ctx) return;
     this.ctx = ctx;
     this.master = ctx.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.9;
+    this.master.gain.value = this.level();
     this.master.connect(ctx.destination);
 
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
@@ -104,11 +106,21 @@ export class Sound {
     if (this.muted || this.hidden) void ctx.suspend();
   }
 
+  private level() {
+    return this.muted ? 0 : 0.9 * this.volume;
+  }
+
+  /** The «Звук» slider: effects and the workshop's ambience. */
+  setVolume(v: number) {
+    this.volume = Math.min(1, Math.max(0, v));
+    if (this.ctx) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, 0.03);
+  }
+
   /** Muted = silent and the context suspended (no audio thread work); unmuting resumes it. */
   setMuted(m: boolean) {
     this.muted = m;
     if (!this.ctx) return;
-    this.master.gain.setTargetAtTime(m ? 0 : 0.9, this.ctx.currentTime, 0.05);
+    this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, 0.05);
     if (m) void this.ctx.suspend();
     else if (!this.hidden) void this.ctx.resume();
   }

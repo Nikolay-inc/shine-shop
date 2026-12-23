@@ -473,9 +473,11 @@ async function checkTabs(page, tag, safe) {
   await page.click('[data-tab="workshop"]');
   await sleep(700);
   const c = await info();
-  await sleep(500);
+  // waits for a frame instead of a fixed half a second: a loaded machine may take longer to draw one
+  await page
+    .waitForFunction((n) => window.__shine.debugInfo().renders > n, { timeout: 10_000 * T, polling: 100 }, c.renders)
+    .catch(() => failures.push(`[${tag}] workshop did not resume rendering`));
   const d = await info();
-  if (d.renders <= c.renders) failures.push(`[${tag}] workshop did not resume rendering`);
   if (!d.sameCanvas || d.lost) failures.push(`[${tag}] switching tabs re-created the WebGL canvas`);
   if (await page.$eval('#tools', (e) => e.offsetParent === null)) failures.push(`[${tag}] workshop HUD hidden after coming back`);
 }
@@ -2040,11 +2042,159 @@ async function checkReducedMotion(browser) {
     moving = await endless();
     if (moving.length) failures.push(`[reduced motion] shop: endless animations ${moving.join(', ')}`);
     // the cat's tip (7.3) stands still too, and the cat does not move
+    await page.click('#tabs [data-tab=profile]'); // the tip points at the sliders there (8.1)
     await page.evaluate(() => void window.__shine.ui.catStep('profile', 2, () => {}));
     await page.waitForSelector('#cat-tip:not(.hidden)', { visible: true });
     moving = await endless();
     if (moving.length) failures.push(`[reduced motion] cat's tip: endless animations ${moving.join(', ')}`);
   } finally {
+    await page.close();
+  }
+}
+
+/**
+ * 8.1: the profile — name (the filter keeps the window open), 12 portraits, sliders (saved, off with the sound off,
+ * a touch turns it back on), the support letter, privacy, the language (the game reopens on the same tab), the debug
+ * menu: 5 taps on the version in test builds only, time travel gives an absence and a new day.
+ */
+async function checkProfile(browser, vw, vh, tag, safe) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(30_000 * T);
+  page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag} profile] ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`[${tag} profile] ${e.message}`));
+  const label = `${tag} profile`;
+  const bad = (m) => failures.push(`[${label}] ${m}`);
+  const ready = () => page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+  const profile = () => page.evaluate(() => ({ ...window.__shine.data.profile }));
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('shine-shop/save')).profile);
+  const act = async (sel) => {
+    await page.$eval(sel, (e) => e.scrollIntoView({ block: 'center' }));
+    await sleep(150);
+    await page.click(sel);
+  };
+  /** Taps the slider's track at a share of its width. */
+  const slide = async (kind, share) => {
+    await page.$eval(`input[data-vol=${kind}]`, (e) => e.scrollIntoView({ block: 'center' }));
+    const r = await page.$eval(`input[data-vol=${kind}]`, (e) => {
+      const b = e.getBoundingClientRect();
+      return { x: b.left + 16, w: b.width - 32, y: b.top + b.height / 2 };
+    });
+    await page.mouse.click(r.x + r.w * share, r.y);
+    await sleep(150);
+  };
+  const shown = (kind) => page.$eval(`input[data-vol=${kind}]`, (e) => [Number(e.value), e.closest('.vol').querySelector('.vol-val').textContent.replace(/\u00a0/g, ' ')]);
+  const look = async (what, sel) => {
+    await smallText(page, `${label} ${what}`);
+    if (safe) await checkSafeArea(page, `${label} ${what}`);
+    const b = await brokenText(page, sel);
+    if (b.length) bad(`${what}: ${b.join('; ')}`);
+    await shot(page, `${tag}-profile-${what}.png`);
+  };
+  try {
+    await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    await page.evaluateOnNewDocument(() => {
+      if (!sessionStorage.getItem('__profile')) {
+        localStorage.clear();
+        sessionStorage.setItem('__profile', '1');
+      }
+    });
+    await page.goto(safe ? `${URL_}&safe=${SAFE.top},${SAFE.bottom}` : URL_, { waitUntil: 'load', timeout: 60_000 * T });
+    await ready();
+    await page.click('[data-tab="profile"]');
+    await page.waitForSelector('#screen-body .player-card', { visible: true });
+    await look('screen', '#screen-body .btn, #screen-body .pill-tab, #screen-body .vol-name');
+    // the name
+    await act('[data-action="name"]');
+    await page.waitForSelector('#name-input', { visible: true });
+    await page.type('#name-input', 'С у к а');
+    await page.click('#name-ok');
+    await sleep(200);
+    if (!(await page.$('#modal:not(.hidden) #name-input')) || !(await page.$eval('#name-error', (e) => e.textContent))) bad('the filter let a swear word through');
+    await look('name', '#name-ok, #name-error');
+    await page.$eval('#name-input', (e) => (e.value = ''));
+    await page.type('#name-input', ' <i>Аня & Ко ');
+    await page.keyboard.press('Enter');
+    await sleep(300);
+    const nm = await page.$eval('.name-btn b', (e) => [e.textContent, e.children.length]);
+    if ((await saved()).name !== 'iАня Ко' || nm[0] !== 'iАня Ко' || nm[1]) bad(`name saved as «${(await saved()).name}», shown as ${JSON.stringify(nm)}`);
+    // the portrait
+    await act('[data-action="avatar"]');
+    await page.waitForSelector('.avatar-win .avatar-pick', { visible: true });
+    await sleep(250);
+    const pics = await page.$$eval('.avatar-pick svg', (l) => new Set(l.map((e) => e.innerHTML)).size);
+    if (pics !== 12) bad(`${pics} different portraits, expected 12`);
+    await look('avatars', '.modal-title');
+    await page.click('.avatar-pick[data-modal="owl"]');
+    await sleep(250);
+    if ((await saved()).avatar !== 'owl' || !(await page.$eval('.avatar-btn svg', (e) => e.innerHTML.includes('av-owl')))) bad('the portrait was not changed');
+    // volumes
+    await slide('music', 0.2);
+    await slide('sound', 0.6);
+    let p = await saved();
+    if (Math.abs(p.music - 0.2) > 0.06 || Math.abs(p.sound - 0.6) > 0.06) bad(`sliders at 20 % / 60 % saved music ${p.music}, sound ${p.sound}`);
+    const v = await shown('sound');
+    if (v[0] !== Math.round(p.sound * 100) || v[1] !== `${v[0]} %`) bad(`the sound slider shows ${JSON.stringify(v)} for ${p.sound}`);
+    await page.click('#btn-settings');
+    await page.waitForSelector('#set-sound', { visible: true });
+    await page.click('#set-sound');
+    await page.click('#settings-ok');
+    await sleep(300);
+    if ((await shown('sound')).join() !== '0,Выкл.' || (await shown('music')).join() !== '0,Выкл.') bad(`with the sound off the sliders show ${await shown('sound')} / ${await shown('music')}`);
+    await slide('sound', 0.8);
+    p = await profile();
+    if (p.muted || Math.abs(p.sound - 0.8) > 0.06 || Math.abs(p.music - 0.2) > 0.06) bad(`moving a slider did not turn the sound on: ${JSON.stringify(p)}`);
+    // support and privacy
+    const mail = await page.evaluate(() => [decodeURIComponent(window.__shine.debugSupportUrl()), window.__shine.data.playerId]);
+    if (!mail[0].startsWith('mailto:') || !mail[0].includes(mail[1]) || !/\d+\.\d+\.\d+/.test(mail[0])) bad(`support letter: ${mail[0].slice(0, 200)}`);
+    await act('[data-action="privacy"]');
+    await sleep(200);
+    if (!(await page.$eval('#toasts', (e) => e.textContent)).includes('появится')) bad('«Конфиденциальность» did nothing');
+    // the language: the game reopens in it, on the same tab
+    for (const [lang, title] of [['en', 'Profile'], ['uk', 'Профіль'], ['ru', 'Профиль']]) {
+      await page.$eval(`[data-action="lang"][data-id="${lang}"]`, (e) => e.scrollIntoView({ block: 'center' }));
+      await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click(`[data-action="lang"][data-id="${lang}"]`)]);
+      await ready();
+      await sleep(300);
+      const st = await page.evaluate(() => [document.documentElement.lang, document.querySelector('#screen:not(.hidden) #screen-title')?.textContent, window.__shine.data.profile.name]);
+      if (st[0] !== lang || st[1] !== title || st[2] !== 'iАня Ко') bad(`after choosing ${lang}: ${JSON.stringify(st)}`);
+    }
+    // the debug menu
+    const test = await page.evaluate(() => window.__shine.debugInfo().debugMenu);
+    await page.$eval('.version-line', (e) => e.scrollIntoView({ block: 'center' }));
+    await sleep(150);
+    for (let i = 0; i < 5; i++) await page.click('.version-line');
+    await sleep(300);
+    const open = !!(await page.$('#modal:not(.hidden) .debug-menu'));
+    if (open !== test) bad(`5 taps on the version: debug menu ${open ? 'opened in a release build' : 'did not open in a test build'}`);
+    if (!open) await page.evaluate(() => void window.__shine.ui.debugMenu());
+    await page.waitForSelector('.debug-menu [data-modal="coins"]', { visible: true });
+    await look('debug', '.debug-menu .btn');
+    const c0 = await page.evaluate(() => window.__shine.state.economy.coins);
+    await page.click('.debug-menu [data-modal="coins"]');
+    await sleep(300);
+    const c1 = await page.evaluate(() => {
+      const g = window.__shine;
+      g.state.restored = 10;
+      g.state.helpers.bench = 1;
+      const d = new Date(), p = (n) => String(n).padStart(2, '0');
+      g.state.daily = { step: 1, last: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`, claims: 1 };
+      return g.state.economy.coins;
+    });
+    if (c1 - c0 < 10_000) bad(`debug «coins» gave ${c1 - c0}`);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('.debug-menu [data-modal="day"]')]);
+    await page.waitForSelector('#collect-btn', { visible: true, timeout: 60_000 * T });
+    const day = await page.evaluate(() => [window.__shine.debugInfo().timeShift, window.__shine.state.pendingOffline?.seconds]);
+    if (day[0] !== 86_400_000 || day[1] !== 7200) bad(`«+1 day»: clock shift ${day[0]}, offline ${day[1]} s (expected the 2 h cap)`);
+    await page.click('#collect-btn');
+    await page.waitForFunction(() => !document.querySelector('#btn-daily').classList.contains('hidden'), { timeout: 10_000 * T }).catch(() => bad('no daily reward after «+1 day»'));
+    await sleep(500);
+    await page.evaluate(() => void window.__shine.ui.debugMenu());
+    await page.waitForSelector('.debug-menu [data-modal="now"]', { visible: true });
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('.debug-menu [data-modal="now"]')]);
+    await ready();
+    if (await page.evaluate(() => window.__shine.debugInfo().timeShift)) bad('«Real time» left the clock moved');
+  } finally {
+    await page.evaluate(() => localStorage.removeItem('shine-shop/time-shift')).catch(() => {});
     await page.close();
   }
 }
@@ -2217,6 +2367,8 @@ async function checkCat(browser, vw, vh, tag, safe) {
       throw new Error(`the tip ${id} did not come`);
     });
     await sleep(350); // the list has scrolled, the bubble stands
+    // the ring is placed by the next frame, which may be late on a loaded machine; never placed → reported below
+    await page.waitForFunction(() => document.querySelector('#cat-ring').getBoundingClientRect().width > 20, { timeout: 5_000 * T, polling: 100 }).catch(() => {});
     seen.push(`cat:${id}`);
     const r = await page.evaluate((top, bottom) => {
       const box = document.querySelector('#cat-tip');
@@ -2788,14 +2940,16 @@ if (isMain) {
       step('375x667 screens done', true); await checkDaily(browser, 375, 667, '375x667', false);
       step('daily reward checked', true); await checkToday(browser, 375, 667, '375x667', false);
       step('item of the day checked', true); await checkCat(browser, 375, 667, '375x667', false);
-      step('item of the day checked', true);
+      step('cat checked', true); await checkProfile(browser, 375, 667, '375x667', false);
+      step('profile checked', true);
     }
     if (on('wide')) {
       reports.wide = await run(browser, 430, 932, '430x932', false, true);
       step('430x932 done', true); await checkDaily(browser, 430, 932, '430x932', true);
       step('daily reward checked'); await checkToday(browser, 430, 932, '430x932', true);
       step('item of the day checked'); await checkCat(browser, 430, 932, '430x932', true);
-      step('item of the day checked'); await checkNoWebgl();
+      step('cat checked'); await checkProfile(browser, 430, 932, '430x932', true);
+      step('profile checked'); await checkNoWebgl();
       step('no-webgl checked'); await checkV1Save(browser);
       step('v1 save checked'); await checkReducedMotion(browser);
       step('reduced motion checked', true);

@@ -5,6 +5,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  # Сайт на GitHub Pages — тестовая сборка: 5 тапов по версии в профиле открывают отладочное меню (src/version.ts).
+  # Для сборки в магазин (этап 11) не задавать.
+  VITE_DEBUG_MENU: '1'
+
 permissions:
   contents: read
   pages: write

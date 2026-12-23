@@ -1,6 +1,7 @@
 // SaveService: versioned save in key-value storage, stable playerId (UUID), exit time for offline income.
 // v1 → v2: coins moved to state.economy {coins, shine}; muted / tutorialDone moved to the player's profile
 // (name, language, sound and music volume, tips seen). Old saves are migrated on load without losing progress.
+import { AVATARS, isAvatar, sanitizeName, type AvatarId } from './player';
 import { normalizeDecor } from './decor';
 import { normalizeDaily } from './daily';
 import { normalizeDayItem, normalizeWeekly } from './today';
@@ -28,9 +29,11 @@ export const introTip = (id: string) => `intro:${id}`;
 export interface Profile {
   /** Shown in the profile; empty until the player names themselves. */
   name: string;
+  /** Portrait (8.1). */
+  avatar: AvatarId;
   /** Chosen language (ru / en / uk); null — follow the system. Validated by src/i18n when used. */
   lang: string | null;
-  /** Volumes 0..1 (music from stage 8). */
+  /** Volumes 0..1. */
   sound: number;
   music: number;
   /** The sound button in the header: off without losing the volume. */
@@ -40,7 +43,7 @@ export interface Profile {
 }
 
 export function defaultProfile(): Profile {
-  return { name: '', lang: null, sound: 1, music: 0.8, muted: false, tipsSeen: [] };
+  return { name: '', avatar: AVATARS[0], lang: null, sound: 1, music: 0.5, muted: false, tipsSeen: [] };
 }
 
 const vol = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : d);
@@ -50,10 +53,12 @@ export function normalizeProfile(p: Partial<Profile> | undefined): Profile {
   const d = defaultProfile();
   if (!p || typeof p !== 'object') return d;
   return {
-    name: typeof p.name === 'string' ? p.name.slice(0, 24) : d.name,
+    name: typeof p.name === 'string' ? sanitizeName(p.name) : d.name,
+    avatar: isAvatar(p.avatar) ? p.avatar : d.avatar,
     lang: typeof p.lang === 'string' && p.lang ? p.lang : null,
     sound: vol(p.sound, d.sound),
-    music: vol(p.music, d.music),
+    // a save from before the slider (no portrait yet): its music volume was never the player's choice
+    music: p.avatar === undefined ? d.music : vol(p.music, d.music),
     muted: typeof p.muted === 'boolean' ? p.muted : d.muted,
     tipsSeen: Array.isArray(p.tipsSeen) ? [...new Set(p.tipsSeen.filter((x): x is string => typeof x === 'string'))] : [],
   };
