@@ -1,4 +1,5 @@
 // Three.js stage: green workshop backdrop, bench, neutral-warm key light with a soft shadow, the item pivot, picking.
+import { reportGl } from '../monitoring';
 import * as THREE from 'three';
 import { StudioEnvironment } from './studioEnv';
 import { surfaceNormal, type PreparedItem } from './itemPrep';
@@ -89,12 +90,21 @@ export class Stage {
     this.renderer.shadowMap.enabled = !low;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
+    this.renderer.debug.onShaderError = (gl, program, vs, fs) => {
+      if (gl.isContextLost()) return; // every shader "fails" then
+      const log = { program: gl.getProgramInfoLog(program)?.trim() ?? '', vertex: gl.getShaderInfoLog(vs)?.trim() ?? '', fragment: gl.getShaderInfoLog(fs)?.trim() ?? '' };
+      console.error('shader error', log);
+      reportGl('shader', log);
+    };
     this.buildEnvironment();
     this.scene.environmentIntensity = ENV_INTENSITY;
     // GPU context loss (driver reset, tab in background on mobile): keep the page, wait for the browser to restore it
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault(); // allows webglcontextrestored (three.js does it too; kept explicit)
       this.contextLost = true;
+      const { memory, render } = this.renderer.info;
+      // phones take the context from hidden pages as a matter of course: the tag tells those apart
+      reportGl('context_lost', { ...memory, calls: render.calls, reason: (e as WebGLContextEvent).statusMessage, pixelRatio: this.renderer.getPixelRatio() }, { hidden: String(document.hidden) });
       this.onContextChange?.(true);
     });
     canvas.addEventListener('webglcontextrestored', () => {
@@ -151,6 +161,19 @@ export class Stage {
   }
 
   contextLost = false;
+
+  /** Did the GPU run out of memory since the last look? Asked once per item: the answer waits for the GPU. */
+  outOfMemory(): boolean {
+    const gl = this.renderer.getContext();
+    let out = false;
+    for (let i = 0; i < 8; i++) {
+      const code = gl.getError();
+      if (code === gl.NO_ERROR || code === gl.CONTEXT_LOST_WEBGL) break;
+      out ||= code === gl.OUT_OF_MEMORY;
+    }
+    return out;
+  }
+
   /** Called with true when the WebGL context is lost and false when it is restored. */
   onContextChange?: (lost: boolean) => void;
 

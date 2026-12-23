@@ -16,6 +16,7 @@ import { gameNow, moveTime, timeShift } from './gameTime';
 import { Ui, type DebugAction, type GameCard, type TabId, type UiActions } from '../ui/ui';
 import { fmtDec, fmtDuration, fmtNum, getLocale, hasKey, t, tk } from '../i18n';
 import { playerProperties, type Telemetry } from '../analytics';
+import { describeDevice, describePlayer, reportCrumb, reportGl } from '../monitoring';
 import { showWebglScreen } from '../ui/fatal';
 import { BRUSH_SCALE, DAB } from './brush';
 import { Cleaner } from './cleaner';
@@ -151,7 +152,11 @@ export class Game {
     this.state = data.state;
     if (this.tipsOff) this.state.freeTool = this.state.freeOrder = false;
     this.log = new EventLog(data.events, gameNow);
-    this.log.onLog = (e) => this.telemetry.event(e, playerProperties(this.state, getLocale(), `${APP_VERSION} (${APP_BUILD})`));
+    describePlayer(data.playerId, () => ({ item: this.state.current?.itemId ?? '', tool: this.state.tool, tab: this.ui?.tab ?? '', language: getLocale() }));
+    this.log.onLog = (e) => {
+      reportCrumb(e);
+      this.telemetry.event(e, playerProperties(this.state, getLocale(), `${APP_VERSION} (${APP_BUILD})`));
+    };
     this.sessions = new SessionTracker(() => this.state.session, (v) => (this.state.session = v));
     this.logSessions(this.sessions.start(gameNow()), isNew);
 
@@ -160,6 +165,7 @@ export class Game {
     this.stage = new Stage(gl);
     this.stage.onContextChange = (lost) => this.onContextChange(lost);
     this.factory.setRenderer(this.stage.renderer);
+    void describeDevice(this.stage.renderer.getContext());
     this.fx = new Fx(fxc);
     this.ui = new Ui(this.root, this.uiActions(), () => this.state);
     void this.thumbs.init().then(() => this.ui.rerenderCollection());
@@ -547,6 +553,7 @@ export class Game {
     this.ui.setProgress(0);
     this.ui.setLoading(false);
     this.beforeShot = this.stage.snapshot(FINISH_SHOT);
+    if (this.stage.outOfMemory()) reportGl('out_of_memory', { ...this.stage.renderer.info.memory });
     this.beforeAngles = { yaw: this.stage.yaw, pitch: this.stage.pitch };
     this.syncCaches();
     resetQuality(this.quality);
@@ -2220,7 +2227,11 @@ export class Game {
       this.input.cancel();
       this.sound.stopScrub();
       // the browser usually restores within a moment; if not, explain instead of a frozen picture
-      this.glTimer = window.setTimeout(() => this.stage.contextLost && showWebglScreen(this.root), 5000);
+      this.glTimer = window.setTimeout(() => {
+        if (!this.stage.contextLost) return;
+        reportGl('context_not_restored', {}, { hidden: String(document.hidden) });
+        showWebglScreen(this.root);
+      }, 5000);
     } else this.cleaner.reupload();
   }
   private glTimer = 0;

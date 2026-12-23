@@ -2250,6 +2250,116 @@ async function checkTelemetry(browser, vw, vh, tag, safe) {
   }
 }
 
+/**
+ * 9.2: error reports — without a DSN nothing is loaded; with one an uncaught error comes with the release, the
+ * environment, the player's id and nothing else about them, tags, breadcrumbs from the event log and the GPU; a lost
+ * WebGL context and a broken shader are reported once each.
+ */
+async function checkSentry(browser) {
+  const bad = (m) => failures.push(`[sentry] ${m}`);
+  const HOST = 'o1.ingest.sentry.test';
+  const open = async (dsn) => {
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000 * T);
+    // the failures made here on purpose are not failures of the game
+    page.on('console', (m) => m.type() === 'error' && !/shader error|CONTEXT_LOST|Context Lost/i.test(m.text()) && errors.push(`[sentry] ${m.text()}`));
+    page.on('pageerror', (e) => !/e2e boom/.test(e.message) && errors.push(`[sentry] ${e.message}`));
+    await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (Linux; Android 11; E2E Phone) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36' });
+    if (dsn) await page.evaluateOnNewDocument((d) => (window.__shineSentry = d), dsn);
+    const reports = [], files = [];
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      const url = new URL(r.url());
+      if (/sentry/i.test(url.pathname) && url.hostname !== HOST) files.push(url.pathname);
+      if (url.hostname !== HOST) return void r.continue();
+      const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+      if (r.method() === 'OPTIONS') return void r.respond({ status: 204, headers });
+      for (const line of (r.postData() ?? '').split('\n')) {
+        try {
+          const o = JSON.parse(line);
+          if (o.event_id && o.platform) reports.push(o);
+          else if (o.type && o.type !== 'event') bad(`something but an error is sent: ${o.type}`);
+        } catch {
+          /* not a line of JSON */
+        }
+      }
+      void r.respond({ status: 200, headers, contentType: 'application/json', body: '{}' });
+    });
+    await page.goto(URL_, { waitUntil: 'load', timeout: 60_000 * T });
+    await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+    return { context, page, reports, files };
+  };
+  const until = async (f, ms = 15_000 * T) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) {
+      const v = f();
+      if (v) return v;
+    }
+    return null;
+  };
+
+  const off = await open('');
+  await sleep(500);
+  if (off.files.length) bad(`without a DSN the SDK is loaded: ${off.files.join(', ')}`);
+  await off.context.close();
+
+  const { context, page, reports } = await open(`https://e2e@${HOST}/1`);
+  try {
+    const id = await page.evaluate(() => {
+      const g = window.__shine;
+      g.data.profile.name = 'Secret Name';
+      setTimeout(() => {
+        throw new Error('e2e boom for player@example.com at https://x.supabase.co/rest?user_id=eq.77');
+      });
+      return g.data.playerId;
+    });
+    const boom = await until(() => reports.find((r) => r.exception?.values?.some((v) => /e2e boom/.test(v.value))));
+    if (!boom) bad('an uncaught error is not reported');
+    else {
+      if (!/^shine-shop@\d+\.\d+\.\d+/.test(boom.release)) bad(`release: ${boom.release}`);
+      if (!['web', 'development'].includes(boom.environment)) bad(`environment: ${boom.environment}`);
+      if (JSON.stringify(boom.user) !== JSON.stringify({ id })) bad(`user: ${JSON.stringify(boom.user)}, expected only the id`);
+      for (const k of ['item', 'tool', 'tab', 'language', 'gpu']) if (!boom.tags?.[k]) bad(`no tag ${k}: ${JSON.stringify(boom.tags)}`);
+      const crumbs = [boom.breadcrumbs ?? []].flat().flatMap((c) => (Array.isArray(c.values) ? c.values : c));
+      if (!crumbs.some((c) => c.message === 'item_start') || crumbs.some((c) => c.category !== 'game')) bad(`breadcrumbs: ${JSON.stringify(crumbs).slice(0, 300)}`);
+      if (/[?#]/.test(boom.request?.url ?? '')) bad(`the address keeps its query: ${boom.request.url}`);
+      if (!boom.contexts?.graphics?.gpu) bad(`no graphics context: ${JSON.stringify(boom.contexts)}`);
+      const all = JSON.stringify(boom);
+      for (const s of ['player@example.com', 'eq.77', 'Secret Name']) if (all.includes(s)) bad(`the report contains «${s}»`);
+    }
+    await page.evaluate(() => {
+      const { renderer } = window.__shine.stage;
+      const gl = renderer.getContext();
+      const make = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        return s;
+      };
+      const vs = make(gl.VERTEX_SHADER, 'void main() { gl_Position = vec4(0.0); }'), fs = make(gl.FRAGMENT_SHADER, 'void main() { broken; }');
+      const p = gl.createProgram();
+      gl.attachShader(p, vs);
+      gl.attachShader(p, fs);
+      gl.linkProgram(p);
+      for (let i = 0; i < 3; i++) renderer.debug.onShaderError(gl, p, vs, fs);
+    });
+    if (!(await until(() => reports.find((r) => r.tags?.gl === 'shader')))) bad('a broken shader is not reported');
+    await page.evaluate(async () => {
+      const ext = window.__shine.stage.renderer.getContext().getExtension('WEBGL_lose_context');
+      ext.loseContext();
+      await new Promise((r) => setTimeout(r, 300));
+      ext.restoreContext();
+    });
+    const lost = await until(() => reports.find((r) => r.tags?.gl === 'context_lost'));
+    if (!lost) bad('a lost WebGL context is not reported');
+    else if (lost.tags.hidden === undefined) bad('the lost context does not say if the page was hidden');
+    await sleep(500);
+    for (const k of ['shader', 'context_lost']) if (reports.filter((r) => r.tags?.gl === k).length > 1) bad(`${k} is reported more than once`);
+  } finally {
+    await context.close();
+  }
+}
+
 /** A stand-in for the player's Supabase project: Auth with a code from a letter and the `saves` table, in memory. */
 class FakeCloud {
   constructor() {
@@ -3359,7 +3469,8 @@ if (isMain) {
       step('profile checked', true); await checkCloud(browser, 375, 667, '375x667', false);
       step('account checked', true); await checkMusic(browser, 375, 667, '375x667');
       step('music checked', true); await checkTelemetry(browser, 375, 667, '375x667', false);
-      step('statistics checked', true);
+      step('statistics checked', true); await checkSentry(browser);
+      step('error reports checked', true);
     }
     if (on('wide')) {
       reports.wide = await run(browser, 430, 932, '430x932', false, true);

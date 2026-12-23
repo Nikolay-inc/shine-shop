@@ -699,6 +699,13 @@ e2e: экранные координаты и радиус предмета, ф�
     Слияние облака: ответ этого устройства, чужое «нет» — если здесь не спрашивали.
   - Тесты — `tests/analytics.test.ts`, `tests/remote.test.ts`; e2e — `checkTelemetry` (`FakeGoogle`, конфиг `window.__shineFirebase`,
     часовой пояс Берлин / Киев).
+- Отчёты об ошибках (9.2), Sentry, подключение — `docs/ANALYTICS.md`. Без `VITE_SENTRY_DSN` SDK не скачивается. `src/monitoring/`:
+  `rules.ts` — чистые правила (DSN, окружение, `beforeSend`: из личного только id, `isMemoryError`), `index.ts` — что вызывает
+  игра (`reportError`, `reportGl`, `reportModel`, `reportCrumb`; до загрузки SDK ошибки ждут в очереди, одна и та же —
+  один раз за визит), `sentry.ts` — SDK, отдельный файл сборки; автоматические крошки, сессии и трейсы выключены.
+  `startMonitoring()` — первая строка `main.ts`. Ошибки WebGL: контекст и `renderer.debug.onShaderError` — `stage.ts`,
+  `Stage.outOfMemory()` — раз на предмет, модели — `items.ts`. Согласие на статистику на отчёты не влияет.
+  Тесты — `tests/monitoring.test.ts`, e2e — `checkSentry` (DSN через `window.__shineSentry`, запросы перехвачены).
 - `scripts/perf.mjs` — замер кадров и сборок мусора за 30 с чистки (A/B до и после изменений); `--size=430x932` — другой экран.
 - `scripts/sim.ts` — симуляция темпа (4.3: 2 часа; `simulate(seed, duration)` отдаёт покупки, карточки `{t, id, n}`
   и срез каждые 10 минут; `cardGaps` — самая долгая пауза между карточками в первый час, цель ≤ 240 с на 90 % сидов).

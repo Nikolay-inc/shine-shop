@@ -5,6 +5,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import type { ItemDef } from '../core';
 import { buildProcedural } from './procedural';
 import { instantiate, prepareTemplate, type ItemTemplate, type PreparedItem } from './itemPrep';
+import { isConnectionError, isMemoryError, reportModel } from '../monitoring';
 
 interface Manifest {
   models: Record<string, { file: string; polyhaven?: string; url?: string }>;
@@ -54,6 +55,8 @@ export class ItemFactory {
         .then((g) => g.scene)
         .catch((e) => {
           console.warn(`model ${key} failed, using procedural for now`, e);
+          const memory = isMemoryError(e);
+          if (memory || !isConnectionError(e)) reportModel(key, e, memory);
           this.cache.delete(key); // retry next time instead of sticking to the fallback
           return null;
         });
