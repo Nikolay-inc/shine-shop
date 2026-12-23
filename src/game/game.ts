@@ -3,15 +3,17 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  sanitizeName, nameAllowed, goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  sanitizeName, nameAllowed, defaultProfile, goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
 import { Sound } from '../audio/sound';
 import { supportUrl } from '../feedback';
 import { APP_BUILD, APP_VERSION, DEBUG_MENU } from '../version';
+import { Account, appSignIn, type AppProvider } from '../cloud/account';
+import type { SyncHost } from '../cloud/sync';
 import { gameNow, moveTime, timeShift } from './gameTime';
-import { Ui, type DebugAction, type TabId, type UiActions } from '../ui/ui';
+import { Ui, type DebugAction, type GameCard, type TabId, type UiActions } from '../ui/ui';
 import { fmtDec, fmtDuration, fmtNum, hasKey, t, tk } from '../i18n';
 import { showWebglScreen } from '../ui/fatal';
 import { BRUSH_SCALE, DAB } from './brush';
@@ -44,6 +46,10 @@ export function safeStorage(): Storage | null {
 
 /** Tab to open after the game reloads itself (another language). */
 const REOPEN_KEY = 'shine-shop/reopen';
+/** The reload was for a save from the cloud: say so once the game is open. */
+const CLOUD_NOTE_KEY = 'shine-shop/cloud-note';
+/** Playing this long without any event is still worth a cloud save when the game is put away. */
+const CLOUD_PLAY_S = 30;
 const RARITY_ORDER = ['common', 'rare', 'epic'];
 /** Cleaning streak (Р.4): a new word every STREAK_STEP s of cleaning; a pause of STREAK_GAP s ends it; up to ×3. */
 /** Size of the before/after pictures: the window shows them ~300 px wide on phones with 2× screens. */
@@ -218,19 +224,77 @@ export class Game {
     if (new URLSearchParams(location.search).get('debug') === 'uv') void this.showUvReport();
     this.reopenTab();
     this.save(); // the pending reward is saved before the window shows: a reload cannot lose or double it
+    this.account.onChange = () => this.ui.refreshAccount();
+    void this.account.resume().catch(() => undefined); // no network for the client itself: a guest until the next start
     await this.offerOffline();
     await this.offerDaily();
   }
 
   private reopenTab() {
-    let tab: string | null = null;
+    let tab: string | null = null, note: string | null = null;
     try {
+      note = sessionStorage.getItem(CLOUD_NOTE_KEY);
+      sessionStorage.removeItem(CLOUD_NOTE_KEY);
       tab = sessionStorage.getItem(REOPEN_KEY);
       sessionStorage.removeItem(REOPEN_KEY);
     } catch {
       /* storage blocked */
     }
     if (tab === 'profile') this.ui.setTab(tab);
+    if (note) this.ui.toast(t('account.updated'));
+  }
+
+  // ---------- account and cloud saves (8.2) ----------
+
+  private readonly syncHost: SyncHost = {
+    snapshot: () => {
+      this.data.state = this.state;
+      this.data.events = this.log.events;
+      this.data.lastSeen = gameNow();
+      return this.data;
+    },
+    // the workshop or the profile, no window or sheet, the item not started: nothing of the player's is interrupted
+    calm: () =>
+      new Promise((resolve) => {
+        const look = () => {
+          const free = !this.ui.modalOpen && !this.sheetOpen && !this.touring && (this.tab === 'profile' || (this.tab === 'workshop' && this.phase === 'clean' && this.cleaner.progress < 0.05));
+          if (free) resolve();
+          else setTimeout(look, 250);
+        };
+        look();
+      }),
+    choose: async (local, cloud) => {
+      const card = (d: SaveData): GameCard => ({ avatar: d.profile.avatar, name: d.profile.name, restored: d.state.restored, cards: Object.keys(d.state.album).length, coins: d.state.economy.coins });
+      for (;;) {
+        const r = await this.ui.askGame(card(local), card(cloud));
+        if (r) return r;
+        await this.syncHost.calm(); // another window came over it: ask again after it
+      }
+    },
+    replace: (data) => {
+      this.resetting = true; // the unload must not write the old game over the new one
+      this.saves.replace(data);
+      try {
+        sessionStorage.setItem(CLOUD_NOTE_KEY, '1');
+      } catch {
+        /* no storage: just no note */
+      }
+      setTimeout(() => this.reopen(this.tab === 'profile' ? 'profile' : 'workshop'));
+    },
+  };
+  private account = new Account(this.syncHost, safeStorage());
+  private cloudPlayed = 0;
+
+  private async signOut() {
+    if (!(await this.account.signOut())) {
+      this.ui.toast(t(this.account.status === 'newer' ? 'account.status_newer' : 'account.out_offline'));
+      return;
+    }
+    // the account's game stays in the cloud; here a new one starts, with the device's settings
+    const { lang, sound, music, muted, tipsSeen } = this.data.profile;
+    this.resetting = true;
+    this.saves.reset({ ...defaultProfile(), lang, sound, music, muted, tipsSeen });
+    void this.thumbs.clear().finally(() => this.reopen('profile'));
   }
 
   // ---------- the cat's introductions (7.3) ----------
@@ -1908,16 +1972,18 @@ export class Game {
         if (!nameAllowed(name)) return;
         this.data.profile.name = name;
         this.save();
+        this.account.mark();
       },
       setAvatar: (id) => {
         this.data.profile.avatar = id;
         this.sound.click();
         this.save();
+        this.account.mark();
       },
       setLang: (lang) => {
         this.data.profile.lang = lang;
         this.save();
-        this.reopen('profile');
+        this.reopen('profile', true);
       },
       setVolume: (kind, v, done) => {
         const p = this.data.profile;
@@ -1932,12 +1998,18 @@ export class Game {
         this.save();
       },
       support: () => (location.href = this.debugSupportUrl()),
+      account: () => (this.account.available ? { email: this.account.user?.email ?? null, status: this.account.status, providers: Object.keys(appSignIn) as AppProvider[] } : null),
+      sendCode: (email) => this.account.sendCode(email),
+      verifyCode: (email, code) => this.account.verify(email, code),
+      signInWith: (provider) => this.account.signInWith(provider),
+      signOut: () => void this.signOut(),
       debugAction: (id) => this.debugAction(id),
       statsData: () => this.statsData(),
       isMuted: () => this.data.profile.muted,
       statsText: () => this.statsText(),
       resetProgress: () => {
         this.resetting = true;
+        this.account.mark(); // the account starts over too: the new game goes up, not the old one down
         this.saves.reset(this.data.profile);
         void this.thumbs.clear().finally(() => location.reload());
       },
@@ -1994,15 +2066,15 @@ export class Game {
   /** The support letter's address (e2e reads it: a headless browser has no mail app). */
   debugSupportUrl = () => supportUrl({ version: APP_VERSION, build: APP_BUILD, playerId: this.data.playerId });
 
-  /** Loads the game anew (another language, moved clock) and opens the same tab; ?lang= must not override the choice. */
-  private reopen(tab: TabId) {
+  /** Loads the game anew (another language, moved clock, a save from the cloud) and opens the same tab. */
+  private reopen(tab: TabId, newLang = false) {
     try {
       sessionStorage.setItem(REOPEN_KEY, tab);
     } catch {
       /* no storage: the game opens in the workshop */
     }
     const url = new URL(location.href);
-    url.searchParams.delete('lang');
+    if (newLang) url.searchParams.delete('lang'); // it must not override the choice
     if (url.href === location.href) location.reload();
     else location.replace(url.href);
   }
@@ -2133,6 +2205,7 @@ export class Game {
 
   private logEvent(type: EventType, data?: GameEvent['data']) {
     this.log.log(type, data);
+    if (type !== 'item_start') this.account.mark();
   }
 
   /** The first-item hand hint was already shown to this player (profile.tipsSeen). */
@@ -2169,6 +2242,7 @@ export class Game {
       if (tickOrders(this.state, c.helperSeconds).length) this.ui.renderStore();
     }
     if (c.playSeconds > 0) {
+      this.cloudPlayed += c.playSeconds;
       this.state.stats.playSeconds += c.playSeconds;
       const cur = this.state.current;
       if (cur && isCleaningActive(this.phase, this.sheetOpen || this.away, this.ui.modalOpen, document.hidden)) {
@@ -2205,6 +2279,12 @@ export class Game {
     this.ui.refreshLight(); // coins, income, goals, marks — not a full HUD rebuild
   }
 
+  private cloudHide() {
+    if (this.cloudPlayed > CLOUD_PLAY_S) this.account.mark();
+    this.cloudPlayed = 0;
+    this.account.hide();
+  }
+
   private onHide() {
     if (this.resetting || this.clock.hidden) return;
     this.credit(this.clock.hide(performance.now()));
@@ -2212,6 +2292,7 @@ export class Game {
     this.input.cancel();
     this.sound.hide();
     this.save();
+    this.cloudHide();
   }
 
   private onShow() {
@@ -2231,6 +2312,7 @@ export class Game {
     this.input.cancel();
     this.sound.hide();
     this.save();
+    this.cloudHide();
   }
 
   private frame = (now: number) => {

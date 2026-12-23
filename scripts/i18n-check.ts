@@ -557,6 +557,38 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     (window as any).__shine.data.profile.name = '';
     document.querySelector('#screen-body')!.scrollTop = 0;
   });
+  // account (8.2): the card in every state, sign-in with the app's buttons, the code, the choice between two games
+  const account = (email: string | null, status: string) =>
+    page.evaluate((email, status) => {
+      const ui = (window as any).__shine.ui;
+      ui.a.account = () => ({ email, status, providers: ['apple', 'google'] });
+      ui.renderScreen(true);
+      document.querySelector('.account-card')!.scrollIntoView({ block: 'center' });
+    }, email, status);
+  for (const st of ['guest', 'synced', 'syncing', 'waiting', 'offline', 'newer']) {
+    await account(st === 'guest' ? null : 'maksymiliana.shchur@example.com', st);
+    await sleep(100);
+    out.push(...(await audit(page, `${lang} account ${st}`)));
+  }
+  for (const [name, code] of [['email', false], ['code', true]] as const) {
+    await page.evaluate((code) => {
+      const ui = (window as any).__shine.ui;
+      ui.codeEmail = 'maksymiliana.shchur@example.com';
+      ui.codeSentAt = Date.now();
+      void (code ? ui.askCode() : ui.askEmail());
+    }, code);
+    await page.waitForSelector('#auth-input', { visible: true });
+    await page.$eval('#auth-input', (e) => ((e as HTMLInputElement).value = '1'));
+    await page.click('#auth-ok');
+    await sleep(300);
+    out.push(...(await audit(page, `${lang} account ${name}`)));
+    await page.keyboard.press('Escape');
+  }
+  await page.evaluate(() => void (window as any).__shine.ui.askGame({ avatar: 'owl', name: 'Максимиліана Щу', restored: 1234, cards: 58, coins: 148_300_000 }, { avatar: 'fox', name: '', restored: 1, cards: 1, coins: 9999 }));
+  await page.waitForSelector('.game-pick', { visible: true });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} account choose`)));
+  await page.click('.game-pick');
   // reset confirmation (from the profile)
   await page.click('[data-action="reset"]');
   await sleep(400);

@@ -162,6 +162,24 @@ function normalize(state: GameState): GameState {
   return out;
 }
 
+/** A save of any known version in today's format, every field checked; null — not a save, or one from a newer build. */
+export function upgradeSave(raw: Partial<SaveData>, now: number): SaveData | null {
+  if (!raw || typeof raw !== 'object' || !raw.state || typeof raw.version !== 'number') return null;
+  if (raw.version > SAVE_VERSION) return null;
+  let d = raw;
+  if (d.version! < 2) d = migrateV1(d as Record<string, unknown>) as Partial<SaveData>;
+  // next format: if (d.version < 3) d = migrateV2(d);
+  return {
+    version: SAVE_VERSION,
+    playerId: typeof d.playerId === 'string' && d.playerId ? d.playerId : uuid(),
+    lastSeen: typeof d.lastSeen === 'number' ? d.lastSeen : now,
+    createdAt: typeof d.createdAt === 'number' ? d.createdAt : now,
+    profile: normalizeProfile(d.profile),
+    state: normalize(d.state as GameState),
+    events: Array.isArray(d.events) ? d.events : [],
+  };
+}
+
 export class SaveService {
   constructor(private kv: KV | null, private now: () => number = Date.now, private key = SAVE_KEY) {}
 
@@ -171,7 +189,7 @@ export class SaveService {
     if (raw) {
       try {
         const d = JSON.parse(raw) as Partial<SaveData>;
-        const migrated = this.migrate(d);
+        const migrated = upgradeSave(d, this.now());
         if (migrated) return { data: migrated, isNew: false };
       } catch {
         /* corrupted save → start over */
@@ -184,23 +202,6 @@ export class SaveService {
     };
   }
 
-  private migrate(raw: Partial<SaveData>): SaveData | null {
-    if (!raw || typeof raw !== 'object' || !raw.state || typeof raw.version !== 'number') return null;
-    if (raw.version > SAVE_VERSION) return null; // save from a newer build
-    let d = raw as Partial<SaveData>;
-    if (d.version! < 2) d = migrateV1(d as Record<string, unknown>) as Partial<SaveData>;
-    // next format: if (d.version < 3) d = migrateV2(d);
-    return {
-      version: SAVE_VERSION,
-      playerId: typeof d.playerId === 'string' && d.playerId ? d.playerId : uuid(),
-      lastSeen: typeof d.lastSeen === 'number' ? d.lastSeen : this.now(),
-      createdAt: typeof d.createdAt === 'number' ? d.createdAt : this.now(),
-      profile: normalizeProfile(d.profile),
-      state: normalize(d.state as GameState),
-      events: Array.isArray(d.events) ? d.events : [],
-    };
-  }
-
   /** Writes the save and stamps lastSeen = now. */
   save(data: SaveData): void {
     data.lastSeen = this.now();
@@ -209,6 +210,15 @@ export class SaveService {
       this.kv?.setItem(this.key, JSON.stringify(data));
     } catch {
       /* storage full or blocked — keep playing */
+    }
+  }
+
+  /** Writes a save as it is (from the cloud): its own lastSeen stays, the next start counts the absence from it. */
+  replace(data: SaveData): void {
+    try {
+      this.kv?.setItem(this.key, JSON.stringify(data));
+    } catch {
+      /* storage full or blocked */
     }
   }
 

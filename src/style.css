@@ -3100,6 +3100,99 @@ button {
   min-width: 0;
   padding: 0 4px;
 }
+/* account (8.2) */
+.account-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 0;
+  padding: 12px 14px;
+}
+.acc-ico {
+  flex: none;
+  width: 28px;
+  color: var(--mint);
+}
+.acc-ico svg {
+  display: block;
+  width: 100%;
+}
+.acc-main {
+  flex: 1;
+  min-width: 0;
+}
+.acc-main b {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.acc-main small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+}
+.account-card .btn {
+  flex: none;
+  margin: 0;
+}
+/* the address gets the whole width, «Выйти» goes under it */
+.account-card.in {
+  flex-wrap: wrap;
+}
+.account-card.in .acc-main {
+  flex-basis: calc(100% - 40px);
+}
+.account-card.in .btn {
+  width: 100%;
+}
+.auth-win .btn {
+  width: 100%;
+  margin: 0;
+}
+.auth-win .modal-text {
+  overflow-wrap: anywhere;
+}
+.game-picks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+.game-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 12px 8px;
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+.game-pick:active {
+  transform: translateY(3px);
+}
+.game-pick > svg {
+  width: 64px;
+  height: 64px;
+}
+.game-pick b {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.gp-where,
+.game-pick small {
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+}
+.gp-where {
+  font-weight: 700;
+}
+.gp-coins {
+  color: var(--brass-light);
+  font-weight: 800;
+}
 .profile-links {
   display: flex;
   flex-direction: column;

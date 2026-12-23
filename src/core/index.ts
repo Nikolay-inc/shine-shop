@@ -16,3 +16,4 @@ export * from './daily';
 export * from './today';
 export * from './tips';
 export * from './player';
+export * from './cloudSave';

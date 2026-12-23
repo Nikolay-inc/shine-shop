@@ -3,3 +3,6 @@ dist
 .cache
 *.log
 .DS_Store
+# ключи Supabase и прочее окружение (supabase/README.md)
+.env
+.env.*

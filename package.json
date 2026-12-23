@@ -19,6 +19,7 @@
     "sprites": "node scripts/sprites.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "2.118.0",
     "three": "^0.170.0",
     "three-mesh-bvh": "^0.8.3"
   },

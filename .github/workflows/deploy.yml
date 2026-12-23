@@ -32,7 +32,11 @@ jobs:
       # Перед деплоем: тесты экономики и проверка темпа (sim). Упадёт что-то — деплоя не будет.
       - run: npm test
       - run: npm run verify
+      # Аккаунт и облако (8.2): переменные репозитория, см. supabase/README.md. Не заданы — игра без аккаунта.
       - run: npm run build -- --base=/${{ github.event.repository.name }}/
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
       - name: Check bundle weight (start load < 15 MB, dist < 40 MB)
         run: npx tsx scripts/weight.ts dist
       - uses: actions/configure-pages@v6

@@ -34,6 +34,7 @@ export const ICONS = {
   /** Profile (8.1): rename, support letter, privacy. */
   pencil: svg('<path d="M9 39l2.5-10L31 9.5a4 4 0 015.7 0l1.8 1.8a4 4 0 010 5.7L19 36.5z" fill="currentColor"/>'),
   mail: svg('<rect x="5" y="10" width="38" height="28" rx="4" fill="currentColor"/><path d="M9 15l15 12 15-12" fill="none" style="stroke:var(--cut)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>'),
+  cloud: svg('<path d="M7 19a5 5 0 0 1-.6-9.96A6.5 6.5 0 0 1 18.9 10.6 4.3 4.3 0 0 1 18 19z" fill="currentColor"/>', '0 0 24 24'),
   shield: svg('<path d="M24 4l16 6v12c0 11-7 18-16 22C15 40 8 33 8 22V10z" fill="currentColor"/><path d="M16 24l6 6 11-12" fill="none" style="stroke:var(--cut)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>'),
   hand: svg(
     '<path d="M26 58c-6 0-10-3-13-8l-8-13c-1.5-2.5 1-5 3.5-4l6 4V12a4 4 0 018 0v16-4a4 4 0 018 0v4-2a4 4 0 018 0v3a4 4 0 018 0v13c0 10-7 18-17 18z" fill="#fff8e6" stroke="#0b2a20" stroke-width="3" stroke-linejoin="round"/>',

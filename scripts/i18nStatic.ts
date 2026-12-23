@@ -70,6 +70,9 @@ export function dataKeys(): string[] {
     // profile (8.1): portraits (read aloud) and languages
     ...AVATARS.map((id) => `avatar.${id}`),
     ...LANGS.map((l) => `lang.${l}`),
+    // account (8.2): sync states and why a sign-in failed
+    ...['synced', 'syncing', 'waiting', 'offline', 'newer'].map((x) => `account.status_${x}`),
+    ...['email', 'code', 'rate', 'network', 'other'].map((x) => `account.err_${x}`),
     ...WEEKLY_THEMES.flatMap((w) => [`weekly.${w.id}`, `decor.${w.decor}`]),
     ...DECOR_KINDS.flatMap((k) => DECOR_VARIANTS[k].map((v) => `decor.${v}`)),
   ];

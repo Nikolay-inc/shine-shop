@@ -21,9 +21,28 @@ import { CustomerBubble, DecorSlot, DecorTile, OrderCard, OrderWait, REP_ICON, R
 import { LANGS, fmtDec, fmtDuration, fmtShort, getLocale, t, tk, type Lang } from '../i18n';
 import { reducedMotion } from './motion';
 import { PRIVACY_URL } from '../feedback';
+import { cleanCode, emailLooksRight, normalizeEmail, type AppProvider, type AuthProblem } from '../cloud/account';
+import type { SyncStatus } from '../cloud/sync';
 
 /** A filled star (restore stars, Р.7). */
 const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z" fill="currentColor"/></svg>';
+
+export interface AccountInfo {
+  /** null — a guest. */
+  email: string | null;
+  status: SyncStatus;
+  /** Sign-in of the store app; empty in the browser. */
+  providers: AppProvider[];
+}
+
+/** A game in the «which one goes on» window (8.2). */
+export interface GameCard {
+  avatar: AvatarId;
+  name: string;
+  restored: number;
+  cards: number;
+  coins: number;
+}
 
 export interface UiActions {
   /** The gift in the header: the daily reward (7.1). */
@@ -43,6 +62,13 @@ export interface UiActions {
   /** `done` — the finger is off the slider: save it. */
   setVolume(kind: 'sound' | 'music', v: number, done: boolean): void;
   support(): void;
+  /** Account and cloud saves (8.2); null — this build has no cloud. */
+  account(): AccountInfo | null;
+  /** null — the letter is on its way. */
+  sendCode(email: string): Promise<AuthProblem | null>;
+  verifyCode(email: string, code: string): Promise<AuthProblem | null>;
+  signInWith(provider: AppProvider): Promise<AuthProblem | 'closed' | null>;
+  signOut(): void;
   /** Debug menu (dev and test builds). */
   debugAction(id: DebugAction): void;
   /** The player tapped the place a tip pointed at (Р.4: the goal opens the shop, the bubble the helpers). */
@@ -1668,6 +1694,7 @@ export class Ui {
         <button class="avatar-btn" data-action="avatar" aria-label="${t('profile.avatar_title')}">${avatarSvg(p.avatar)}<span class="edit-dot">${ICONS.pencil}</span></button>
         <button class="name-btn" data-action="name" aria-label="${t('profile.name_change')}"><b>${esc(p.name) || t('profile.default_name')}</b><span class="edit-ico">${ICONS.pencil}</span></button>
       </div>
+      ${this.accountHtml()}
       <h3>${t('profile.volume')}</h3><div class="card volumes">${vol('sound')}${vol('music')}</div>
       <h3>${t('profile.language')}</h3><div class="pill-tabs langs" role="radiogroup" aria-label="${t('profile.language')}">${langs}</div>
       <div class="profile-links">
@@ -1676,6 +1703,161 @@ export class Ui {
       </div>
       <h3>${t('sheet.stats')}</h3>${this.statsHtml()}
       <button class="version-line" data-action="version">${t(APP_BUILD ? 'profile.version_build' : 'profile.version', { version: APP_VERSION, build: String(APP_BUILD) })}</button>`;
+  }
+
+  /** Guest: why sign in; signed in: the address and where the save is. Nothing in a build without a cloud. */
+  private accountHtml(): string {
+    const a = this.a.account();
+    if (!a) return '';
+    const signedIn = a.email !== null;
+    return `<div class="card account-card${signedIn ? ' in' : ''}" data-status="${signedIn ? a.status : 'guest'}">
+        <span class="acc-ico">${ICONS.cloud}</span>
+        <div class="acc-main"><b>${signedIn ? esc(a.email!) : t('account.title')}</b><small>${signedIn ? tk(`account.status_${a.status}`) : t('account.text')}</small></div>
+        <button class="btn${signedIn ? '' : ' mint'}" data-action="${signedIn ? 'sign-out' : 'sign-in'}">${t(signedIn ? 'account.sign_out' : 'account.sign_in')}</button>
+      </div>`;
+  }
+
+  /** The sync state changed: the card in place (a slider under the finger must not be replaced). */
+  refreshAccount() {
+    const card = this.root.querySelector('#screen-body .account-card');
+    if (card) card.outerHTML = this.accountHtml();
+  }
+
+  private codeSentAt = 0;
+  private codeEmail = '';
+
+  /** Sign-in: the address, then the code from the letter. The window stays open until it works or is closed. */
+  async signIn(): Promise<void> {
+    // a letter sent less than 10 minutes ago: straight to its code (the player went to the mail app and came back)
+    let step: string | null = this.codeEmail && Date.now() - this.codeSentAt < 600_000 ? 'code' : 'email';
+    while (step === 'email' || step === 'code') step = step === 'email' ? await this.askEmail() : await this.askCode();
+    if (step === 'done') this.codeEmail = '';
+  }
+
+  /** One field, one button, the reason under the field; `send` keeps the window until it returns null. */
+  private authStep(o: { title: string; text: string; field: string; value: string; label: string; ok: string; next: string; extra?: string; check: (v: string) => AuthProblem | null; send: (v: string) => Promise<AuthProblem | null>; after?: (card: HTMLElement, fail: (p: AuthProblem | null) => void) => void }): Promise<string | null> {
+    return this.modal.open({
+      cls: 'name-win auth-win',
+      title: o.title,
+      text: o.text,
+      body: `<input id="auth-input" class="text-input" ${o.field} aria-label="${o.label}" placeholder="${o.label}" value="${esc(o.value)}"><p class="input-error" id="auth-error" role="alert"></p>
+        <button class="btn primary big" id="auth-ok">${o.ok}</button>${o.extra ?? ''}`,
+      buttons: [],
+      after: (card) => {
+        const input = card.querySelector<HTMLInputElement>('#auth-input')!;
+        const err = card.querySelector<HTMLElement>('#auth-error')!;
+        const ok = card.querySelector<HTMLButtonElement>('#auth-ok')!;
+        const fail = (p: AuthProblem | null) => (err.textContent = p ? tk(`account.err_${p}`) : '');
+        const go = async () => {
+          if (ok.disabled) return;
+          const p = o.check(input.value);
+          fail(p);
+          if (p) return;
+          ok.disabled = true;
+          ok.classList.add('disabled');
+          const r = await o.send(input.value);
+          if (!input.isConnected) return; // closed meanwhile
+          ok.disabled = false;
+          ok.classList.remove('disabled');
+          if (r) fail(r);
+          else this.modal.close(o.next);
+        };
+        ok.addEventListener('click', () => void go());
+        input.addEventListener('keydown', (e) => e.key === 'Enter' && void go());
+        input.addEventListener('input', () => fail(null));
+        o.after?.(card, fail);
+        input.focus();
+      },
+    });
+  }
+
+  private askEmail(): Promise<string | null> {
+    const providers = this.a.account()?.providers ?? [];
+    return this.authStep({
+      title: t('account.email_title'),
+      text: t('account.email_text'),
+      field: 'type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" enterkeyhint="send"',
+      value: this.codeEmail,
+      label: t('account.email_label'),
+      ok: t('account.send'),
+      next: 'code',
+      extra: providers.map((p) => `<button class="btn wide" data-provider="${p}">${t(p === 'apple' ? 'account.apple' : 'account.google')}</button>`).join(''),
+      check: (v) => (emailLooksRight(v) ? null : 'email'),
+      send: async (v) => {
+        const p = await this.a.sendCode(v);
+        if (!p) {
+          this.codeEmail = normalizeEmail(v);
+          this.codeSentAt = Date.now();
+        }
+        return p;
+      },
+      after: (card, fail) =>
+        card.querySelectorAll<HTMLButtonElement>('[data-provider]').forEach((b) =>
+          b.addEventListener('click', async () => {
+            const r = await this.a.signInWith(b.dataset.provider as AppProvider);
+            if (!b.isConnected) return;
+            if (r === null) this.modal.close('done');
+            else if (r !== 'closed') fail(r);
+          }),
+        ),
+    });
+  }
+
+  private async askCode(): Promise<string | null> {
+    let timer = 0;
+    const r = await this.authStep({
+      title: t('account.code_title'),
+      text: t('account.code_text', { email: esc(this.codeEmail) }),
+      field: 'type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="14" enterkeyhint="done"',
+      value: '',
+      label: t('account.code_label'),
+      ok: t('account.confirm'),
+      next: 'done',
+      extra: `<button class="btn wide" id="auth-again"></button>`,
+      check: (v) => (cleanCode(v).length >= 6 ? null : 'code'),
+      send: (v) => this.a.verifyCode(this.codeEmail, v),
+      after: (card, fail) => {
+        const again = card.querySelector<HTMLButtonElement>('#auth-again')!;
+        const tick = () => {
+          const left = Math.ceil((this.codeSentAt + RESEND_MS - Date.now()) / 1000);
+          again.disabled = left > 0;
+          again.classList.toggle('disabled', left > 0);
+          again.textContent = left > 0 ? t('account.resend_wait', { n: left }) : t('account.resend');
+        };
+        tick();
+        timer = window.setInterval(tick, 1000);
+        again.addEventListener('click', async () => {
+          this.codeSentAt = Date.now();
+          tick();
+          fail(await this.a.sendCode(this.codeEmail));
+        });
+      },
+    });
+    clearInterval(timer);
+    return r;
+  }
+
+  private async askSignOut(): Promise<void> {
+    if (await this.confirm({ title: t('account.out_title'), text: t('account.out_text'), ok: t('account.sign_out'), cancel: t('reset.cancel') })) this.a.signOut();
+  }
+
+  /** Two different games of one player: which one goes on (nothing is lost either way). No cross: it must be decided;
+   *  null — another window took its place. */
+  async askGame(local: GameCard, cloud: GameCard): Promise<'local' | 'cloud' | null> {
+    const card = (id: 'local' | 'cloud', g: GameCard) => `<button class="card game-pick" data-modal="${id}">
+        <span class="gp-where">${t(id === 'local' ? 'account.choose_local' : 'account.choose_cloud')}</span>
+        ${avatarSvg(g.avatar)}<b>${esc(g.name) || t('profile.default_name')}</b>
+        <small>${t('account.choose_items', { n: g.restored })}</small><small>${t('account.choose_cards', { n: g.cards, m: ITEMS.length })}</small>
+        <span class="gp-coins">${spriteIco('coin')}${fmtShort(g.coins)}</span></button>`;
+    const r = await this.modal.open({
+      cls: 'game-win',
+      title: t('account.choose_title'),
+      text: t('account.choose_text'),
+      body: `<div class="game-picks">${card('local', local)}${card('cloud', cloud)}</div>`,
+      buttons: [],
+      closable: false,
+    });
+    return r as 'local' | 'cloud' | null;
   }
 
   /** What the slider shows: with the sound off in the settings both stand at 0. */
@@ -2064,6 +2246,12 @@ export class Ui {
       case 'lang':
         if (id !== getLocale()) this.a.setLang(id as Lang);
         break;
+      case 'sign-in':
+        void this.signIn();
+        break;
+      case 'sign-out':
+        void this.askSignOut();
+        break;
       case 'support':
         this.a.support();
         break;
@@ -2076,11 +2264,14 @@ export class Ui {
         break;
       case 'reset':
         // own dialog: window.confirm() does not work in in-app browsers (Telegram, Instagram) and some WebViews
-        void this.confirm({ title: t('reset.title'), text: t('reset.text'), ok: t('reset.ok'), cancel: t('reset.cancel') }).then((ok) => ok && this.a.resetProgress());
+        void this.confirm({ title: t('reset.title'), text: t('reset.text') + (this.a.account()?.email ? ` ${t('reset.cloud')}` : ''), ok: t('reset.ok'), cancel: t('reset.cancel') }).then((ok) => ok && this.a.resetProgress());
         break;
     }
   }
 }
+
+/** Supabase sends one letter a minute to an address. */
+const RESEND_MS = 60_000;
 
 /** Player's own text inside HTML. */
 const esc = (s: string) => s.replace(/[&<>\u0022\u0027]/g, (c) => `&#${c.charCodeAt(0)};`);

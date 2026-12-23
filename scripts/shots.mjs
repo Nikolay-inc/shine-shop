@@ -2052,6 +2052,214 @@ async function checkReducedMotion(browser) {
   }
 }
 
+/** A stand-in for the player's Supabase project: Auth with a code from a letter and the `saves` table, in memory. */
+class FakeCloud {
+  constructor() {
+    this.url = 'https://cloud.shine-e2e.test';
+    this.code = '482913';
+    this.row = null;
+    this.letters = 0;
+    this.writes = 0;
+    this.calls = 0;
+    this.down = false;
+    this.slowDown = false;
+  }
+  attach(page) {
+    return page.setRequestInterception(true).then(() =>
+      page.on('request', (r) => {
+        if (!r.url().startsWith(this.url)) return void r.continue();
+        this.calls++;
+        if (this.down) return void r.abort('internetdisconnected');
+        const [status, body] = r.method() === 'OPTIONS' ? [204, null] : this.answer(r.method(), new URL(r.url()), r.postData());
+        void r.respond({
+          status,
+          headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, authorization, apikey, content-type, x-client-info, prefer, accept-profile, content-profile, x-supabase-api-version', 'access-control-allow-methods': '*, PATCH, POST, GET', 'access-control-expose-headers': '*' },
+          contentType: 'application/json',
+          body: body === null ? '' : JSON.stringify(body),
+        });
+      }),
+    );
+  }
+  answer(method, url, raw) {
+    const body = raw ? JSON.parse(raw) : null;
+    const user = { id: '11111111-2222-4333-8444-555555555555', aud: 'authenticated', role: 'authenticated', email: 'anya@example.com', identities: [], app_metadata: {}, user_metadata: {} };
+    if (url.pathname === '/auth/v1/otp') {
+      if (this.slowDown) return [429, { code: 'over_email_send_rate_limit', message: 'email rate limit exceeded' }];
+      this.letters++;
+      return [200, {}];
+    }
+    if (url.pathname === '/auth/v1/verify') {
+      if (body.token !== this.code) return [403, { code: 'otp_expired', message: 'Token has expired or is invalid' }];
+      const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+      const exp = Math.floor(Date.now() / 1000) + 3600;
+      return [200, { access_token: `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: user.id, exp })}.c2ln`, token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'r', user }];
+    }
+    if (url.pathname === '/auth/v1/logout') return [204, null];
+    if (url.pathname === '/auth/v1/user') return [200, user];
+    if (url.pathname === '/rest/v1/saves') {
+      if (method === 'GET') return [200, this.row ? [{ rev: this.row.rev, data: this.row.data }] : []];
+      if (method === 'POST' && this.row) return [409, { code: '23505', message: 'duplicate key value' }];
+      if (method === 'PATCH' && (!this.row || `eq.${this.row.rev}` !== url.searchParams.get('rev'))) return [200, []];
+      this.writes++;
+      this.row = { ...this.row, ...body };
+      return method === 'POST' ? [201, null] : [200, [{ rev: body.rev }]];
+    }
+    return [404, { message: `not in the fake: ${method} ${url.pathname}` }];
+  }
+}
+
+/**
+ * 8.2: the account — a guest loads nothing from the cloud; the sign-in window with its reasons; the save goes up; a
+ * game played on another device is merged at a quiet moment; no network; signing out starts a new game and keeps the
+ * cloud; a guest with their own game chooses which one goes on.
+ */
+async function checkCloud(browser, vw, vh, tag, safe) {
+  const page = await browser.newPage();
+  const cloud = new FakeCloud();
+  const label = `${tag} cloud`;
+  const bad = (m) => failures.push(`[${label}] ${m}`);
+  page.setDefaultTimeout(30_000 * T);
+  // the refused code, the rate limit and the lost connection are answers of the server: Chrome logs each as an error
+  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(`[${label}] ${m.text()}`));
+  page.on('pageerror', (e) => errors.push(`[${label}] ${e.message}`));
+  const ready = () => page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+  const status = (s) => page.waitForSelector(`.account-card[data-status="${s}"]`, { timeout: 20_000 * T }).catch(async () => bad(`account state «${await page.$eval('.account-card', (e) => e.dataset.status).catch(() => 'no card')}», expected «${s}»`));
+  const errorText = async (p) => {
+    await page.waitForFunction(() => document.querySelector('#auth-error')?.textContent, { timeout: 10_000 * T }).catch(() => bad(`no reason shown: ${p}`));
+    return page.$eval('#auth-error', (e) => e.textContent);
+  };
+  const look = async (what, sel) => {
+    await sleep(250);
+    await smallText(page, `${label} ${what}`);
+    if (safe) await checkSafeArea(page, `${label} ${what}`);
+    const b = await brokenText(page, sel);
+    if (b.length) bad(`${what}: ${b.join('; ')}`);
+    await shot(page, `${tag}-cloud-${what}.png`);
+  };
+  const state = () => page.evaluate(() => {
+    const g = window.__shine;
+    return { name: g.data.profile.name, id: g.data.playerId, restored: g.state.restored, coins: Math.floor(g.state.economy.coins), album: Object.keys(g.state.album).length };
+  });
+  const play = (name, restored, coins, album) =>
+    page.evaluate((name, restored, coins, album) => {
+      const g = window.__shine;
+      g.data.profile.name = name;
+      Object.assign(g.state, { restored });
+      g.state.economy.coins = coins;
+      g.state.stats.coinsEarned = coins;
+      for (const id of album) g.state.album[id] = { count: 1, best: 'common', golden: 0 };
+      g.save();
+      g.ui.renderScreen(true);
+    }, name, restored, coins, album);
+  const openProfile = async () => {
+    await page.click('[data-tab="profile"]');
+    await page.waitForSelector('.account-card', { visible: true });
+  };
+  const typeCode = async (code) => {
+    await page.waitForSelector('#auth-input[inputmode="numeric"]', { visible: true });
+    await page.$eval('#auth-input', (e) => (e.value = ''));
+    await page.type('#auth-input', code);
+    await page.click('#auth-ok');
+  };
+  try {
+    await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    await page.evaluateOnNewDocument((url) => {
+      window.__shineCloud = { url, key: 'e2e-public-key' };
+      if (!sessionStorage.getItem('__cloud')) {
+        localStorage.clear();
+        sessionStorage.setItem('__cloud', '1');
+      }
+    }, cloud.url);
+    await cloud.attach(page);
+    await page.goto(safe ? `${URL_}&safe=${SAFE.top},${SAFE.bottom}` : URL_, { waitUntil: 'load', timeout: 60_000 * T });
+    await ready();
+    await openProfile();
+    await play('Аня', 12, 900, ['watch', 'compass']);
+    await status('guest');
+    if (cloud.calls) bad(`a guest made ${cloud.calls} requests to the cloud`);
+    await look('guest', '.account-card .btn, .account-card b, .account-card small');
+    // the letter
+    await page.click('[data-action="sign-in"]');
+    await page.waitForSelector('#auth-input[type="email"]', { visible: true });
+    await page.type('#auth-input', 'anya@mail');
+    await page.click('#auth-ok');
+    if (!/опечатка/.test(await errorText('a typo in the address')) || cloud.calls) bad('an address with a typo was sent');
+    await look('email', '#auth-ok, .modal-title, #auth-error');
+    cloud.slowDown = true;
+    await page.type('#auth-input', '.com');
+    await page.click('#auth-ok');
+    if (!/Подожди/.test(await errorText('too many letters'))) bad('no word about the rate limit');
+    cloud.slowDown = false;
+    await page.click('#auth-ok');
+    // the code
+    await typeCode('000000');
+    if (!/не подошёл/.test(await errorText('a wrong code'))) bad('a wrong code is not explained');
+    if (!(await page.$eval('#auth-again', (e) => e.disabled))) bad('the letter can be sent again at once');
+    await look('code', '#auth-ok, #auth-again, .modal-title, .modal-text, #auth-error');
+    await typeCode('482 913');
+    await status('synced');
+    if (await page.$('#modal:not(.hidden)')) bad('the window stayed after the sign-in');
+    if (cloud.letters !== 1 || cloud.writes !== 1 || cloud.row?.data.state.restored !== 12 || cloud.row.data.events) bad(`after the sign-in: letters ${cloud.letters}, writes ${cloud.writes}, row ${JSON.stringify(cloud.row)?.slice(0, 120)}`);
+    await look('in', '.account-card .btn, .account-card b, .account-card small');
+    const id = (await state()).id;
+    // an event: waits its 30 s
+    await page.evaluate(() => window.__shine.logEvent('sell', { coins: 1 }));
+    await status('waiting');
+    await sleep(2500);
+    if (cloud.writes !== 1) bad('a second write came sooner than in 30 s');
+    // another device played meanwhile: merged on the next start, without a question
+    const other = JSON.parse(JSON.stringify(cloud.row.data));
+    Object.assign(other.state, { restored: 20 });
+    other.state.economy.coins = 300;
+    other.state.album.elephant = { count: 2, best: 'rare', golden: 0 };
+    cloud.row = { ...cloud.row, rev: 'other-device', data: other };
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.evaluate(() => location.reload())]);
+    await page.waitForFunction(() => window.__shine?.state.restored === 20, { timeout: 60_000 * T }).catch(() => bad('the other device’s progress did not come'));
+    await ready();
+    let s = await state();
+    if (s.coins !== 900 || s.album !== 3 || s.id !== id || s.name !== 'Аня') bad(`merged save: ${JSON.stringify(s)}`);
+    if (!(await page.$eval('#toasts', (e) => e.textContent)).includes('обновлён')) bad('no word that the progress was updated');
+    await openProfile();
+    await status('synced');
+    if (cloud.row.data.state.restored !== 20 || cloud.row.data.state.economy.coins !== 900) bad('the merged save did not go to the cloud');
+    // no network: still signed in, signing out waits
+    cloud.down = true;
+    await page.evaluate(() => window.__shine.logEvent('sell', { coins: 1 }));
+    const signOut = async () => {
+      await page.click('[data-action="sign-out"]');
+      await page.waitForSelector('#confirm-ok', { visible: true });
+      await page.click('#confirm-ok');
+    };
+    await signOut();
+    await status('offline');
+    await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('Выйди позже'), { timeout: 10_000 * T }).catch(() => bad('signing out without a network is not explained'));
+    cloud.down = false;
+    // signing out: everything is in the cloud, a new game here
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), signOut()]);
+    await ready();
+    await status('guest');
+    s = await state();
+    if (s.restored !== 0 || s.name || s.id === id) bad(`after signing out: ${JSON.stringify(s)}`);
+    if (cloud.row.data.state.restored !== 20) bad('signing out changed the cloud save');
+    // a guest with their own game: which one goes on
+    await play('Гость', 3, 5000, ['pliers']);
+    await page.click('[data-action="sign-in"]');
+    await page.waitForSelector('#auth-input[type="email"]', { visible: true });
+    await page.type('#auth-input', 'Anya@Example.com');
+    await page.click('#auth-ok');
+    await typeCode(cloud.code);
+    await page.waitForSelector('.game-pick', { visible: true });
+    await look('choose', '.game-pick small, .game-pick b, .gp-where, .gp-coins, .modal-title');
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('.game-pick[data-modal="cloud"]')]);
+    await ready();
+    s = await state();
+    if (s.name !== 'Аня' || s.id !== id || s.restored !== 20 || s.coins !== 5000 || s.album !== 4) bad(`the chosen game: ${JSON.stringify(s)}`);
+    await status('synced');
+  } finally {
+    await page.close();
+  }
+}
+
 /**
  * 8.1: the profile — name (the filter keeps the window open), 12 portraits, sliders (saved, off with the sound off,
  * a touch turns it back on), the support letter, privacy, the language (the game reopens on the same tab), the debug
@@ -2941,7 +3149,8 @@ if (isMain) {
       step('daily reward checked', true); await checkToday(browser, 375, 667, '375x667', false);
       step('item of the day checked', true); await checkCat(browser, 375, 667, '375x667', false);
       step('cat checked', true); await checkProfile(browser, 375, 667, '375x667', false);
-      step('profile checked', true);
+      step('profile checked', true); await checkCloud(browser, 375, 667, '375x667', false);
+      step('account checked', true);
     }
     if (on('wide')) {
       reports.wide = await run(browser, 430, 932, '430x932', false, true);
@@ -2949,7 +3158,8 @@ if (isMain) {
       step('daily reward checked'); await checkToday(browser, 430, 932, '430x932', true);
       step('item of the day checked'); await checkCat(browser, 430, 932, '430x932', true);
       step('cat checked'); await checkProfile(browser, 430, 932, '430x932', true);
-      step('profile checked'); await checkNoWebgl();
+      step('profile checked'); await checkCloud(browser, 430, 932, '430x932', true);
+      step('account checked'); await checkNoWebgl();
       step('no-webgl checked'); await checkV1Save(browser);
       step('v1 save checked'); await checkReducedMotion(browser);
       step('reduced motion checked', true);
