@@ -17,6 +17,8 @@ export const MAX_EVENTS = 400;
 
 export class EventLog {
   events: GameEvent[];
+  /** Every new entry goes on: to analytics and the error reports (stage 9). */
+  onLog?: (e: GameEvent) => void;
   constructor(initial: GameEvent[] = [], private now: () => number = Date.now) {
     this.events = initial.slice(-MAX_EVENTS);
   }
@@ -25,6 +27,7 @@ export class EventLog {
     const e: GameEvent = { t: at ?? this.now(), type, ...(data ? { data } : {}) };
     this.events.push(e);
     if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
+    this.onLog?.(e);
     return e;
   }
   count(type: EventType): number {

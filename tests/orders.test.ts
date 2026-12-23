@@ -1,6 +1,6 @@
 // 6.3: customer orders — the generator (always fillable), pieces, reputation tiers, the board in the game state.
 import { describe, expect, it } from 'vitest';
-import { ITEMS } from '../src/core/config';
+import { ITEMS, ORDER_WAIT_SECONDS } from '../src/core/config';
 import {
   addReputation, completeItem, completeOrder, createState, currentShine, giveToOrder, matchingOrders, ordersOpen,
   putOnDisplay, reputationTier, startNextItem, tickOrders, upgradeFurniture, type GameState,
@@ -13,7 +13,6 @@ import {
   ORDER_SLOTS,
   orderFillable,
   pieceFits,
-  ORDER_WAIT_SECONDS,
   REP_FURNITURE,
   REP_MAX_TIER,
   REP_TIER_SHINE,

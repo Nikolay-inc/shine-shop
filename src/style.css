@@ -4450,6 +4450,31 @@ ul.events code {
 .btn.set-row b {
   font-weight: 800;
 }
+/* statistics (9.1): the switch in the profile and the question */
+.btn.stat-switch {
+  margin: 14px 0 0;
+  padding-block: 10px;
+  gap: 12px;
+  text-align: left;
+  white-space: normal;
+}
+.stat-switch .lbl {
+  min-width: 0;
+}
+.stat-switch small {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+.stat-switch b {
+  flex: none;
+}
+.consent-note {
+  margin: 10px 0 0;
+  font-size: var(--fs-caption);
+  color: var(--text-2);
+}
 /* «Налаштування» in Unbounded 800 is wider than the window on 375 px */
 .modal-card.settings .modal-title {
   font-size: var(--fs-number);

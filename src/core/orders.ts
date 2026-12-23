@@ -1,7 +1,7 @@
 // Customer orders and reputation (6.3): data and pure rules, no state. The generator only builds orders that can be
 // filled from items already open in the album curve, and draws from its own random stream (state.orders.rng) so
 // the item sequence of the game does not depend on orders.
-import { COLLECTIONS, ITEMS, RARITIES, type CollectionId, type ItemDef, type RarityId } from './config';
+import { COLLECTIONS, ITEMS, ORDER_COIN_MUL, ORDER_SHINE, RARITIES, type CollectionId, type ItemDef, type RarityId } from './config';
 import { unlockedItems } from './economy';
 
 export type Look = ItemDef['look'];
@@ -58,12 +58,7 @@ export interface Order {
 
 /** Orders at a time. */
 export const ORDER_SLOTS = 3;
-/** A new customer comes this long after an order is handed over, seconds of real time (also while away). */
-export const ORDER_WAIT_SECONDS = 15 * 60;
-/** Coins: average base price of the matching open items × need × this (× rarity mul, × reputation bonus). */
-export const ORDER_COIN_MUL = 2;
-/** Shine: this × need × the rarity's shine (× reputation bonus). */
-export const ORDER_SHINE = 3;
+// ORDER_WAIT_SECONDS, ORDER_COIN_MUL, ORDER_SHINE — in config.ts (Remote Config may change them)
 /** Reputation for an order: this × need, + the rarity's shine − 1. */
 export const ORDER_REP = 3;
 /** Each reputation tier adds this share to order rewards. */

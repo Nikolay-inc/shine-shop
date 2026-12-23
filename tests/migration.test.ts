@@ -97,7 +97,7 @@ describe('profile', () => {
     const { data } = svc.load();
     data.state.economy.coins = 500;
     data.state.restored = 9;
-    data.profile = { name: 'Аня', avatar: 'fox', lang: 'uk', sound: 0.4, music: 0.2, muted: true, tipsSeen: [TIP_HAND] };
+    data.profile = { name: 'Аня', avatar: 'fox', lang: 'uk', sound: 0.4, music: 0.2, muted: true, tipsSeen: [TIP_HAND], analytics: 'no' };
     svc.save(data);
     svc.reset(data.profile);
     const after = svc.load();

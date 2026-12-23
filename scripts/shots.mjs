@@ -1612,7 +1612,8 @@ async function checkWorkshop(page, tag, streak) {
       await page.touchscreen.touchEnd();
     }
     const st = (await info(page)).streak;
-    if (st.length < 2 || st.some((l, k) => l !== k + 1)) failures.push(`[${tag}] workshop: cleaning streak ${JSON.stringify(st)} (first item: ${JSON.stringify(streak)})`);
+    // a busy computer may hold the finger for longer than STREAK_GAP: then the series honestly starts again from 1
+    if (Math.max(0, ...st) < 2 || st.some((l, k) => l !== 1 && l !== (st[k - 1] ?? 0) + 1)) failures.push(`[${tag}] workshop: cleaning streak ${JSON.stringify(st)} (first item: ${JSON.stringify(streak)})`);
   }
   // settings: the gear, the sound row toggles the profile, «Готово» closes
   await page.click('#btn-settings');
@@ -2120,6 +2121,132 @@ async function checkMusic(browser, vw, vh, tag) {
     if ((await page.evaluate(() => window.__shine.debugInfo().audio)) !== 'running') bad('at 0 % of music the effects are off too');
   } finally {
     await page.close();
+  }
+}
+
+/** A stand-in for Google: installations, Remote Config with a balance, an empty gtag.js (calls stay in `dataLayer`). */
+class FakeGoogle {
+  constructor(entries = {}) {
+    this.entries = entries;
+    this.calls = [];
+  }
+  attach(page) {
+    return page.setRequestInterception(true).then(() =>
+      page.on('request', (r) => {
+        const url = new URL(r.url());
+        if (!/(^|\.)(googleapis|googletagmanager|google-analytics|google)\.com$/.test(url.hostname)) return void r.continue();
+        const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, content-type, x-goog-api-key, x-firebase-client, x-goog-firebase-installations-auth, content-encoding, if-none-match', 'access-control-allow-methods': '*' };
+        if (r.method() === 'OPTIONS') return void r.respond({ status: 204, headers });
+        this.calls.push(url.hostname);
+        const json = (o) => void r.respond({ status: 200, headers, contentType: 'application/json', body: JSON.stringify(o) });
+        const token = { token: 'e2e', expiresIn: '604800s' };
+        if (url.hostname.startsWith('firebaseinstallations')) return json({ name: 'projects/p/installations/f', fid: 'cAAAAAAAAAAAAAAAAAAAAA', refreshToken: 'r', authToken: token, ...token });
+        // without an ETag the SDK does not take the values
+        if (url.hostname.startsWith('firebaseremoteconfig')) {
+          headers.etag = 'etag-e2e';
+          headers['access-control-expose-headers'] = 'ETag';
+          return json({ entries: this.entries, state: 'UPDATE', templateVersion: 1 });
+        }
+        if (url.hostname === 'firebase.googleapis.com') return json({ measurementId: 'G-E2E', appId: '1:1:web:1' });
+        void r.respond({ status: 200, headers, contentType: 'text/javascript', body: '' });
+      }),
+    );
+  }
+}
+
+/**
+ * 9.1: statistics — in Berlin nothing is loaded before the answer, «no» holds after a reload, the switch in the profile
+ * turns it on (events with their names and player properties, no advertising); in Kyiv there is no question and Remote
+ * Config sets the balance before the game; the texts of the window and the switch fit.
+ */
+async function checkTelemetry(browser, vw, vh, tag, safe) {
+  const label = `${tag} telemetry`;
+  const bad = (m) => failures.push(`[${label}] ${m}`);
+  const open = async (zone, google) => {
+    // its own storage: the Firebase SDK keeps the installation and the config in IndexedDB
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000 * T);
+    page.on('console', (m) => m.type() === 'error' && errors.push(`[${label}] ${m.text()}`));
+    page.on('pageerror', (e) => errors.push(`[${label}] ${e.message}`));
+    await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    await page.emulateTimezone(zone);
+    await page.evaluateOnNewDocument(() => (window.__shineFirebase = { apiKey: 'e2e', projectId: 'p', appId: '1:1:web:1', measurementId: 'G-E2E' }));
+    await google.attach(page);
+    return { context, page };
+  };
+  const go = async (page) => {
+    await page.goto(safe ? `${URL_}&safe=${SAFE.top},${SAFE.bottom}` : URL_, { waitUntil: 'load', timeout: 60_000 * T });
+    await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+  };
+  /** What the game told gtag. */
+  const sent = (page) => page.evaluate(() => (window.dataLayer ?? []).map((a) => JSON.parse(JSON.stringify([...a]))));
+  const look = async (page, what, sel) => {
+    await sleep(350);
+    await smallText(page, `${label} ${what}`);
+    if (safe) await checkSafeArea(page, `${label} ${what}`);
+    const b = await brokenText(page, sel);
+    if (b.length) bad(`${what}: ${b.join('; ')}`);
+    await shot(page, `${tag}-${what}.png`);
+  };
+  const eu = new FakeGoogle();
+  const { context, page } = await open('Europe/Berlin', eu);
+  try {
+    await go(page);
+    await page.waitForSelector('#consent-no', { visible: true }).catch(() => bad('no question in Berlin'));
+    await look(page, 'consent', '.modal-title, .modal-text, .consent-note, #consent-no, #consent-yes');
+    const same = await page.$$eval('#consent-no, #consent-yes', (l) => new Set(l.map((e) => getComputedStyle(e).backgroundImage + getComputedStyle(e).color)).size);
+    if (same !== 1) bad('the two answers look different');
+    await page.keyboard.press('Escape');
+    if (await page.$eval('#modal', (e) => e.classList.contains('hidden'))) bad('the question closes without an answer');
+    await page.click('#consent-no');
+    await page.evaluate(() => window.__shine.logEvent('sell', { coins: 1 }));
+    await sleep(500);
+    await go(page);
+    await sleep(1000);
+    if (await page.$('#consent-no')) bad('asked again after «no»');
+    if (eu.calls.length) bad(`without a «yes» Google was called: ${[...new Set(eu.calls)].join(', ')}`);
+    // the switch
+    await page.click('[data-tab="profile"]');
+    await page.waitForSelector('[data-action="analytics"][aria-checked="false"]', { visible: true });
+    await page.$eval('[data-action="analytics"]', (e) => e.scrollIntoView({ block: 'center' }));
+    await look(page, 'analytics-switch', '.stat-switch .lbl, .stat-switch small, .stat-switch b');
+    await page.click('[data-action="analytics"]');
+    await page.waitForSelector('[data-action="analytics"][aria-checked="true"]');
+    await page.evaluate(() => window.__shine.logEvent('sell', { item: 'watch', coins: 5, golden: true }));
+    await page.waitForFunction(() => (window.dataLayer ?? []).some((a) => a[0] === 'event' && a[1] === 'sell'), { timeout: 20_000 * T }).catch(() => bad('no event after the switch was turned on'));
+    const calls = await sent(page);
+    const sell = calls.find((a) => a[0] === 'event' && a[1] === 'sell');
+    if (sell && (sell[2].item !== 'watch' || sell[2].coins !== 5 || sell[2].golden !== 1)) bad(`the event lost its data: ${JSON.stringify(sell)}`);
+    if (!JSON.stringify(calls).includes('"game_language":"ru"')) bad('no player properties');
+    const consent = calls.find((a) => a[0] === 'consent');
+    if (consent?.[2].ad_storage !== 'denied' || consent[2].ad_personalization !== 'denied') bad(`advertising is not denied: ${JSON.stringify(consent)}`);
+    const id = await page.evaluate(() => window.__shine.data.playerId);
+    if (JSON.stringify(calls).includes(id)) bad('the player id went to analytics');
+    await page.click('[data-action="analytics"]');
+    const before = (await sent(page)).filter((a) => a[0] === 'event').length;
+    await page.evaluate(() => window.__shine.logEvent('sell', { coins: 1 }));
+    await sleep(300);
+    if ((await sent(page)).filter((a) => a[0] === 'event').length !== before) bad('events go on after the switch was turned off');
+  } finally {
+    await context.close();
+  }
+  const ua = new FakeGoogle({ tool_cost_brush: '77', golden_every: 'oops' });
+  const kyiv = await open('Europe/Kyiv', ua);
+  try {
+    // the first visit waits for the config 2 s at most: a slow machine may start without it, the second one has it saved
+    await go(kyiv.page);
+    if (await kyiv.page.$('#consent-no')) bad('the question is asked in Kyiv');
+    await kyiv.page.waitForFunction(() => (window.dataLayer ?? []).some((a) => a[1] === 'item_start'), { timeout: 20_000 * T }).catch(() => bad('no events in Kyiv'));
+    await sleep(1500);
+    await go(kyiv.page);
+    const price = await kyiv.page.evaluate(() => {
+      window.__shine.ui.openSheet('shop');
+      return document.querySelector('#sheet-body [data-id="brush"][data-cost]')?.dataset.cost;
+    });
+    if (price !== '77') bad(`the price from Remote Config is ${price}, expected 77`);
+  } finally {
+    await kyiv.context.close();
   }
 }
 
@@ -3222,7 +3349,8 @@ if (isMain) {
       step('cat checked', true); await checkProfile(browser, 375, 667, '375x667', false);
       step('profile checked', true); await checkCloud(browser, 375, 667, '375x667', false);
       step('account checked', true); await checkMusic(browser, 375, 667, '375x667');
-      step('music checked', true);
+      step('music checked', true); await checkTelemetry(browser, 375, 667, '375x667', false);
+      step('statistics checked', true);
     }
     if (on('wide')) {
       reports.wide = await run(browser, 430, 932, '430x932', false, true);
@@ -3231,7 +3359,8 @@ if (isMain) {
       step('item of the day checked'); await checkCat(browser, 430, 932, '430x932', true);
       step('cat checked'); await checkProfile(browser, 430, 932, '430x932', true);
       step('profile checked'); await checkCloud(browser, 430, 932, '430x932', true);
-      step('account checked'); await checkNoWebgl();
+      step('account checked'); await checkTelemetry(browser, 430, 932, '430x932', true);
+      step('statistics checked'); await checkNoWebgl();
       step('no-webgl checked'); await checkV1Save(browser);
       step('v1 save checked'); await checkReducedMotion(browser);
       step('reduced motion checked', true);

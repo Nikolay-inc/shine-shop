@@ -14,7 +14,8 @@ import { Account, appSignIn, type AppProvider } from '../cloud/account';
 import type { SyncHost } from '../cloud/sync';
 import { gameNow, moveTime, timeShift } from './gameTime';
 import { Ui, type DebugAction, type GameCard, type TabId, type UiActions } from '../ui/ui';
-import { fmtDec, fmtDuration, fmtNum, hasKey, t, tk } from '../i18n';
+import { fmtDec, fmtDuration, fmtNum, getLocale, hasKey, t, tk } from '../i18n';
+import { playerProperties, type Telemetry } from '../analytics';
 import { showWebglScreen } from '../ui/fatal';
 import { BRUSH_SCALE, DAB } from './brush';
 import { Cleaner } from './cleaner';
@@ -142,7 +143,7 @@ export class Game {
   private curDef!: ItemDef;
   private skinColor = '#f4c27a';
 
-  constructor(private root: HTMLElement) {}
+  constructor(private root: HTMLElement, private telemetry: Telemetry) {}
 
   async start() {
     const { data, isNew } = this.saves.load();
@@ -150,6 +151,7 @@ export class Game {
     this.state = data.state;
     if (this.tipsOff) this.state.freeTool = this.state.freeOrder = false;
     this.log = new EventLog(data.events, gameNow);
+    this.log.onLog = (e) => this.telemetry.event(e, playerProperties(this.state, getLocale(), `${APP_VERSION} (${APP_BUILD})`));
     this.sessions = new SessionTracker(() => this.state.session, (v) => (this.state.session = v));
     this.logSessions(this.sessions.start(gameNow()), isNew);
 
@@ -227,8 +229,22 @@ export class Game {
     this.save(); // the pending reward is saved before the window shows: a reload cannot lose or double it
     this.account.onChange = () => this.ui.refreshAccount();
     void this.account.resume().catch(() => undefined); // no network for the client itself: a guest until the next start
+    await this.askConsent();
     await this.offerOffline();
     await this.offerDaily();
+  }
+
+  /** Statistics (9.1): asked once, only where the law needs a «yes» first; the switch in the profile changes it. */
+  private async askConsent() {
+    if (!this.telemetry.askConsent) return;
+    const answer = await this.ui.askConsent();
+    if (answer) this.setAnalytics(answer);
+  }
+
+  private setAnalytics(choice: 'yes' | 'no') {
+    this.data.profile.analytics = choice;
+    this.telemetry.choose(choice);
+    this.save();
   }
 
   private reopenTab() {
@@ -292,9 +308,9 @@ export class Game {
       return;
     }
     // the account's game stays in the cloud; here a new one starts, with the device's settings
-    const { lang, sound, music, muted, tipsSeen } = this.data.profile;
+    const { lang, sound, music, muted, tipsSeen, analytics } = this.data.profile;
     this.resetting = true;
-    this.saves.reset({ ...defaultProfile(), lang, sound, music, muted, tipsSeen });
+    this.saves.reset({ ...defaultProfile(), lang, sound, music, muted, tipsSeen, analytics });
     void this.thumbs.clear().finally(() => this.reopen('profile'));
   }
 
@@ -2009,6 +2025,8 @@ export class Game {
       debugAction: (id) => this.debugAction(id),
       statsData: () => this.statsData(),
       isMuted: () => this.data.profile.muted,
+      analyticsOn: () => (this.telemetry.available ? this.telemetry.on : null),
+      setAnalytics: (on) => this.setAnalytics(on ? 'yes' : 'no'),
       statsText: () => this.statsText(),
       resetProgress: () => {
         this.resetting = true;

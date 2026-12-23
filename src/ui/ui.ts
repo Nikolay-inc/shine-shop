@@ -53,6 +53,9 @@ export interface UiActions {
   exclusivePicture(kind: DecorKind, variant: string): string | null;
   /** Sound off (settings window; player profile, not progress). */
   isMuted(): boolean;
+  /** Statistics (9.1); null — a build without them: no switch. */
+  analyticsOn(): boolean | null;
+  setAnalytics(on: boolean): void;
   /** The player's card (8.1): name, portrait, language, volumes. */
   profile(): Readonly<Profile>;
   setName(name: string): void;
@@ -1697,12 +1700,37 @@ export class Ui {
       ${this.accountHtml()}
       <h3>${t('profile.volume')}</h3><div class="card volumes">${vol('sound')}${vol('music')}</div>
       <h3>${t('profile.language')}</h3><div class="pill-tabs langs" role="radiogroup" aria-label="${t('profile.language')}">${langs}</div>
+      ${this.analyticsHtml()}
       <div class="profile-links">
         <button class="btn wide" data-action="support"><span class="ico">${ICONS.mail}</span>${t('profile.support')}</button>
         <button class="btn wide" data-action="privacy"><span class="ico">${ICONS.shield}</span>${t('profile.privacy')}</button>
       </div>
       <h3>${t('sheet.stats')}</h3>${this.statsHtml()}
       <button class="version-line" data-action="version">${t(APP_BUILD ? 'profile.version_build' : 'profile.version', { version: APP_VERSION, build: String(APP_BUILD) })}</button>`;
+  }
+
+  /** «Помогать улучшать игру»: the player's answer about statistics can be changed at any time (9.1). */
+  private analyticsHtml(): string {
+    const on = this.a.analyticsOn();
+    if (on === null) return '';
+    return `<button class="btn set-row stat-switch${on ? ' mint' : ''}" role="switch" aria-checked="${on}" data-action="analytics"><span class="lbl">${t('consent.switch')}<small>${t('consent.switch_text')}</small></span><b>${t(on ? 'settings.on' : 'settings.off')}</b></button>`;
+  }
+
+  /** The question itself (9.1). Both answers look the same and there is no cross: the player decides; null — another
+   *  window took its place (it is asked again at the next start). */
+  async askConsent(): Promise<'yes' | 'no' | null> {
+    const r = await this.modal.open({
+      cls: 'consent',
+      title: t('consent.title'),
+      text: t('consent.text'),
+      body: `<p class="consent-note">${t('consent.note')}</p>${FLAGS.privacyPage ? `<a class="btn wide" href="${PRIVACY_URL}" target="_blank" rel="noopener">${t('profile.privacy')}</a>` : ''}`,
+      buttons: [
+        { id: 'consent-no', html: t('consent.no') },
+        { id: 'consent-yes', html: t('consent.yes') },
+      ],
+      closable: false,
+    });
+    return r === 'consent-yes' ? 'yes' : r === 'consent-no' ? 'no' : null;
   }
 
   /** Guest: why sign in; signed in: the address and where the save is. Nothing in a build without a cloud. */
@@ -2254,6 +2282,10 @@ export class Ui {
         break;
       case 'support':
         this.a.support();
+        break;
+      case 'analytics':
+        this.a.setAnalytics(!this.a.analyticsOn());
+        b.outerHTML = this.analyticsHtml();
         break;
       case 'privacy':
         if (FLAGS.privacyPage) window.open(PRIVACY_URL, '_blank', 'noopener');

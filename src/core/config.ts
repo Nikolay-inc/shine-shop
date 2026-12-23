@@ -1,4 +1,6 @@
 // Game balance data. Pure data, no Three.js / DOM — shared by the game, tests and `npm run sim`.
+// `export let` — numbers Remote Config may change before the game starts (`setBalance` at the end of the file, keys and
+// limits in remote.ts). Read them when needed; do not copy them into a module constant.
 // Display names live in src/i18n (item.<id>, tool.<id>, tool_short.<id>, tool_gen.<id>, skin.<id>, helper.<id>,
 // helper_short.<id>, rarity.<id>); npm run i18n-check fails if an id here has no text.
 
@@ -196,7 +198,7 @@ export const POLISH_FROM = 50;
 
 /** Models loaded ahead of time (4.1): at the start only the first 8 items, the rest as they open. */
 export const PRELOAD_ITEMS = 8;
-export const POLISH_MAX_BONUS = 0.3;
+export let POLISH_MAX_BONUS = 0.3;
 /** Seconds of rubbing for a full shine (the sim; the game measures the real surface). */
 export const POLISH_SECONDS = 8;
 /** In the sim the average player polishes this share of the items (from POLISH_FROM), to POLISH_SIM_SHARE. */
@@ -397,21 +399,21 @@ export const COLLECTION_SHINE = 25;
  * `DISPLAY_COINS_PER_HOUR`). It can be sold later at the price it had when put there. Showcases are in the sales hall,
  * so they open with it; places — `BASE_DISPLAY_SLOTS` + the showcase furniture (shop.ts).
  */
-export const DISPLAY_SHINE_PER_HOUR = 0.05;
-export const DISPLAY_COINS_PER_HOUR = 0.5;
+export let DISPLAY_SHINE_PER_HOUR = 0.05;
+export let DISPLAY_COINS_PER_HOUR = 0.5;
 
 /** One in GOLDEN_EVERY items is a golden find (shuffled bag: exactly 1 per block). */
-export const GOLDEN_EVERY = 20;
-export const GOLDEN_MUL = 5;
+export let GOLDEN_EVERY = 20;
+export let GOLDEN_MUL = 5;
 
 /** Offline income is capped at this many seconds (with no workshop furniture). */
-export const OFFLINE_CAP_SECONDS = 2 * 60 * 60;
+export let OFFLINE_CAP_SECONDS = 2 * 60 * 60;
 /**
  * The cap grows with workshop furniture (5.3; the furniture itself comes in stage 6): each tier of it adds
  * OFFLINE_CAP_PER_FURNITURE, up to OFFLINE_CAP_MAX_SECONDS — 6 tiers give the full 8 hours.
  */
-export const OFFLINE_CAP_PER_FURNITURE = 60 * 60;
-export const OFFLINE_CAP_MAX_SECONDS = 8 * 60 * 60;
+export let OFFLINE_CAP_PER_FURNITURE = 60 * 60;
+export let OFFLINE_CAP_MAX_SECONDS = 8 * 60 * 60;
 /** «×2 за ролик» in the return window multiplies the offline reward by this. */
 export const OFFLINE_AD_MUL = 2;
 
@@ -426,6 +428,18 @@ export const FLAGS = {
   /** The privacy policy page (step 11.2); until it exists the button in the profile says so. */
   privacyPage: false,
 };
+
+// ---------- customer orders (6.3), the rules are in orders.ts ----------
+
+/** A new customer comes this long after an order is handed over, seconds of real time (also while away). */
+export let ORDER_WAIT_SECONDS = 15 * 60;
+/** Coins: average base price of the matching open items × need × this (× rarity mul, × reputation bonus). */
+export let ORDER_COIN_MUL = 2;
+/** Shine: this × need × the rarity's shine (× reputation bonus). */
+export let ORDER_SHINE = 3;
+
+/** The price of every furniture tier, coins and shine (shop.ts), × this. */
+export let FURNITURE_COST_MUL = 1;
 
 /** A pause without frames shorter than this is credited quietly as helper work; longer goes through the offline window. */
 export const OFFLINE_WINDOW_SECONDS = 60;
@@ -448,3 +462,81 @@ export const ITEM_OVERHEAD_SECONDS = 5;
  * far side have to be shown. An estimate for sim (4.3); the playtest measures it (item_done.seconds).
  */
 export const TURN_SECONDS = 4;
+
+/** What Remote Config may change (9.1): prices by id, the rest — the numbers above. */
+export interface Balance {
+  itemPriceMul: number;
+  toolCost: Record<string, number>;
+  toolLevelCostMul: number;
+  helperCost: Record<string, number>;
+  helperLevelCostMul: number;
+  helperIncomeMul: number;
+  furnitureCostMul: number;
+  goldenEvery: number;
+  goldenMul: number;
+  polishBonus: number;
+  offlineCapHours: number;
+  offlineCapFurnitureHours: number;
+  offlineCapMaxHours: number;
+  orderCoinMul: number;
+  orderShine: number;
+  orderWaitMinutes: number;
+  displayCoinsPerHour: number;
+  displayShinePerHour: number;
+}
+
+const EVERY_TOOL = [...TOOLS, ...SPECIAL_TOOLS];
+/** The numbers of this file as written: multipliers count from them, however often the balance is set. */
+const WRITTEN = {
+  price: ITEMS.map((i) => i.price),
+  levelCost: EVERY_TOOL.map((t) => t.levelCost),
+  upgradeBase: HELPERS.map((h) => h.upgradeBase),
+  baseRate: HELPERS.map((h) => h.baseRate),
+};
+
+export const DEFAULT_BALANCE: Balance = {
+  itemPriceMul: 1,
+  toolCost: Object.fromEntries(EVERY_TOOL.map((t) => [t.id, t.cost])),
+  toolLevelCostMul: 1,
+  helperCost: Object.fromEntries(HELPERS.map((h) => [h.id, h.unlockCost])),
+  helperLevelCostMul: 1,
+  helperIncomeMul: 1,
+  furnitureCostMul: FURNITURE_COST_MUL,
+  goldenEvery: GOLDEN_EVERY,
+  goldenMul: GOLDEN_MUL,
+  polishBonus: POLISH_MAX_BONUS,
+  offlineCapHours: OFFLINE_CAP_SECONDS / 3600,
+  offlineCapFurnitureHours: OFFLINE_CAP_PER_FURNITURE / 3600,
+  offlineCapMaxHours: OFFLINE_CAP_MAX_SECONDS / 3600,
+  orderCoinMul: ORDER_COIN_MUL,
+  orderShine: ORDER_SHINE,
+  orderWaitMinutes: ORDER_WAIT_SECONDS / 60,
+  displayCoinsPerHour: DISPLAY_COINS_PER_HOUR,
+  displayShinePerHour: DISPLAY_SHINE_PER_HOUR,
+};
+
+/** Sets the balance: once, before the game is created — prices must not move under the player's hand. */
+export function setBalance(b: Balance) {
+  ITEMS.forEach((i, n) => (i.price = Math.max(1, Math.round(WRITTEN.price[n] * b.itemPriceMul))));
+  EVERY_TOOL.forEach((t, n) => {
+    t.cost = Math.round(b.toolCost[t.id]);
+    t.levelCost = Math.round(WRITTEN.levelCost[n] * b.toolLevelCostMul);
+  });
+  HELPERS.forEach((h, n) => {
+    h.unlockCost = Math.round(b.helperCost[h.id]);
+    h.upgradeBase = Math.round(WRITTEN.upgradeBase[n] * b.helperLevelCostMul);
+    h.baseRate = WRITTEN.baseRate[n] * b.helperIncomeMul;
+  });
+  FURNITURE_COST_MUL = b.furnitureCostMul;
+  GOLDEN_EVERY = Math.round(b.goldenEvery);
+  GOLDEN_MUL = b.goldenMul;
+  POLISH_MAX_BONUS = b.polishBonus;
+  OFFLINE_CAP_SECONDS = b.offlineCapHours * 3600;
+  OFFLINE_CAP_PER_FURNITURE = b.offlineCapFurnitureHours * 3600;
+  OFFLINE_CAP_MAX_SECONDS = Math.max(b.offlineCapMaxHours, b.offlineCapHours) * 3600;
+  ORDER_COIN_MUL = b.orderCoinMul;
+  ORDER_SHINE = b.orderShine;
+  ORDER_WAIT_SECONDS = b.orderWaitMinutes * 60;
+  DISPLAY_COINS_PER_HOUR = b.displayCoinsPerHour;
+  DISPLAY_SHINE_PER_HOUR = b.displayShinePerHour;
+}

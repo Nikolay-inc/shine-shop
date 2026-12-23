@@ -2,6 +2,7 @@
 // tier prices (shine, and coins for the last tier) and the small bonus each tier gives. Modelled on «Деревня 2.0»
 // in Glowtrail (villageData.ts: BUILDINGS, buildingCost, BONUS, bonusesOf). The actions that spend currencies live
 // in state.ts (upgradeFurniture); the economy model buys furniture with the same tables.
+import { FURNITURE_COST_MUL } from './config';
 
 export type HallId = 'workshop' | 'sales' | 'attic';
 
@@ -102,10 +103,10 @@ export interface FurnitureCost {
 export function furnitureCost(id: string, tier: number): FurnitureCost {
   const f = furnitureById(id)!;
   const h = hallById(f.hall);
-  const t1 = TIER1_SHINE[f.index] * h.shineMul;
+  const t1 = TIER1_SHINE[f.index] * h.shineMul * FURNITURE_COST_MUL;
   if (tier <= 1) return { shine: Math.round(t1), coins: 0 };
   if (tier === 2) return { shine: Math.round(t1 * TIER2_MUL), coins: 0 };
-  return { shine: Math.round(t1 * TIER3_MUL), coins: Math.round((TIER3_COINS[f.index] * h.coinMul) / 100) * 100 };
+  return { shine: Math.round(t1 * TIER3_MUL), coins: Math.round((TIER3_COINS[f.index] * h.coinMul * FURNITURE_COST_MUL) / 100) * 100 };
 }
 
 export const hallOpen = (hall: HallId, restored: number) => restored >= hallById(hall).unlockAt;

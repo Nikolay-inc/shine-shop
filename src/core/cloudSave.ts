@@ -81,12 +81,14 @@ export function planSync(local: SaveData, cloud: CloudSave | null, link: CloudLi
 
 const union = <T>(a: readonly T[], b: readonly T[]): T[] => [...new Set([...a, ...b])];
 
-/** The device keeps its own language and volume; tips seen anywhere are seen. */
+/** The device keeps its own language, volume and answer about statistics; tips seen anywhere are seen, a «no» to
+ *  statistics said anywhere holds where nobody has asked yet. */
 function mergeProfile(local: Profile, first: Profile, second: Profile): Profile {
   return {
     ...local,
     name: first.name || second.name,
     avatar: first.name || !second.name ? first.avatar : second.avatar,
+    analytics: local.analytics || (first.analytics === 'no' || second.analytics === 'no' ? 'no' : ''),
     tipsSeen: union(local.tipsSeen, union(first.tipsSeen, second.tipsSeen)),
   };
 }

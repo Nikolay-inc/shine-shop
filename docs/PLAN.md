@@ -344,7 +344,7 @@ dirtMaterial.ts), Р.3 цвета, шрифты, компоненты (style.css
 
 ### Этап 9. Аналитика, ошибки и телефоны
 
-- [ ] **9.1** Firebase Analytics и Remote Config, согласие
+- [x] **9.1** Firebase Analytics и Remote Config, согласие
 - [ ] **9.2** Sentry
 - [ ] **9.3** Проверка на телефонах и бюджет производительности
 

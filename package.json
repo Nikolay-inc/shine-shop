@@ -19,7 +19,9 @@
     "sprites": "node scripts/sprites.mjs"
   },
   "dependencies": {
+    "@sentry/browser": "11.29.0",
     "@supabase/supabase-js": "2.118.0",
+    "firebase": "13.5.1",
     "three": "^0.170.0",
     "three-mesh-bvh": "^0.8.3"
   },

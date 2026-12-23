@@ -61,6 +61,10 @@ interface TextRun {
 async function contrast(page: Page): Promise<string[]> {
   // tsx keeps function names with an __name helper the page does not have (a string is not transformed)
   await page.evaluate('window.__name = window.__name || ((f) => f)');
+  // a window still opening on a busy computer: what ends by itself is taken to its end
+  await page.evaluate(() => {
+    for (const a of document.getAnimations()) if (Number.isFinite(Number(a.effect?.getComputedTiming().endTime ?? Infinity))) a.finish();
+  });
   // what lies on top of a text is found with elementFromPoint, so every element must take the hit for a moment
   const hits = await page.addStyleTag({ content: '#app, #app *:not(#cat-ring) { pointer-events: auto !important; } #cat-ring { pointer-events: none !important; }' });
   // looping animations (pulses) stop where they are: the boxes and the screenshot must show the same moment
@@ -589,6 +593,22 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   await sleep(300);
   out.push(...(await audit(page, `${lang} account choose`)));
   await page.click('.game-pick');
+  // statistics (9.1): the question and the switch in both states
+  for (const on of [true, false]) {
+    await page.evaluate((on) => {
+      const ui = (window as any).__shine.ui;
+      ui.a.analyticsOn = () => on;
+      ui.renderScreen(true);
+      document.querySelector('.stat-switch')!.scrollIntoView({ block: 'center' });
+    }, on);
+    await sleep(100);
+    out.push(...(await audit(page, `${lang} statistics ${on ? 'on' : 'off'}`)));
+  }
+  await page.evaluate(() => void (window as any).__shine.ui.askConsent());
+  await page.waitForSelector('#consent-no', { visible: true });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} consent`)));
+  await page.click('#consent-no');
   // reset confirmation (from the profile)
   await page.click('[data-action="reset"]');
   await sleep(400);

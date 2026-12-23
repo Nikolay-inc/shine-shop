@@ -535,5 +535,12 @@
   "account.choose_cloud": "Cloud",
   "account.choose_items": "{n, plural, one {# item} other {# items}}",
   "account.choose_cards": "Cards {n}/{m}",
-  "reset.cloud": "The cloud progress will be erased too."
+  "reset.cloud": "The cloud progress will be erased too.",
+  "consent.title": "Help make the game better?",
+  "consent.text": "May we collect statistics: which things you restore and what you spend coins on? No name, no email, no ads.",
+  "consent.note": "You can change your answer in the profile.",
+  "consent.yes": "Yes, I’ll help",
+  "consent.no": "No, thanks",
+  "consent.switch": "Help improve the game",
+  "consent.switch_text": "Statistics without your name or email"
 }

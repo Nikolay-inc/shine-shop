@@ -40,10 +40,14 @@ export interface Profile {
   muted: boolean;
   /** Tips and tutorials already shown (ids). */
   tipsSeen: string[];
+  /** Anonymous statistics (9.1): the player's own answer; '' — not asked yet or never needed. */
+  analytics: AnalyticsChoice;
 }
 
+export type AnalyticsChoice = '' | 'yes' | 'no';
+
 export function defaultProfile(): Profile {
-  return { name: '', avatar: AVATARS[0], lang: null, sound: 1, music: 0.5, muted: false, tipsSeen: [] };
+  return { name: '', avatar: AVATARS[0], lang: null, sound: 1, music: 0.5, muted: false, tipsSeen: [], analytics: '' };
 }
 
 const vol = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : d);
@@ -61,6 +65,7 @@ export function normalizeProfile(p: Partial<Profile> | undefined): Profile {
     music: p.avatar === undefined ? d.music : vol(p.music, d.music),
     muted: typeof p.muted === 'boolean' ? p.muted : d.muted,
     tipsSeen: Array.isArray(p.tipsSeen) ? [...new Set(p.tipsSeen.filter((x): x is string => typeof x === 'string'))] : [],
+    analytics: p.analytics === 'yes' || p.analytics === 'no' ? p.analytics : '',
   };
 }
 
@@ -247,6 +252,16 @@ export class SaveService {
       return typeof d?.profile?.lang === 'string' ? d.profile.lang : null;
     } catch {
       return null;
+    }
+  }
+
+  /** The saved answer about statistics: Remote Config is asked for before the game starts (9.1). */
+  savedAnalytics(): AnalyticsChoice {
+    try {
+      const d = JSON.parse(this.read() ?? 'null') as { profile?: Partial<Profile> } | null;
+      return normalizeProfile(d?.profile).analytics;
+    } catch {
+      return '';
     }
   }
 
