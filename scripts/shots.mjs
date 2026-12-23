@@ -2092,8 +2092,9 @@ async function checkMusic(browser, vw, vh, tag) {
       };
       look();
     });
-    const it = await page.evaluate(() => (({ x, y }) => ({ x, y }))(window.__shine.debugInfo()));
-    await page.mouse.move(it.x - 20, it.y);
+    // from a point on the item: the first one is drawn at random, and left of the centre the magnifier is not there
+    const it = await page.evaluate(() => window.__shine.debugItemPoint() ?? window.__shine.debugInfo());
+    await page.mouse.move(it.x, it.y);
     await page.mouse.down();
     for (let i = 0; i < 24; i++) {
       await page.mouse.move(it.x - 20 + 40 * (i % 2), it.y + (i % 5) * 4);
