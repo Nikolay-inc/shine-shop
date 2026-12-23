@@ -3,6 +3,7 @@
 //  - builds `maskUv` (non-overlapping atlas of the model's UV sets) for the cleaning mask
 //  - rasterizes surface positions into the mask grid (for the 3D brush, dirt generation and progress)
 //  - marks texels that cannot be seen from outside (hidden/inner surfaces) so they never block 100%
+import { timed } from './prepTimes';
 import * as THREE from 'three';
 import { computeBoundsTree, disposeBoundsTree, acceleratedRaycast } from 'three-mesh-bvh';
 import type { ItemLayers } from '../core';
@@ -173,22 +174,23 @@ export function prepareTemplate(src: THREE.Object3D, groupByTexture: boolean, re
     assignMaskUv(parts, keys.map((k) => members(k)), cols, rows);
   };
   assign();
-  let raster = buildRaster(parts, renderer);
-  const before = raster.overlapCount / Math.max(1, raster.coveredCount);
+  let flat = timed('raster', () => rasterize(parts));
+  const before = flat.overlapCount / Math.max(1, flat.coveredCount);
   // Б17: mirrored / stacked UV islands inside one texture share mask texels → cleaning one place cleans another.
   // Repack the islands of every group that has such texels (each island gets its own place) and rebuild.
   if (before > UV_OVERLAP_LIMIT) {
     const S = MASK;
-    for (let k = 0; k < raster.overlap.length; k++) {
-      if (!raster.overlap[k]) continue;
+    for (let k = 0; k < flat.overlap.length; k++) {
+      if (!flat.overlap[k]) continue;
       const cell = Math.min(cols - 1, Math.floor(((k % S) / S) * cols)) + Math.min(rows - 1, Math.floor((Math.floor(k / S) / S) * rows)) * cols;
       if (keys[cell]) repacked.add(keys[cell]);
     }
     assign();
-    raster = buildRaster(parts, renderer);
+    flat = timed('raster', () => rasterize(parts));
   }
+  const raster = buildRaster(flat, parts, renderer); // the visibility pass only for the final layout
   const after = raster.overlapCount / Math.max(1, raster.coveredCount);
-  for (const p of parts) p.geo.computeBoundsTree();
+  timed('tree', () => parts.forEach((p) => p.geo.computeBoundsTree()));
   const uv: UvReport = { before, after, repacked: before > UV_OVERLAP_LIMIT, texels: raster.coveredCount };
 
   return { geos: parts, raster, sizeUnits, radiusUnits: r, box: nbox, uv };
@@ -402,8 +404,17 @@ export function surfaceNormal(geo: THREE.BufferGeometry, a: number, b: number, c
   return out.lengthSq() > 1e-12 ? out.normalize() : out.set(0, 0, 0);
 }
 
+interface Flat {
+  pos: Float32Array;
+  nrm: Float32Array;
+  covered: Uint8Array;
+  overlap: Uint8Array;
+  coveredCount: number;
+  overlapCount: number;
+}
+
 /** Rasterizes all triangles in maskUv space into MASK² texels with item-space positions and normals. */
-function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[], renderer?: THREE.WebGLRenderer): Raster {
+function rasterize(parts: { geo: THREE.BufferGeometry }[]): Flat {
   const S = MASK;
   const N = S * S;
   const pos = new Float32Array(N * 3);
@@ -469,8 +480,21 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
     }
   }
 
+  let coveredCount = 0, overlapCount = 0;
+  for (let k = 0; k < N; k++) {
+    if (covered[k]) coveredCount++;
+    if (overlap[k]) overlapCount++;
+  }
+  return { pos, nrm, covered, overlap, coveredCount, overlapCount };
+}
+
+/** What the brush, the dirt and the progress need, from the rasterized surface. */
+function buildRaster(flat: Flat, parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[], renderer?: THREE.WebGLRenderer): Raster {
+  const S = MASK;
+  const N = S * S;
+  const { pos, nrm, covered, overlap, coveredCount, overlapCount } = flat;
   // visibility: which texels can be seen from outside, and from how many directions (GPU id-render)
-  const vis = renderer ? gpuVisibility(parts, renderer) : null;
+  const vis = renderer ? timed('visibility', () => gpuVisibility(parts, renderer)) : null;
   const visDirs = vis ? vis.dirs : covered.map((c) => (c ? VIS_DIRS / 2 : 0));
   if (vis) for (let k = 0; k < N; k++) if (covered[k] && !vis.seen[k]) covered[k] = 2;
 
@@ -501,12 +525,8 @@ function buildRaster(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[]
       lowNrm[b * 3 + 2] = nrm[rep * 3 + 2];
     }
   }
-  let visibleCount = 0, coveredCount = 0, overlapCount = 0;
-  for (let k = 0; k < N; k++) {
-    if (covered[k] === 1) visibleCount++;
-    if (covered[k]) coveredCount++;
-    if (overlap[k]) overlapCount++;
-  }
+  let visibleCount = 0;
+  for (let k = 0; k < N; k++) if (covered[k] === 1) visibleCount++;
 
   // spatial hash for the brush
   const cells = GRID_DIM * GRID_DIM * GRID_DIM;
@@ -540,17 +560,26 @@ const VIS_BLOCK = 8;
  * `seen` — the texel shows up in some view (dilated by 2 texels in mask space to cover sampling gaps);
  * `dirs` — from how many directions its VIS_BLOCK² block of the mask shows up (open spots ~20, nooks few).
  * Glass is see-through: a second pass without it.
+ * All views go into one target and are read back once per pass: 40 separate readbacks made the CPU wait for the GPU 40
+ * times (9.3).
  */
+const VIS_COLS = 8;
+const VIS_ROWS = VIS_DIRS / VIS_COLS;
+/** Kept between items: its program would be compiled again for each of them. */
+let idMat: THREE.ShaderMaterial | null = null;
+
 function gpuVisibility(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[], renderer: THREE.WebGLRenderer): { seen: Uint8Array; dirs: Uint8Array } {
   const S = MASK;
   const RES = 256;
   const vis = new Uint8Array(S * S);
   const BS = S / VIS_BLOCK;
   const blockDirs = new Uint8Array(BS * BS);
-  /** Last direction (1-based) that saw the block: counts each direction once (many pixels, the glass pass). */
-  const stamp = new Uint8Array(BS * BS);
-  const rt = new THREE.WebGLRenderTarget(RES, RES, { depthBuffer: true });
-  const idMat = new THREE.ShaderMaterial({
+  /** Which directions saw the block already: a bit per direction. */
+  const stamp = new Int32Array(BS * BS * 2);
+  const W = RES * VIS_COLS;
+  const rt = new THREE.WebGLRenderTarget(W, RES * VIS_ROWS, { depthBuffer: true });
+  rt.scissorTest = true;
+  idMat ??= new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     toneMapped: false,
     vertexShader: 'attribute vec2 maskUv; varying vec2 vUv; void main() { vUv = maskUv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -569,7 +598,7 @@ function gpuVisibility(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }
     else opaque.add(new THREE.Mesh(p.geo, idMat));
   }
   const cam = new THREE.OrthographicCamera(-1.05, 1.05, 1.05, -1.05, 0.1, 10);
-  const buf = new Uint8Array(RES * RES * 4);
+  const buf = new Uint8Array(W * RES * VIS_ROWS * 4);
   const prevTarget = renderer.getRenderTarget();
   const prevClear = renderer.getClearColor(new THREE.Color());
   const prevAlpha = renderer.getClearAlpha();
@@ -577,32 +606,41 @@ function gpuVisibility(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }
   renderer.shadowMap.autoUpdate = false;
   renderer.setClearColor(0x000000, 0);
   const n = VIS_DIRS;
-  for (let i = 0; i < n; i++) {
-    // fibonacci sphere directions
-    const y = 1 - (2 * (i + 0.5)) / n;
-    const rr = Math.sqrt(1 - y * y);
-    const phi = i * Math.PI * (3 - Math.sqrt(5));
-    const dir = new THREE.Vector3(Math.cos(phi) * rr, y, Math.sin(phi) * rr);
-    cam.position.copy(dir).multiplyScalar(3);
-    cam.up.set(0, Math.abs(y) > 0.95 ? 0 : 1, Math.abs(y) > 0.95 ? 1 : 0);
-    cam.lookAt(0, 0, 0);
-    cam.updateMatrixWorld();
-    for (const scene of hasGlass ? [all, opaque] : [all]) {
+  for (const scene of hasGlass ? [all, opaque] : [all]) {
+    for (let i = 0; i < n; i++) {
+      // fibonacci sphere directions
+      const y = 1 - (2 * (i + 0.5)) / n;
+      const rr = Math.sqrt(1 - y * y);
+      const phi = i * Math.PI * (3 - Math.sqrt(5));
+      cam.position.set(Math.cos(phi) * rr, y, Math.sin(phi) * rr).multiplyScalar(3);
+      cam.up.set(0, Math.abs(y) > 0.95 ? 0 : 1, Math.abs(y) > 0.95 ? 1 : 0);
+      cam.lookAt(0, 0, 0);
+      cam.updateMatrixWorld();
+      const tx = (i % VIS_COLS) * RES, ty = ((i / VIS_COLS) | 0) * RES;
+      rt.viewport.set(tx, ty, RES, RES);
+      rt.scissor.set(tx, ty, RES, RES);
       renderer.setRenderTarget(rt);
       renderer.clear(true, true, false);
       renderer.render(scene, cam);
-      renderer.readRenderTargetPixels(rt, 0, 0, RES, RES, buf);
-      for (let p = 0; p < RES * RES; p++) {
-        const b = buf[p * 4 + 2];
-        if (!b) continue;
-        const hi = b - 1;
-        const x = buf[p * 4] + 256 * (hi & 1);
-        const yy = buf[p * 4 + 1] + 256 * ((hi >> 1) & 1);
-        vis[yy * S + x] = 1;
-        const blk = ((yy / VIS_BLOCK) | 0) * BS + ((x / VIS_BLOCK) | 0);
-        if (stamp[blk] !== i + 1) {
-          stamp[blk] = i + 1;
-          blockDirs[blk]++;
+    }
+    renderer.readRenderTargetPixels(rt, 0, 0, W, RES * VIS_ROWS, buf);
+    for (let i = 0; i < n; i++) {
+      const bit = i < 32 ? 0 : 1, mask = 1 << (i & 31);
+      const first = (((i / VIS_COLS) | 0) * RES * W + (i % VIS_COLS) * RES) * 4;
+      for (let row = 0; row < RES; row++) {
+        for (let p = first + row * W * 4, end = p + RES * 4; p < end; p += 4) {
+          const b = buf[p + 2];
+          if (!b) continue;
+          const hi = b - 1;
+          const x = buf[p] + 256 * (hi & 1);
+          const yy = buf[p + 1] + 256 * ((hi >> 1) & 1);
+          vis[yy * S + x] = 1;
+          const blk = ((yy / VIS_BLOCK) | 0) * BS + ((x / VIS_BLOCK) | 0);
+          // each direction counts once per block (many pixels, the glass pass)
+          if (!(stamp[blk * 2 + bit] & mask)) {
+            stamp[blk * 2 + bit] |= mask;
+            blockDirs[blk]++;
+          }
         }
       }
     }
@@ -611,7 +649,6 @@ function gpuVisibility(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }
   renderer.setClearColor(prevClear, prevAlpha);
   renderer.shadowMap.autoUpdate = prevShadow;
   rt.dispose();
-  idMat.dispose();
   // dilate 2 texels (sampling gaps between view pixels)
   for (let it = 0; it < 2; it++) {
     const src = vis.slice();
@@ -627,21 +664,23 @@ function gpuVisibility(parts: { geo: THREE.BufferGeometry; mat: THREE.Material }
 
 // ---------- dirt generation (per item instance) ----------
 
-function hash3(x: number, y: number, z: number): number {
-  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 2147483647);
+const mix32 = (h: number) => {
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
+};
+/** Value noise 0..1. Hot: a million calls per item, so the lattice products are computed once per axis (9.3). */
 function noise3(x: number, y: number, z: number): number {
   const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
   const xf = x - xi, yf = y - yi, zf = z - zi;
   const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
-  const l = (a: number, b: number, t: number) => a + (b - a) * t;
-  return l(
-    l(l(hash3(xi, yi, zi), hash3(xi + 1, yi, zi), u), l(hash3(xi, yi + 1, zi), hash3(xi + 1, yi + 1, zi), u), v),
-    l(l(hash3(xi, yi, zi + 1), hash3(xi + 1, yi, zi + 1), u), l(hash3(xi, yi + 1, zi + 1), hash3(xi + 1, yi + 1, zi + 1), u), v),
-    w,
-  );
+  const x0 = Math.imul(xi, 374761393), x1 = Math.imul(xi + 1, 374761393);
+  const y0 = Math.imul(yi, 668265263), y1 = Math.imul(yi + 1, 668265263);
+  const z0 = Math.imul(zi, 2147483647), z1 = Math.imul(zi + 1, 2147483647);
+  const a = mix32(x0 ^ y0 ^ z0), b = mix32(x0 ^ y1 ^ z0), c = mix32(x0 ^ y0 ^ z1), d = mix32(x0 ^ y1 ^ z1);
+  const ab = a + (mix32(x1 ^ y0 ^ z0) - a) * u, bb = b + (mix32(x1 ^ y1 ^ z0) - b) * u;
+  const cb = c + (mix32(x1 ^ y0 ^ z1) - c) * u, db = d + (mix32(x1 ^ y1 ^ z1) - d) * u;
+  const lo = ab + (bb - ab) * v, hi = cb + (db - cb) * v;
+  return lo + (hi - lo) * w;
 }
 function fbm(x: number, y: number, z: number): number {
   return noise3(x, y, z) * 0.55 + noise3(x * 2.1, y * 2.1, z * 2.1) * 0.3 + noise3(x * 4.3, y * 4.3, z * 4.3) * 0.15;
@@ -744,14 +783,23 @@ interface DirtCues {
   convex: (k: number) => number;
 }
 
+/** The same item comes back again and again: its curvature is computed once (9.3). */
+const curvatures = new WeakMap<Raster, Float32Array>();
+
+export function curvatureOf(r: Raster): Float32Array {
+  let c = curvatures.get(r);
+  if (!c) curvatures.set(r, (c = surfaceCurvature(r)));
+  return c;
+}
+
 function dirtCues(r: Raster): DirtCues {
-  const curv = surfaceCurvature(r);
+  const cv = curvatureOf(r);
   const open = Math.max(1, r.visTotal * 0.45); // a flat open surface sees about half the directions
   return {
     cavity: (k) => 1 - Math.min(1, r.visDirs[k] / open),
     up: (k) => (r.nrm ? r.nrm[k * 3 + 1] : 0),
-    concave: (k) => THREE.MathUtils.smoothstep(-curv[k], 3, 20),
-    convex: (k) => THREE.MathUtils.smoothstep(curv[k], 3, 20),
+    concave: (k) => THREE.MathUtils.smoothstep(-cv[k], 3, 20),
+    convex: (k) => THREE.MathUtils.smoothstep(cv[k], 3, 20),
   };
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GOLDEN_EVERY, PUTTY, addPendingOffline, collectPendingOffline, itemById, nextLockedItem, buyHelper, buySkin, buyTool, collectOffline, completeItem, createState, currentPrice, drawGolden,
-  goals, helperById, helperCycle, sellCurrent, startNextItem, tickHelpers, toolById,
+  goals, helperById, helperCycle, peekNextItem, sellCurrent, startNextItem, tickHelpers, toolById,
 } from '../src/core';
 
 describe('golden bag', () => {
@@ -180,5 +180,20 @@ describe('goals', () => {
     s.toolsOwned.push('putty');
     s.restored = 999;
     expect(goals(s)[0].kind).toBe('helper');
+  });
+});
+
+describe('peekNextItem (9.3)', () => {
+  it('tells the item that really comes and changes nothing', () => {
+    const s = createState(77);
+    startNextItem(s);
+    for (let i = 0; i < 150; i++) {
+      completeItem(s);
+      const before = JSON.stringify(s);
+      const next = peekNextItem(s);
+      expect(JSON.stringify(s)).toBe(before);
+      sellCurrent(s);
+      expect(startNextItem(s)).toEqual(next);
+    }
   });
 });

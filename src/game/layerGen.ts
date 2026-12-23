@@ -144,8 +144,8 @@ function lowGrid(r: LayerRaster, cell: number) {
     if (!a) map.set(kk, (a = []));
     a.push(i);
   }
-  /** Low-res samples within `rad` (≤ cell) of the point. */
-  return (x: number, y: number, z: number, rad: number, cb: (i: number) => void) => {
+  /** Is there a low-res sample within `rad` (≤ cell) of the point that `hit` accepts? */
+  return (x: number, y: number, z: number, rad: number, hit: (i: number) => boolean): boolean => {
     const fx = Math.floor(x / cell), fy = Math.floor(y / cell), fz = Math.floor(z / cell);
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
       const list = map.get(((fx + a + 512) * 1024 + (fy + b + 512)) * 1024 + (fz + c + 512));
@@ -153,9 +153,10 @@ function lowGrid(r: LayerRaster, cell: number) {
       for (const i of list) {
         const k = r.low[i];
         const dx = r.pos[k * 3] - x, dy = r.pos[k * 3 + 1] - y, dz = r.pos[k * 3 + 2] - z;
-        if (dx * dx + dy * dy + dz * dz <= rad * rad) cb(i);
+        if (dx * dx + dy * dy + dz * dz <= rad * rad && hit(i)) return true;
       }
     }
+    return false;
   };
 }
 
@@ -205,12 +206,11 @@ export function placeStickers(r: LayerRaster, count: number, hw: number, seed: n
       const px = c[0] + (u[0] * pu * hw + v[0] * pv * hh) * 0.95;
       const py = c[1] + (u[1] * pu * hw + v[1] * pv * hh) * 0.95;
       const pz = c[2] + (u[2] * pu * hw + v[2] * pv * hh) * 0.95;
-      let support = false;
-      near(px, py, pz, hw * 0.4, (j) => {
-        if (support) return;
+      const support = near(px, py, pz, hw * 0.4, (j) => {
+        if (r.lowNrm[j * 3] * n[0] + r.lowNrm[j * 3 + 1] * n[1] + r.lowNrm[j * 3 + 2] * n[2] <= 0.85) return false;
         const kj = r.low[j];
         const d = (r.pos[kj * 3] - px) * n[0] + (r.pos[kj * 3 + 1] - py) * n[1] + (r.pos[kj * 3 + 2] - pz) * n[2];
-        if (dot(lowN(j), n) > 0.85 && Math.abs(d) < hw * 0.3) support = true;
+        return Math.abs(d) < hw * 0.3;
       });
       if (!support) {
         ok = false;
@@ -230,6 +230,8 @@ export function placeStickers(r: LayerRaster, count: number, hw: number, seed: n
     const x = r.pos[k * 3], y = r.pos[k * 3 + 1], z = r.pos[k * 3 + 2];
     for (let s = 0; s < out.length; s++) {
       const st = out[s];
+      const ex = x - st.c[0], ey = y - st.c[1], ez = z - st.c[2];
+      if (ex * ex + ey * ey + ez * ez > (st.hw * st.hw) * 1.25 + st.hh * st.hh + 1e-6) continue; // outside its box for sure
       stickerLocal(st, x, y, z, loc);
       if (Math.abs(loc.d) > st.hw * 0.5 || !insideSticker(loc.lu, loc.lv)) continue;
       // facing: the normal of the low-res block this texel is in (the back of a thin item is excluded)

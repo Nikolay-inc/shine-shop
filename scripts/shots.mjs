@@ -2360,6 +2360,111 @@ async function checkSentry(browser) {
   }
 }
 
+/**
+ * 9.3: the overlay shows live numbers and lets touches through; preparing an item compiles no shader a second time and
+ * reads the GPU back at most twice; the benchmark measures five items and the shop and leaves the save as it was.
+ */
+async function checkPerf(browser) {
+  const bad = (m) => failures.push(`[perf] ${m}`);
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(60_000 * T);
+    page.on('console', (m) => m.type() === 'error' && errors.push(`[perf] ${m.text()}`));
+    page.on('pageerror', (e) => errors.push(`[perf] ${e.message}`));
+    await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (Linux; Android 11; E2E Phone) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36' });
+    await page.goto(URL_, { waitUntil: 'load', timeout: 60_000 * T });
+    await page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+    await page.evaluate(() => window.__shine.debugAction('perf'));
+    await page.waitForFunction(() => /\d+ fps[\s\S]*draw [1-9]/.test(document.querySelector('#perf-overlay')?.textContent ?? '')).catch(() => bad('no numbers in the overlay'));
+    if ((await page.$eval('#perf-overlay', (e) => getComputedStyle(e).pointerEvents).catch(() => '')) !== 'none') bad('the overlay takes touches');
+    await page.evaluate(() => window.__shine.debugAction('perf'));
+    if (await page.$('#perf-overlay')) bad('the overlay stays after it is turned off');
+
+    const work = await page.evaluate(async () => {
+      const g = window.__shine;
+      g.data.profile.tipsSeen.push(...g.introIds().map((id) => `intro:${id}`));
+      const gl = g.stage.renderer.getContext();
+      let links = 0, reads = 0;
+      const link = gl.linkProgram, read = gl.readPixels;
+      gl.linkProgram = (...a) => (links++, link.apply(gl, a));
+      gl.readPixels = (...a) => (reads++, read.apply(gl, a));
+      const load = async (id) => {
+        g.state.current = { itemId: id, rarity: 'common', golden: false, n: 7, done: false };
+        await g.loadCurrent();
+      };
+      await load('compass');
+      await load('watch');
+      links = reads = 0;
+      await load('compass');
+      await load('watch');
+      const again = { links, reads };
+      links = reads = 0;
+      await load('pliers');
+      const out = { again, reads };
+      delete gl.linkProgram;
+      delete gl.readPixels;
+      return out;
+    });
+    if (work.again.links) bad(`${work.again.links} shader programs are compiled again for items that were already on the stand`);
+    if (work.again.reads || work.reads > 2) bad(`readbacks from the GPU: ${work.reads} for a new item, ${work.again.reads} for a known one`);
+
+    // while the before/after window is open the next item is prepared: after the sale nothing is compiled or read back
+    await page.evaluate(() => {
+      const g = window.__shine, gl = g.stage.renderer.getContext();
+      window.__work = 0;
+      for (const f of ['linkProgram', 'readPixels']) {
+        const real = gl[f];
+        gl[f] = (...a) => (window.__work++, real.apply(gl, a));
+      }
+      g.factory.templates.clear(); // whichever item comes next, it is a new one
+      const build = g.factory.build.bind(g.factory);
+      window.__built = [];
+      g.factory.build = (def) => (window.__built.push(def.id), build(def));
+      g.debugCleanAll();
+    });
+    await page.waitForSelector('#sell-btn', { visible: true });
+    await page.waitForFunction(() => window.__work > 0).catch(() => bad('the next item is not prepared while the window is open'));
+    await sleep(1500 * T);
+    await page.evaluate(() => (window.__work = 0));
+    await page.click('#sell-btn');
+    await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean');
+    const late = await page.evaluate(() => window.__work);
+    if (late) bad(`${late} compilations or readbacks after the sale: the next item was not prepared in advance`);
+    // sold at once: nothing is prepared while the next item is being cleaned
+    await page.evaluate(() => {
+      window.__built = [];
+      const old = document.querySelector('#sell-btn'); // the closed window keeps its buttons
+      const seen = new MutationObserver(() => {
+        const b = document.querySelector('#sell-btn');
+        if (b && b !== old) (seen.disconnect(), setTimeout(() => b.click(), 50));
+      });
+      seen.observe(document.querySelector('#app'), { childList: true, subtree: true });
+      window.__shine.debugCleanAll();
+    });
+    await page.waitForFunction(() => window.__built.length > 0 && window.__shine.debugInfo().phase === 'clean');
+    await sleep(1500);
+    const built = await page.evaluate(() => window.__built);
+    if (built.length !== 1) bad(`sold at once: prepared ${built.join(', ')} instead of the next item alone`);
+
+    const saved = () =>
+      page.evaluate(() => {
+        window.__shine.save();
+        const { state: s, profile } = JSON.parse(localStorage.getItem('shine-shop/save'));
+        return JSON.stringify([s.tool, s.helpers, s.furniture, s.restored, s.current?.itemId, s.stats.sessions, s.stats.coinsEarned, profile.tipsSeen]);
+      });
+    const before = await saved();
+    const table = await page.evaluate(() => window.__shine.benchmark(0.4));
+    const rows = table.split('\n').filter((l) => /^\| (?!Scene|---)/.test(l));
+    if (rows.length !== 6 || rows.some((r) => !/\| \d+ fps, p95 [\d.]+, cpu [\d.]+ \| \d+ fps/.test(r) || /\| 0 fps/.test(r))) bad(`the benchmark's table:\n${table}`);
+    const after = await saved();
+    if (before !== after) bad(`the benchmark changed the save: ${before} → ${after}`);
+    console.log(table);
+  } finally {
+    await context.close();
+  }
+}
+
 /** A stand-in for the player's Supabase project: Auth with a code from a letter and the `saves` table, in memory. */
 class FakeCloud {
   constructor() {
@@ -3481,7 +3586,8 @@ if (isMain) {
       step('profile checked'); await checkCloud(browser, 430, 932, '430x932', true);
       step('account checked'); await checkTelemetry(browser, 430, 932, '430x932', true);
       step('statistics checked'); await checkNoWebgl();
-      step('no-webgl checked'); await checkV1Save(browser);
+      step('no-webgl checked'); await checkPerf(browser);
+      step('performance tools checked'); await checkV1Save(browser);
       step('v1 save checked'); await checkReducedMotion(browser);
       step('reduced motion checked', true);
     }

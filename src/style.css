@@ -3280,6 +3280,29 @@ button {
   white-space: normal;
 }
 
+/* the performance overlay and the benchmark's table (9.3): test builds only */
+#perf-overlay {
+  position: absolute;
+  left: 8px;
+  top: 44%; /* the empty strip left of the item; under windows and sheets */
+  z-index: 7;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgb(6 20 15 / 55%); /* the item stays visible under it */
+  color: var(--text);
+  font: 600 13px/1.35 ui-monospace, Menlo, monospace;
+  pointer-events: none;
+}
+.bench-table {
+  margin: 0;
+  max-height: 50vh;
+  overflow: auto;
+  font: 500 13px/1.4 ui-monospace, Menlo, monospace;
+  text-align: left;
+  user-select: text;
+}
+
 /* «Новое» card: live preview of the new layer with a hand doing the gesture */
 .intro-anim {
   position: relative;

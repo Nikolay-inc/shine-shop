@@ -32,6 +32,9 @@ export interface DirtUniforms {
 export const MAX_STICKERS = 3;
 const v3s = () => Array.from({ length: MAX_STICKERS }, () => new THREE.Vector3());
 
+/** Part of the cache key of every item's program. */
+export const DIRT_PROGRAM = 'shine-dirt-v6';
+
 export function createDirtUniforms(): DirtUniforms {
   return {
     uMask: { value: null }, uDirt: { value: null }, uMask2: { value: null }, uDirt2: { value: null }, uGold: { value: 0 }, uShine: { value: 0 }, uSeed: { value: 0 }, uNoise: { value: 1 },
@@ -164,6 +167,6 @@ export function patchMaterial(src: THREE.Material, u: DirtUniforms): THREE.MeshS
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.0, ssDirty * 0.9);\nmetalnessFactor = mix(metalnessFactor, 1.0, uGold * 0.6);\nmetalnessFactor = min(1.0, metalnessFactor + 0.3 * ssPol * step(0.4, metalnessFactor));')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.86, 0.6) * uShine * (1.0 - ssDirty) * 0.5;\ntotalEmissiveRadiance += vec3(1.0, 0.85, 0.55) * (ssWebAmt * uPulse2.x + ssSticker * uPulse2.y + ssCrack * uPulse2.z) * 0.6;\n// polished glint: a crisp highlight from the key light side, moving as the item turns\nfloat ssGl = pow(max(dot(normal, normalize(normalize(vec3(0.3, 0.4, 0.85)) + normalize(vViewPosition))), 0.0), 40.0);\ntotalEmissiveRadiance += vec3(1.0, 0.93, 0.8) * ssGl * ssMask.b * uDull * (1.0 - ssDirty) * 1.6;');
   };
-  m.customProgramCacheKey = () => 'shine-dirt-v6';
+  m.customProgramCacheKey = () => DIRT_PROGRAM;
   return m;
 }

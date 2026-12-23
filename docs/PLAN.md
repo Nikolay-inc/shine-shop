@@ -346,7 +346,7 @@ dirtMaterial.ts), Р.3 цвета, шрифты, компоненты (style.css
 
 - [x] **9.1** Firebase Analytics и Remote Config, согласие
 - [x] **9.2** Sentry
-- [ ] **9.3** Проверка на телефонах и бюджет производительности
+- [x] **9.3** Проверка на телефонах и бюджет производительности (код и замер на компьютере; таблица с 3 телефонов — когда их снимет владелец)
 
 ```text
 Этап 9 «Аналитика, ошибки и телефоны» по плану docs/PLAN.md. Работай по разделу «Работа по плану» в CLAUDE.md, подшаги по порядку. Образец — Nikolay-inc/glowtrail: src/analytics/ (events.ts, firebase.ts, remoteConfig.ts, config.ts, index.ts), src/scenes/ConsentScene.ts, src/monitoring/ (sentryConfig.ts, sentry.ts), README «Аналитика и ошибки». Проекты Firebase и Sentry — отдельные для Shine Shop. В вебе — JS SDK; нативные плагины подключатся на шаге 11.1.

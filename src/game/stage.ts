@@ -1,4 +1,5 @@
 // Three.js stage: green workshop backdrop, bench, neutral-warm key light with a soft shadow, the item pivot, picking.
+import { DIRT_PROGRAM } from './dirtMaterial';
 import { reportGl } from '../monitoring';
 import * as THREE from 'three';
 import { StudioEnvironment } from './studioEnv';
@@ -218,8 +219,33 @@ export class Stage {
    * @param sizeCm  real largest dimension of the item
    * @param radiusCm real bounding-sphere radius (= 1 world unit, since items are normalized to a unit sphere)
    */
+  /**
+   * The shader programs of the items stay alive when their materials go (9.3): three.js deletes a program with its last
+   * material, and the next item compiled the same one again — more than half of its preparation. There are only a few
+   * kinds (glass, with or without a normal map…).
+   */
+  private keepPrograms() {
+    for (const p of (this.renderer.info.programs ?? []) as { cacheKey: string; usedTimes: number }[]) {
+      if (this.kept.has(p) || !p.cacheKey.includes(DIRT_PROGRAM)) continue;
+      this.kept.add(p);
+      p.usedTimes++;
+    }
+  }
+  private kept = new WeakSet<object>();
+
+  /** Compiles what an item needs while another one is on the stand (9.3); the browser does it in the background if it can. */
+  async warm(item: PreparedItem): Promise<void> {
+    try {
+      await this.renderer.compileAsync(item.root, this.camera, this.scene);
+      this.keepPrograms();
+    } finally {
+      for (const m of item.meshes) (m.material as THREE.Material).dispose();
+    }
+  }
+
   setItem(item: PreparedItem | null, sizeCm = 20, radiusCm = 12) {
     if (this.item) {
+      this.keepPrograms();
       this.pivot.remove(this.item.root);
       // geometry is cached per item type (ItemFactory); only materials are per instance
       for (const m of this.item.meshes) (m.material as THREE.Material).dispose();

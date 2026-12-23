@@ -117,7 +117,7 @@ export interface UiActions {
 type SheetKind = 'shop' | 'helpers';
 export type TabId = 'workshop' | 'store' | 'collection' | 'profile';
 /** Debug menu actions (a developer's tool, in English like ?debug=uv). */
-export const DEBUG_ACTIONS = { coins: '+10 000 coins', shine: '+500 shine', hour: '+1 hour', day: '+1 day', now: 'Real time', reset: 'Reset progress' } as const;
+export const DEBUG_ACTIONS = { coins: '+10 000 coins', shine: '+500 shine', hour: '+1 hour', day: '+1 day', now: 'Real time', perf: 'FPS overlay', bench: 'Benchmark', reset: 'Reset progress' } as const;
 export type DebugAction = keyof typeof DEBUG_ACTIONS;
 export const TABS: readonly TabId[] = ['workshop', 'store', 'collection', 'profile'];
 const TAB_ICON: Record<TabId, string> = { workshop: ICONS.workshop, store: ICONS.store, collection: ICONS.album, profile: ICONS.profile };
@@ -1977,6 +1977,35 @@ export class Ui {
       if (!r) return;
       this.a.debugAction(r as DebugAction);
       if (r !== 'coins' && r !== 'shine') return;
+    }
+  }
+
+  /** The performance overlay (9.3): plain text over everything, touches go through it; null — off. */
+  perfText(text: string | null) {
+    let el = this.root.querySelector<HTMLElement>('#perf-overlay');
+    if (text === null) return void el?.remove();
+    if (!el) {
+      el = document.createElement('pre');
+      el.id = 'perf-overlay';
+      this.root.append(el);
+    }
+    el.textContent = text;
+  }
+
+  /** The benchmark's table: to be copied and sent. */
+  async benchResult(text: string): Promise<void> {
+    for (;;) {
+      const r = await this.modal.open({
+        cls: 'bench-win',
+        title: 'Benchmark',
+        body: `<pre class="bench-table">${esc(text)}</pre>`,
+        buttons: [
+          { id: 'close', html: 'Close' },
+          { id: 'copy', html: 'Copy' },
+        ],
+      });
+      if (r !== 'copy') return;
+      this.toast((await copyText(text)) ? 'Copied' : 'Copy failed');
     }
   }
 

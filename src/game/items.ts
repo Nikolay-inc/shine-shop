@@ -47,6 +47,12 @@ export class ItemFactory {
     if (this.hasModel(def)) void this.load(def.model!);
   }
 
+  /** The benchmark (9.3): the model is downloaded, but the item is prepared from the beginning. */
+  async forget(def: ItemDef) {
+    if (this.hasModel(def)) await this.load(def.model!);
+    this.templates.delete(def.id);
+  }
+
   private load(key: string): Promise<THREE.Object3D | null> {
     let p = this.cache.get(key);
     if (!p) {
@@ -70,10 +76,10 @@ export class ItemFactory {
    * Returns the item plus its real size in cm (from the model, metres → cm; fallback: config).
    */
   async build(def: ItemDef): Promise<{ item: PreparedItem; sizeCm: number; radiusCm: number }> {
-    let t = this.templates.get(def.id);
     const sizeCm = def.sizeCm;
+    const loaded = !this.templates.has(def.id) && this.hasModel(def) ? await this.load(def.model!) : null;
+    let t = this.templates.get(def.id); // after the download: it may have been prepared meanwhile (`prepareAhead`)
     if (!t) {
-      const loaded = this.hasModel(def) ? await this.load(def.model!) : null;
       const src = loaded && def.nodes ? pickNodes(loaded, def.nodes) : loaded;
       t = src ? prepareTemplate(src, true, this.renderer) : prepareTemplate(buildProcedural(def.shape, def.look), false, this.renderer);
       // cache only the intended look: a fallback after a failed download must not stick

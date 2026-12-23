@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, FLAGS, OFFLINE_AD_MUL, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
-  sanitizeName, nameAllowed, defaultProfile, goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
+  sanitizeName, nameAllowed, defaultProfile, goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, peekNextItem, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
 } from '../core';
@@ -15,14 +15,16 @@ import type { SyncHost } from '../cloud/sync';
 import { gameNow, moveTime, timeShift } from './gameTime';
 import { Ui, type DebugAction, type GameCard, type TabId, type UiActions } from '../ui/ui';
 import { fmtDec, fmtDuration, fmtNum, getLocale, hasKey, t, tk } from '../i18n';
+import { benchTable, FrameLog, overlayText, type BenchRow, type SceneInfo } from './perfMeter';
+import { prepTimes, prepTotal, resetPrepTimes, timed } from './prepTimes';
 import { playerProperties, type Telemetry } from '../analytics';
-import { describeDevice, describePlayer, reportCrumb, reportGl } from '../monitoring';
+import { describeDevice, describePlayer, deviceModel, graphicsInfo, reportCrumb, reportGl } from '../monitoring';
 import { showWebglScreen } from '../ui/fatal';
 import { BRUSH_SCALE, DAB } from './brush';
 import { Cleaner } from './cleaner';
 import { Fx } from './fx';
 import { Input } from './input';
-import { makeDirt, shaderNoiseScale, type PreparedItem } from './itemPrep';
+import { curvatureOf, makeDirt, shaderNoiseScale, type PreparedItem } from './itemPrep';
 import { setStickerUniforms, stickerAtlas } from './stickerArt';
 import { IntroPreview } from './introCard';
 import { ItemFactory } from './items';
@@ -50,6 +52,9 @@ export function safeStorage(): Storage | null {
 const REOPEN_KEY = 'shine-shop/reopen';
 /** The reload was for a save from the cloud: say so once the game is open. */
 const CLOUD_NOTE_KEY = 'shine-shop/cloud-note';
+const OVERLAY_KEY = 'shine-shop/perf-overlay';
+/** The heavy ones: many triangles or materials, all the layers (docs/PLAN.md, 9.3). */
+const BENCH_ITEMS = ['oillamp', 'chest', 'microscope', 'camera', 'horse'];
 /** Playing this long without any event is still worth a cloud save when the game is put away. */
 const CLOUD_PLAY_S = 30;
 const RARITY_ORDER = ['common', 'rare', 'epic'];
@@ -231,6 +236,7 @@ export class Game {
     (window as unknown as { __shine: Game }).__shine = this; // debug / e2e hook (before any waiting window)
     (window as unknown as { __shineFlags: typeof FLAGS }).__shineFlags = FLAGS; // feature flags for e2e (5.3)
     if (new URLSearchParams(location.search).get('debug') === 'uv') void this.showUvReport();
+    if (DEBUG_MENU && safeStorage()?.getItem(OVERLAY_KEY)) this.overlay = true;
     this.reopenTab();
     this.save(); // the pending reward is saved before the window shows: a reload cannot lose or double it
     this.account.onChange = () => this.ui.refreshAccount();
@@ -271,6 +277,7 @@ export class Game {
 
   private readonly syncHost: SyncHost = {
     snapshot: () => {
+      if (this.benching) return this.benching; // the benchmark plays with the state: the account must not see it
       this.data.state = this.state;
       this.data.events = this.log.events;
       this.data.lastSeen = gameNow();
@@ -505,6 +512,22 @@ export class Game {
 
   // ---------- items ----------
 
+  /**
+   * While the player looks at the before/after window, the next item is prepared (9.3): its model, mask, visibility and
+   * shaders. The still picture hides the hitch, and after the sale only the dirt is left to do.
+   */
+  private async prepareAhead() {
+    // sold at once: the next item is on the stand already
+    if (!this.state.current?.done || this.stage.contextLost || this.dayNext) return;
+    try {
+      const { item } = await this.factory.build(currentDef(peekNextItem(this.state)));
+      curvatureOf(item.raster);
+      await this.stage.warm(item);
+    } catch (e) {
+      console.warn('the next item is not prepared in advance', e); // it is prepared as usual then
+    }
+  }
+
   private newItem() {
     if (!(this.dayNext && startDayItem(this.state))) startNextItem(this.state);
     this.itemStarted();
@@ -523,8 +546,9 @@ export class Game {
     const def = currentDef(c);
     this.phase = 'loading';
     this.ui.setLoading(true);
+    resetPrepTimes();
     const { item, sizeCm, radiusCm } = await this.factory.build(def);
-    const dirt = makeDirt(item.raster, def.layers, c.n * 7919 + def.price, START_VIEW, radiusCm);
+    const dirt = timed('dirt', () => makeDirt(item.raster, def.layers, c.n * 7919 + def.price, START_VIEW, radiusCm));
     item.uniforms.uNoise.value = shaderNoiseScale(radiusCm);
     for (const tex of this.dirtTex) tex.dispose();
     this.dirtTex = [dirt.texture, dirt.texture2];
@@ -547,12 +571,14 @@ export class Game {
     this.streakLog = [];
     this.ui.refresh();
     this.updateHudZones(); // goals may have changed height (two-line names)
+    const view0 = performance.now();
     this.stage.setItem(item, sizeCm, radiusCm);
     this.item = item;
     this.ui.setItem(def.id, c.rarity, c.golden, sizeCm, !!c.day);
     this.ui.setProgress(0);
     this.ui.setLoading(false);
-    this.beforeShot = this.stage.snapshot(FINISH_SHOT);
+    this.beforeShot = this.stage.snapshot(FINISH_SHOT); // the first frame of the item: textures go to the GPU here
+    prepTimes.view = performance.now() - view0;
     if (this.stage.outOfMemory()) reportGl('out_of_memory', { ...this.stage.renderer.info.memory });
     this.beforeAngles = { yaw: this.stage.yaw, pitch: this.stage.pitch };
     this.syncCaches();
@@ -561,7 +587,7 @@ export class Game {
     c.startedAt ??= gameNow();
     c.activeSeconds ??= 0;
     this.phase = 'clean';
-    await this.introduceNew(def);
+    if (!this.benching) await this.introduceNew(def);
     // warm up upcoming models in the background
     for (const it of preloadItems(this.state.restored)) this.factory.preload(it);
   }
@@ -1236,6 +1262,7 @@ export class Game {
       }
     }
     let after = this.stage.snapshot(FINISH_SHOT);
+    setTimeout(() => void this.prepareAhead(), 700); // the window has opened
     const orderSlot = matchingOrders(this.state)[0];
     // sell, polish, (6.2) put it on a showcase or (6.3) give it to an order; closing the showcase window goes back
     for (;;) {
@@ -2113,6 +2140,8 @@ export class Game {
     if (id === 'coins') this.state.economy.coins += 10_000;
     else if (id === 'shine') this.state.economy.shine += 500;
     else if (id === 'reset') this.uiActions().resetProgress();
+    else if (id === 'perf') return this.setOverlay(!this.overlay);
+    else if (id === 'bench') return void this.benchmark().then((r) => this.ui.benchResult(r)).then(() => this.reopen('profile'));
     else {
       this.save();
       this.resetting = true; // the unload must not stamp the save with the moved clock
@@ -2122,6 +2151,96 @@ export class Game {
     }
     this.save();
     this.ui.refresh();
+  }
+
+  // ---------- performance overlay and benchmark (9.3) ----------
+
+  private overlay = false;
+  private overlayT = 0;
+  private frameLog = new FrameLog();
+  /** The player's data as they were before the benchmark: it plays with the state, and nothing of that is saved. */
+  private benching: SaveData | null = null;
+
+  private setOverlay(on: boolean) {
+    this.overlay = on;
+    try {
+      if (on) localStorage.setItem(OVERLAY_KEY, '1');
+      else localStorage.removeItem(OVERLAY_KEY);
+    } catch {
+      /* no storage: until the reload */
+    }
+    this.frameLog.take();
+    if (!on) this.ui.perfText(null);
+  }
+
+  private sceneInfo(): SceneInfo {
+    const { info } = this.stage.renderer;
+    const heap = (performance as { memory?: { usedJSHeapSize: number } }).memory;
+    return { calls: info.render.calls, triangles: info.render.triangles, geometries: info.memory.geometries, textures: info.memory.textures, pixelRatio: this.stage.renderer.getPixelRatio(), heapMb: heap ? heap.usedJSHeapSize / 1e6 : null, prepMs: prepTotal() };
+  }
+
+  /** The end of every frame. */
+  private perfFrame(frameMs: number, start: number) {
+    if (!this.overlay && !this.benching) return;
+    if (frameMs) this.frameLog.push(frameMs, performance.now() - start);
+    if (this.benching) return;
+    this.overlayT += frameMs;
+    if (this.overlayT < 500) return;
+    this.overlayT = 0;
+    this.ui.perfText(overlayText(this.frameLog.take(), this.sceneInfo()));
+  }
+
+  /** The finger of the benchmark: strokes over the item while it turns. */
+  private benchStroke(now: number) {
+    const { x, y, r } = this.itemPx;
+    const at = (t: number) => [x + Math.sin(t / 170) * r * 0.55, y + Math.sin(t / 1100) * r * 0.6] as const;
+    this.cleanMove(...at(now - 16), ...at(now));
+    this.stage.rotate(1.5, 0);
+    if (this.cleaner.progress > 0.8) this.cleaner.restart();
+  }
+
+  /** Five heavy items and the shop: preparation, frames at the screen's pixel ratio and at 1. Then the game reloads. */
+  async benchmark(seconds = 3): Promise<string> {
+    this.save();
+    this.benching = structuredClone(this.data);
+    this.resetting = true; // nothing is saved from here on
+    this.touring = true; // no windows of their own accord
+    const s = this.state, max = this.stage.maxPixelRatio, rows: BenchRow[] = [];
+    this.data.profile.tipsSeen.push(TIP_HAND, TIP_SHOP, TIP_SHOP_START);
+    s.tool = 'laser';
+    s.helpers.bench = 8;
+    this.syncCaches();
+    const wait = (t: number) => new Promise((r) => setTimeout(r, t));
+    const measure = async (pr: number) => {
+      this.stage.setPixelRatio(pr);
+      await wait(400);
+      this.frameLog.take();
+      await wait(seconds * 1000);
+      return this.frameLog.take();
+    };
+    const scene = async (name: string, prepMs: number | null, aheadMs: number | null) => {
+      const full = await measure(max), { calls, triangles } = this.sceneInfo(), low = await measure(1);
+      rows.push({ name, prepMs, aheadMs, full, low, calls, triangles });
+      this.stage.setPixelRatio(max);
+    };
+    this.ui.setTab('workshop');
+    for (const id of BENCH_ITEMS) {
+      const def = itemById(id);
+      await this.factory.forget(def);
+      s.current = { itemId: id, rarity: 'common', golden: false, n: 7, done: false };
+      await this.loadCurrent();
+      const fresh = prepTotal();
+      await wait(300);
+      await this.loadCurrent(); // its model, mask and shaders are ready, as after `prepareAhead`
+      await scene(id, fresh, prepTotal());
+    }
+    for (const f of FURNITURE) s.furniture[f.id] = 2;
+    s.restored = Math.max(s.restored, 60);
+    this.ui.setTab('store');
+    await wait(1500);
+    await scene('shop', null, null);
+    const g = graphicsInfo(this.stage.renderer.getContext());
+    return benchTable([`${await deviceModel()} — ${g.gpu}`, `${screen.width}×${screen.height}, version ${APP_VERSION} (${APP_BUILD})`], rows, max);
   }
 
   private selectSkin(id: string) {
@@ -2359,6 +2478,7 @@ export class Game {
     this.dailyFrame(dt);
     this.ui.cat.frame(now, !this.away && this.phase === 'clean' && this.input.cleaning);
 
+    const start = performance.now();
     // fps over 2 s windows → adaptive pixel ratio (src/core/quality.ts)
     const frameMs = this.fpsLast ? now - this.fpsLast : 0;
     this.fpsLast = now;
@@ -2366,7 +2486,7 @@ export class Game {
     this.fpsT += frameMs / 1000;
     if (frameMs > this.qWin.maxFrameMs) this.qWin.maxFrameMs = frameMs;
     if (this.phase === 'loading') this.qWin.loading = true;
-    if (document.hidden) this.qWin.hidden = true;
+    if (document.hidden || this.benching) this.qWin.hidden = true;
     if (this.fpsT >= 2) {
       this.fps = this.frames / this.fpsT;
       const pr = this.stage.renderer.getPixelRatio();
@@ -2391,11 +2511,13 @@ export class Game {
       this.ui.refreshCoins();
       if (this.tab === 'store' && this.shop) this.shopFrame(dt);
       this.tickSave(dt);
+      this.perfFrame(frameMs, start);
       return;
     }
 
     this.ui.drawHelper(dt);
     this.tipFrame(dt);
+    if (this.benching && this.phase === 'clean') this.benchStroke(now);
 
     // cleaning: scrub-in-place while holding, sound by finger speed, progress
     if (this.phase === 'clean') {
@@ -2465,6 +2587,7 @@ export class Game {
     this.fx.update(dt);
 
     this.tickSave(dt);
+    this.perfFrame(frameMs, start);
   };
 
   private tickSave(dt: number) {

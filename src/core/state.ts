@@ -255,6 +255,11 @@ export function startNextItem(s: GameState): CurrentItem {
   return s.current;
 }
 
+/** Which item comes after the restored one: the same draw on a copy (9.3 — it is prepared in advance). */
+export function peekNextItem(s: GameState): CurrentItem {
+  return startNextItem(structuredClone(s));
+}
+
 /**
  * An unlocked item without an album card comes first (4.3): a new card arrives as soon as its item opens, so the
  * unlock curve sets the pace of new cards. Of several, the earliest unlocked; ties are drawn with `r`.
