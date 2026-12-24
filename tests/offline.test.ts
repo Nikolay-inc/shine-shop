@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   HELPERS, OFFLINE_AD_MUL, OFFLINE_CAP_MAX_SECONDS, OFFLINE_CAP_SECONDS, addPendingOffline, collectPendingOffline,
-  createState, helperCycle, offlineCap, offlineCapSeconds, offlineEarnings, offlineItems, tickHelpers, totalHelperRate,
+  creditReturn, OFFLINE_WINDOW_SECONDS, createState, helperCycle, offlineCap, offlineCapSeconds, offlineEarnings, offlineItems, tickHelpers, totalHelperRate,
 } from '../src/core';
 import { SaveService } from '../src/core/save';
 
@@ -97,5 +97,23 @@ describe('offline income counts time, not frames (1.2)', () => {
     const rate = totalHelperRate({ bench: 5, bath: 3 });
     expect(Math.abs(offlineEarnings({ bench: 5, bath: 3 }, 600) - rate * 600)).toBeLessThan(1);
     expect(offlineEarnings({ bench: 5, bath: 3 }, 600)).toBeGreaterThanOrEqual(a);
+  });
+});
+
+describe('the game is opened again', () => {
+  it('a break under a minute is paid without the return window, a longer one waits in it', () => {
+    const s = createState(1);
+    s.helpers.bench = 12;
+    creditReturn(s, 20);
+    expect(s.pendingOffline).toBeNull();
+    const paid = s.economy.coins;
+    expect(paid).toBeGreaterThan(0);
+    creditReturn(s, OFFLINE_WINDOW_SECONDS);
+    expect(s.pendingOffline!.coins).toBeGreaterThan(0);
+    expect(s.economy.coins).toBe(paid);
+    // a reward that waits already is not lost by a quick reload
+    const p = s.pendingOffline!.coins;
+    creditReturn(s, 5);
+    expect(s.pendingOffline!.coins).toBe(p);
   });
 });

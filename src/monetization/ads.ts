@@ -9,6 +9,10 @@ export type RewardedResult = 'rewarded' | 'dismissed' | 'failed';
 
 export interface AdsProvider {
   readonly supported: boolean;
+  /** The law here lets the player change the answer about ads: the profile shows a button (known after start()). */
+  readonly privacyOptions?: boolean;
+  /** Google's consent form once more. Never throws. */
+  openPrivacy?(): Promise<void>;
   /** Consent where the law needs it, then the SDK and the first loads. Never throws. */
   start(): Promise<void>;
   /** Waits for the video to load (up to AD_LOAD_TIMEOUT_MS), shows it and resolves when it is closed. */
@@ -76,7 +80,8 @@ export function fakeAds(opts: FakeAds = {}): AdsProvider {
 type Handle = { remove(): Promise<void> };
 /** The part of @capacitor-community/admob (7.x) the game uses; the shell passes the plugin itself. */
 export interface AdMobPlugin {
-  requestConsentInfo(o?: object): Promise<{ status: string; isConsentFormAvailable?: boolean; canRequestAds: boolean }>;
+  requestConsentInfo(o?: object): Promise<{ status: string; isConsentFormAvailable?: boolean; canRequestAds: boolean; privacyOptionsRequirementStatus?: string }>;
+  showPrivacyOptionsForm(): Promise<void>;
   showConsentForm(): Promise<{ canRequestAds: boolean }>;
   requestTrackingAuthorization(): Promise<void>;
   initialize(o: object): Promise<void>;
@@ -121,10 +126,12 @@ export function admobAds(plugin: AdMobPlugin, platform: AppPlatform, units: AdUn
   const video = new Slot(() => plugin.prepareRewardVideoAd({ adId: units.rewarded }));
   const page = new Slot(() => plugin.prepareInterstitial({ adId: units.interstitial }));
   let started: Promise<boolean> | null = null;
+  let options = false;
 
   /** May ads be requested at all? The form of Google (UMP) appears only where the law needs it. */
   const consent = async (): Promise<boolean> => {
     const info = await timeout(plugin.requestConsentInfo(), CONSENT_TIMEOUT_MS, null);
+    options = info?.privacyOptionsRequirementStatus === 'REQUIRED';
     if (!info) return true; // no answer: Google itself serves only what is allowed without consent
     if (info.isConsentFormAvailable && info.status === 'REQUIRED') return (await plugin.showConsentForm()).canRequestAds; // the player reads it as long as needed
     return info.canRequestAds;
@@ -167,6 +174,10 @@ export function admobAds(plugin: AdMobPlugin, platform: AppPlatform, units: AdUn
 
   return {
     supported: true,
+    get privacyOptions() {
+      return options;
+    },
+    openPrivacy: () => plugin.showPrivacyOptionsForm().catch(() => undefined),
     start: () => start().then(() => undefined),
     async rewarded() {
       if (!(await start()) || !(await timeout(video.load(), AD_LOAD_TIMEOUT_MS, false))) return 'failed';

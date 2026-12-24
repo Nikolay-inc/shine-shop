@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
-  addPendingOffline, collectPendingOffline, OFFLINE_AD_MUL, SELL_AD_MUL, interstitialDecision, recordInterstitial, recordRewarded, remoteValues, rewardedOffered, boostsLeft, type AdPlace, PRODUCTS, STARTER_FROM, applyOwned, creditPurchase, starterDue, type ProductKey, type StoreOwned, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
+  addPendingOffline, creditReturn, collectPendingOffline, OFFLINE_AD_MUL, SELL_AD_MUL, interstitialDecision, recordInterstitial, recordRewarded, remoteValues, rewardedOffered, boostsLeft, type AdPlace, PRODUCTS, STARTER_FROM, applyOwned, creditPurchase, starterDue, type ProductKey, type StoreOwned, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   sanitizeName, nameAllowed, defaultProfile, goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, peekNextItem, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
   type EventType, type GameEvent, type GameState, type ItemDef, type KV, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
@@ -237,7 +237,7 @@ export class Game {
     // offline income since the last session (added to the pending reward; credited on «Забрать»)
     if (!isNew) {
       const away = this.saves.secondsAway(data);
-      addPendingOffline(this.state, away);
+      creditReturn(this.state, away);
       tickOrders(this.state, away);
     }
     tickOrders(this.state, 0);
@@ -566,6 +566,12 @@ export class Game {
     this.resetting = true;
     this.saves.reset({ ...defaultProfile(), lang, sound, music, muted, tipsSeen, analytics });
     void this.thumbs.clear().finally(() => this.reopen('profile'));
+  }
+
+  /** The game goes on here as a guest's: only the account and the cloud save are gone. */
+  private async deleteAccount() {
+    const why = await this.account.remove();
+    this.ui.toast(t(why === null ? 'account.deleted' : why === 'network' ? 'account.err_network' : 'account.err_other'));
   }
 
   // ---------- the cat's introductions (7.3) ----------
@@ -1513,6 +1519,11 @@ export class Game {
       }
     }
     let note: string | undefined; // why a video gave nothing
+    // the picture is of the finished item: neither the last of the dirt, still fading on a slow phone, nor the flash
+    // of the finish, which turned brass white (Б23)
+    this.cleaner.fillAll(1);
+    this.cleaner.flush();
+    if (this.item) this.item.uniforms.uShine.value = 0;
     let after = this.stage.snapshot(FINISH_SHOT);
     setTimeout(() => void this.prepareAhead(), 700); // the window has opened
     const orderSlot = matchingOrders(this.state)[0];
@@ -2334,6 +2345,9 @@ export class Game {
       verifyCode: (email, code) => this.account.verify(email, code),
       signInWith: (provider) => this.account.signInWith(provider),
       signOut: () => void this.signOut(),
+      deleteAccount: () => void this.deleteAccount(),
+      adPrivacy: () => this.ads.privacyOptions === true,
+      openAdPrivacy: () => void this.ads.openPrivacy?.(),
       debugAction: (id) => this.debugAction(id),
       statsData: () => this.statsData(),
       isMuted: () => this.data.profile.muted,

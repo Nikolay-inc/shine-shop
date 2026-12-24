@@ -1733,7 +1733,7 @@ button {
     display: none;
   }
 }
-@container (max-width: 399px) {
+@container (max-width: 439px) {
   .store-row .store-btn {
     padding: 6px 10px;
     font-size: var(--fs-caption);
@@ -3391,6 +3391,20 @@ button {
 .account-card.in .btn {
   width: 100%;
 }
+/* rare and final: a quiet line, not a button like «Выйти» */
+.acc-delete {
+  width: 100%;
+  min-height: 40px;
+  margin: -4px 0 -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-caption);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .auth-win .btn {
   width: 100%;
   margin: 0;
@@ -4162,9 +4176,10 @@ button.acard {
 }
 .acard b {
   display: block;
-  padding: 0 6px;
+  padding: 0 1px;
   font-size: var(--fs-caption);
-  font-weight: 800;
+  font-weight: 700;
+  letter-spacing: -0.02em; /* «Керамическая», «инструментов» on a 360 px screen */
   line-height: 1.15;
   flex: 1;
 }

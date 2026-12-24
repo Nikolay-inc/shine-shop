@@ -140,6 +140,21 @@ export class Account {
     if (this.user) this.sync?.hide();
   }
 
+  /** Deletes the account with its cloud save (supabase/002_delete_account.sql); null — done, else why not (still signed in). */
+  async remove(): Promise<AuthProblem | null> {
+    try {
+      const { error } = await (await this.api()).rpc('delete_account');
+      if (error) return authProblem(error);
+    } catch (e) {
+      return authProblem(e);
+    }
+    this.sync?.stop();
+    this.user = null;
+    await this.client!.auth.signOut({ scope: 'local' }).catch(() => undefined);
+    this.onChange();
+    return null;
+  }
+
   /** Everything goes to the cloud first; false — no connection, still signed in (or the progress would be lost). */
   async signOut(): Promise<boolean> {
     if (!(await this.sync?.flush())) return false;

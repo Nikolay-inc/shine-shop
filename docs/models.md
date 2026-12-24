@@ -33,7 +33,7 @@ wall decoration, industrial), убирает растения, мебель, п�
 | Кинокамера (`videocam`) | [vintage_video_camera](https://polyhaven.com/a/vintage_video_camera) | Часы и приборы | 14398 | 407 | кинокамера 1960-х: металл с ржавчиной, объективы, компактная |
 | Кассетный магнитофон (`cassette`) | [cassette_player](https://polyhaven.com/a/cassette_player) | Часы и приборы | 4830 | 358 | пластик и решётка динамика: другой материал, ровные стороны для наклеек |
 | Бортовой прибор (`instrument`) | [vintage_spacecraft_instrument](https://polyhaven.com/a/vintage_spacecraft_instrument) | Часы и приборы | 13279 | 403 | бортовой прибор со шкалой и разъёмами: крупный металлический корпус, ржавчина и наклейки |
-| Эмалированная кастрюля (`enamelpot`) | [pot_enamel_01](https://polyhaven.com/a/pot_enamel_01) | Чайный стол | 11416 | 197 | эмаль со сколами — естественное место для трещин и замазки |
+| Эмалевая кастрюля (`enamelpot`) | [pot_enamel_01](https://polyhaven.com/a/pot_enamel_01) | Чайный стол | 11416 | 197 | эмаль со сколами — естественное место для трещин и замазки |
 | Резная тарелка (`woodplate`) | [carved_wooden_plate](https://polyhaven.com/a/carved_wooden_plate) | Чайный стол | 2112 | 160 | резное дерево: плоская вещь, трещины по волокнам |
 | Деревянная миска (`woodbowl`) | [wooden_bowl_02](https://polyhaven.com/a/wooden_bowl_02) | Чайный стол | 4666 | 411 | маленькая деревянная миска, внутренняя и внешняя стенки |
 | Электрочайник (`elkettle`) | [vintage_electric_kettle](https://polyhaven.com/a/vintage_electric_kettle) | Чайный стол | 14399 | 422 | хромированный чайник: полировка даёт яркие блики |
@@ -80,7 +80,7 @@ wall decoration, industrial), убирает растения, мебель, п�
 | Разводной ключ (`wrench`) | [adjustable_wrench](https://polyhaven.com/a/adjustable_wrench) | Мастерская деда | 2695 | 436 |
 | Заварочный чайник (`teapot`) | [tea_set_01](https://polyhaven.com/a/tea_set_01) | Чайный стол | 23574 | 293 |
 | Бинокль (`binocular`) | [vintage_binocular](https://polyhaven.com/a/vintage_binocular) | Морское | 14399 | 437 |
-| Металлический кувшин (`metaljug`) | [metal_jug](https://polyhaven.com/a/metal_jug) | Чайный стол | 6040 | 177 |
+| Жестяной кувшин (`metaljug`) | [metal_jug](https://polyhaven.com/a/metal_jug) | Чайный стол | 6040 | 177 |
 | Латунный котелок (`kettle`) | [brass_pot_02](https://polyhaven.com/a/brass_pot_02) | Чайный стол | 1672 | 124 |
 | Бронзовый конь (`horse`) | [horse_statue_01](https://polyhaven.com/a/horse_statue_01) | Гостиная | 14998 | 309 |
 | Старинная ваза (`vase`) | [antique_ceramic_vase_01](https://polyhaven.com/a/antique_ceramic_vase_01) | Гостиная | 9408 | 176 |

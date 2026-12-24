@@ -301,6 +301,38 @@ async function checkGoalNames(page: Page, lang: string): Promise<string[]> {
   return bad.map((b) => `[${lang} goal names] ${b}`);
 }
 
+/** Every restored card of the album: a long name must not be wider than its card (Б24), on a small phone too. */
+async function checkAlbumNames(page: Page, lang: string): Promise<string[]> {
+  const size = page.viewport()!;
+  await openTab(page, 'collection');
+  const out: string[] = [];
+  for (const width of [360, 412]) {
+    await page.setViewport({ ...size, width });
+    const bad: string[] = await page.evaluate(async (ids) => {
+      const g = (window as any).__shine, out: string[] = [], keep = g.state.album;
+      g.state.album = Object.fromEntries(ids.map((id) => [id, { count: 12, best: 'epic', golden: 0 }]));
+      g.ui.renderScreen(true);
+      for (const id of ['clocks', 'tea', 'workshop', 'sea', 'living']) {
+        document.querySelector<HTMLElement>(`.col-tab[data-id="${id}"]`)!.click();
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        for (const card of document.querySelectorAll<HTMLElement>('.acard')) {
+          const text = document.createRange(), box = card.getBoundingClientRect();
+          text.selectNodeContents(card.querySelector('b')!);
+          const r = text.getBoundingClientRect();
+          if (r.left < box.left + 1 || r.right > box.right - 1) out.push(`"${text}" ${Math.round(r.width)} > ${Math.round(box.width)}`);
+        }
+      }
+      g.state.album = keep;
+      g.ui.renderScreen(true);
+      return out;
+    }, ITEMS.map((i) => i.id));
+    out.push(...bad.map((b) => `[${lang} album names ${width}] ${b}`));
+  }
+  await page.setViewport(size);
+  await openTab(page, 'workshop');
+  return out;
+}
+
 async function checkLocale(browser: Browser, url: string, lang: string): Promise<string[]> {
   const out: string[] = [];
   const page = await browser.newPage();
@@ -356,6 +388,7 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   await sleep(300);
   out.push(...(await audit(page, `${lang} hud (putty goal)`)));
   out.push(...(await checkGoalNames(page, lang)));
+  out.push(...(await checkAlbumNames(page, lang)));
   await openSheet(page, 'shop');
   out.push(...(await audit(page, `${lang} shop (putty)`)));
   await closeSheet(page);
@@ -592,6 +625,20 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     await sleep(100);
     out.push(...(await audit(page, `${lang} account ${st}`)));
   }
+  // deleting the account and the ad settings of the app (11.2)
+  await page.evaluate(() => {
+    const ui = (window as any).__shine.ui;
+    ui.a.adPrivacy = () => true;
+    ui.renderScreen(true);
+    document.querySelector('[data-action="ad-privacy"]')!.scrollIntoView({ block: 'center' });
+  });
+  await sleep(100);
+  out.push(...(await audit(page, `${lang} ad settings`)));
+  await page.evaluate(() => void (window as any).__shine.ui.askDeleteAccount());
+  await page.waitForSelector('#confirm-ok', { visible: true });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} delete account`)));
+  await page.keyboard.press('Escape');
   for (const [name, code] of [['email', false], ['code', true]] as const) {
     await page.evaluate((code) => {
       const ui = (window as any).__shine.ui;
@@ -950,8 +997,8 @@ if (!args.includes('--static')) {
       await page.evaluateOnNewDocument(() => localStorage.clear());
       await page.goto(`${url}${url!.includes('?') ? '&' : '?'}lang=ru${T > 1 ? '&quality=low' : ''}`, { waitUntil: 'load', timeout: 60_000 * T });
       await page.waitForFunction(() => (window as any).__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
-      const bad = await checkGoalNames(page, 'ru');
-      console.log(`ru goal names: ${bad.length ? `${bad.length} problem(s)` : 'OK'}`);
+      const bad = [...(await checkGoalNames(page, 'ru')), ...(await checkAlbumNames(page, 'ru'))];
+      console.log(`ru goal and album names: ${bad.length ? `${bad.length} problem(s)` : 'OK'}`);
       errors.push(...bad);
       await page.close();
     }

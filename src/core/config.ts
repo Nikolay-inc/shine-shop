@@ -444,12 +444,6 @@ export let OFFLINE_CAP_MAX_SECONDS = 8 * 60 * 60;
 /** «×2 за ролик» in the return window multiplies the offline reward by this. */
 export const OFFLINE_AD_MUL = 2;
 
-/** Feature flags — changed at run time, so they live in one mutable object. */
-export const FLAGS = {
-  /** The privacy policy page (step 11.2); until it exists the button in the profile says so. */
-  privacyPage: false,
-};
-
 // ---------- customer orders (6.3), the rules are in orders.ts ----------
 
 /** A new customer comes this long after an order is handed over, seconds of real time (also while away). */

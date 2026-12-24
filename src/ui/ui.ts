@@ -8,7 +8,7 @@ import {
   ORDER_POLISH, REP_TIERS, repTier, REP_MAX_TIER, REP_TIER_SHINE, REP_UNLOCKS, ordersOpen, repProgress, reputationTier, type Order,
   DISPLAY_PLACES_MAX, displayCoinRate, displayCount, displayIncome, displayOpen, displayPlaceInfo, displayPlaceOpen, displayPlaceTier, displayPlaces, displayShineRate, type DisplayItem,
   AVATARS, NAME_MAX, nameAllowed, sanitizeName, type AvatarId, type Profile,
-  layerRate, rarityById, offlineCap, remoteValues, SELL_AD_MUL, type AdPlace, PRODUCTS, type ProductGrant, type ProductKey, type Purchases, FLAGS, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
+  layerRate, rarityById, offlineCap, remoteValues, SELL_AD_MUL, type AdPlace, PRODUCTS, type ProductGrant, type ProductKey, type Purchases, OFFLINE_AD_MUL, OFFLINE_CAP_SECONDS, type CollectionId, type GameEvent, type GameState, type RarityId, type Gesture,
 } from '../core';
 import { ICONS } from './icons';
 import { avatarSvg } from './avatars';
@@ -20,7 +20,7 @@ import { Modal, type ModalButton } from './modal';
 import { CustomerBubble, DecorSlot, DecorTile, OrderCard, OrderWait, REP_ICON, ReputationBar, ShowcaseSlot, StoreButton, TierChip, TierStars, amount, rewardChip, spriteIco } from './shopParts';
 import { LANGS, fmtDec, fmtDuration, fmtShort, getLocale, t, tk, type Lang } from '../i18n';
 import { reducedMotion } from './motion';
-import { PRIVACY_URL } from '../feedback';
+import { privacyUrl } from '../feedback';
 import { cleanCode, emailLooksRight, normalizeEmail, type AppProvider, type AuthProblem } from '../cloud/account';
 import type { SyncStatus } from '../cloud/sync';
 
@@ -86,6 +86,11 @@ export interface UiActions {
   verifyCode(email: string, code: string): Promise<AuthProblem | null>;
   signInWith(provider: AppProvider): Promise<AuthProblem | 'closed' | null>;
   signOut(): void;
+  /** The account and its cloud save for good; the game on this device goes on. */
+  deleteAccount(): void;
+  /** Ads (11.2): must the player be able to open Google's consent form again? Only where the law asks. */
+  adPrivacy(): boolean;
+  openAdPrivacy(): void;
   /** Debug menu (dev and test builds). */
   debugAction(id: DebugAction): void;
   /** The player tapped the place a tip pointed at (Р.4: the goal opens the shop, the bubble the helpers). */
@@ -186,6 +191,7 @@ export class Ui {
 
   constructor(private root: HTMLElement, private a: UiActions, private getState: () => GameState) {
     this.build();
+    document.fonts?.addEventListener('loadingdone', this.refit);
   }
 
   private build() {
@@ -393,6 +399,11 @@ export class Ui {
   }
 
   private fitKey = '';
+  /** A font that came later than the first measurement (Unbounded loads with the first sheet): measure again. */
+  private refit = () => {
+    this.fitKey = '';
+    this.fitHeader();
+  };
   /**
    * Б20: the sums must not run under the round buttons, nor the coins of a sheet over its title. Measured only when a
    * length changes (a digit more, the gift, the width), not on every payout.
@@ -1757,6 +1768,7 @@ export class Ui {
       <div class="profile-links">
         <button class="btn wide" data-action="support"><span class="ico">${ICONS.mail}</span>${t('profile.support')}</button>
         <button class="btn wide" data-action="privacy"><span class="ico">${ICONS.shield}</span>${t('profile.privacy')}</button>
+        ${this.a.adPrivacy() ? `<button class="btn wide" data-action="ad-privacy"><span class="ico">${ICONS.shield}</span>${t('profile.ad_privacy')}</button>` : ''}
       </div>
       <h3>${t('sheet.stats')}</h3>${this.statsHtml()}
       <button class="version-line" data-action="version">${t(APP_BUILD ? 'profile.version_build' : 'profile.version', { version: APP_VERSION, build: String(APP_BUILD) })}</button>`;
@@ -1788,7 +1800,7 @@ export class Ui {
       cls: 'consent',
       title: t('consent.title'),
       text: t('consent.text'),
-      body: `<p class="consent-note">${t('consent.note')}</p>${FLAGS.privacyPage ? `<a class="btn wide" href="${PRIVACY_URL}" target="_blank" rel="noopener">${t('profile.privacy')}</a>` : ''}`,
+      body: `<p class="consent-note">${t('consent.note')}</p><a class="btn wide" href="${privacyUrl()}" target="_blank" rel="noopener">${t('profile.privacy')}</a>`,
       buttons: [
         { id: 'consent-no', html: t('consent.no') },
         { id: 'consent-yes', html: t('consent.yes') },
@@ -1807,6 +1819,7 @@ export class Ui {
         <span class="acc-ico">${ICONS.cloud}</span>
         <div class="acc-main"><b>${signedIn ? esc(a.email!) : t('account.title')}</b><small>${signedIn ? tk(`account.status_${a.status}`) : t('account.text')}</small></div>
         <button class="btn${signedIn ? '' : ' mint'}" data-action="${signedIn ? 'sign-out' : 'sign-in'}">${t(signedIn ? 'account.sign_out' : 'account.sign_in')}</button>
+        ${signedIn ? `<button class="acc-delete" data-action="delete-account">${t('account.delete')}</button>` : ''}
       </div>`;
   }
 
@@ -1932,6 +1945,10 @@ export class Ui {
 
   private async askSignOut(): Promise<void> {
     if (await this.confirm({ title: t('account.out_title'), text: t('account.out_text'), ok: t('account.sign_out'), cancel: t('reset.cancel') })) this.a.signOut();
+  }
+
+  private async askDeleteAccount(): Promise<void> {
+    if (await this.confirm({ title: t('account.delete_title'), text: t('account.delete_text'), ok: t('account.delete_ok'), cancel: t('reset.cancel') })) this.a.deleteAccount();
   }
 
   /** Two different games of one player: which one goes on (nothing is lost either way). No cross: it must be decided;
@@ -2482,8 +2499,13 @@ export class Ui {
         b.outerHTML = this.analyticsHtml();
         break;
       case 'privacy':
-        if (FLAGS.privacyPage) window.open(PRIVACY_URL, '_blank', 'noopener');
-        else this.toast(t('profile.privacy_soon'));
+        window.open(privacyUrl(), '_blank', 'noopener');
+        break;
+      case 'ad-privacy':
+        this.a.openAdPrivacy();
+        break;
+      case 'delete-account':
+        void this.askDeleteAccount();
         break;
       case 'version':
         this.versionTap();

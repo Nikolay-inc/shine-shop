@@ -1132,6 +1132,27 @@ async function checkFinish(page, tag) {
       same: m?.querySelector('.ba-before')?.src === m?.querySelector('.ba-after')?.src,
     };
   });
+  // Б23: the picture is the item itself, without the flash of the finish (brass came out white)
+  const lit = await page.evaluate(async () => {
+    const g = window.__shine;
+    const luma = async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = c.height = 40;
+      const x = c.getContext('2d');
+      x.drawImage(img, img.width * 0.35, img.height * 0.35, img.width * 0.3, img.height * 0.3, 0, 0, 40, 40);
+      const d = x.getImageData(0, 0, 40, 40).data;
+      let sum = 0;
+      for (let i = 0; i < d.length; i += 4) sum += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+      return sum / 1600;
+    };
+    g.item.uniforms.uShine.value = 0;
+    const real = g.stage.snapshot(300);
+    return { real: await luma(real), shown: await luma(document.querySelector('#modal .ba-after').src) };
+  });
+  if (Math.abs(lit.real - lit.shown) > 8) failures.push(`${label}: the «after» picture is lit differently from the item (${lit.shown.toFixed(0)} against ${lit.real.toFixed(0)})`);
   if (!/Как новенькие|Золотая находка/.test(w.title)) failures.push(`${label}: title «${w.title}»`);
   if (!w.ribbon || !w.name || w.chips < 2 || !w.rays) failures.push(`${label}: window parts ${JSON.stringify(w)}`);
   if (w.same) failures.push(`${label}: the «До» picture is the «После» picture`);
@@ -2683,6 +2704,13 @@ async function checkApp(browser, vw, vh, tag, safe) {
       const calls = (window.__calls = []), disk = 'app-disk:';
       window.__allow = false;
       window.__shineShell = {
+        platform: 'ios',
+        admob: {
+          requestConsentInfo: async () => ({ status: 'OBTAINED', canRequestAds: true, privacyOptionsRequirementStatus: 'REQUIRED' }),
+          showPrivacyOptionsForm: async () => void calls.push('ad options'),
+          requestTrackingAuthorization: async () => {}, initialize: async () => {}, prepareRewardVideoAd: async () => {}, prepareInterstitial: async () => {},
+          addListener: async () => ({ remove: async () => {} }),
+        },
         haptic: (k) => calls.push(k),
         kv: { getItem: (k) => localStorage.getItem(disk + k), setItem: (k, v) => localStorage.setItem(disk + k, v), removeItem: (k) => localStorage.removeItem(disk + k) },
         notifications: {
@@ -2718,6 +2746,14 @@ async function checkApp(browser, vw, vh, tag, safe) {
     await smallText(page, `${tag} app switches`);
     const broken = await brokenText(page, '.app-settings .btn');
     if (broken.length) bad(`switches: ${broken.join('; ')}`);
+    // 11.2: Google's form about ads once more; the policy at its public address
+    await page.$eval('[data-action="ad-privacy"]', (e) => (e.scrollIntoView({ block: 'center' }), e.click())).catch(() => bad('no ad settings where the law asks for them'));
+    if (!(await calls()).includes('ad options')) bad('«Настройки рекламы» does not open the form');
+    const links = await brokenText(page, '.profile-links .btn');
+    if (links.length) bad(`links: ${links.join('; ')}`);
+    await page.evaluate(() => ((window.open = (u) => ((window.__opened = u), null)), document.querySelector('[data-action="privacy"]').click()));
+    const policy = await page.evaluate(() => window.__opened);
+    if (!/^https:\/\/.+\/privacy\.html#ru$/.test(policy ?? '')) bad(`the policy in the app: ${policy}`);
     if ((await flip('reminder')) !== 'false') bad('the reminder is on although the system refused');
     if (!(await page.$eval('#toasts', (e) => e.textContent)).includes('уведомления')) bad('nothing tells why the reminder stays off');
     await page.evaluate(() => (window.__allow = true));
@@ -2927,6 +2963,11 @@ class FakeCloud {
       return [200, { access_token: `${part({ alg: 'HS256', typ: 'JWT' })}.${part({ sub: user.id, exp })}.c2ln`, token_type: 'bearer', expires_in: 3600, expires_at: exp, refresh_token: 'r', user }];
     }
     if (url.pathname === '/auth/v1/logout') return [204, null];
+    if (url.pathname === '/rest/v1/rpc/delete_account') {
+      this.row = null;
+      this.deleted = true;
+      return [204, null];
+    }
     if (url.pathname === '/auth/v1/user') return [200, user];
     if (url.pathname === '/rest/v1/saves') {
       if (method === 'GET') return [200, this.row ? [{ rev: this.row.rev, data: this.row.data }] : []];
@@ -3087,6 +3128,28 @@ async function checkCloud(browser, vw, vh, tag, safe) {
     s = await state();
     if (s.name !== 'Аня' || s.id !== id || s.restored !== 20 || s.coins !== 5000 || s.album !== 4) bad(`the chosen game: ${JSON.stringify(s)}`);
     await status('synced');
+    // deleting the account (11.2): not without a network; then the cloud is empty and the game here goes on as a guest's
+    const remove = async () => {
+      await page.click('[data-action="delete-account"]');
+      await page.waitForSelector('#confirm-ok', { visible: true });
+    };
+    cloud.down = true;
+    await remove();
+    await look('delete', '.modal-title, .modal-text, .modal .btn');
+    await page.click('#confirm-ok');
+    await page.waitForFunction(() => document.querySelector('#toasts').textContent.includes('Нет сети'), { timeout: 10_000 * T }).catch(() => bad('a failed deletion is not explained'));
+    if (cloud.deleted || (await page.$eval('.account-card', (e) => e.dataset.status)) === 'guest') bad('without a network the account looks deleted');
+    cloud.down = false;
+    await remove();
+    await page.click('#confirm-ok');
+    await status('guest');
+    s = await state();
+    if (!cloud.deleted || cloud.row || s.restored !== 20 || s.id !== id) bad(`after deleting the account: ${JSON.stringify({ ...s, row: !!cloud.row, deleted: cloud.deleted })}`);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.evaluate(() => location.reload())]);
+    await ready();
+    if ((await state()).restored !== 20) bad('the game was lost with the account');
+    await openProfile();
+    await status('guest');
   } finally {
     await page.close();
   }
@@ -3186,9 +3249,14 @@ async function checkProfile(browser, vw, vh, tag, safe) {
     // support and privacy
     const mail = await page.evaluate(() => [decodeURIComponent(window.__shine.debugSupportUrl()), window.__shine.data.playerId]);
     if (!mail[0].startsWith('mailto:') || !mail[0].includes(mail[1]) || !/\d+\.\d+\.\d+/.test(mail[0])) bad(`support letter: ${mail[0].slice(0, 200)}`);
+    await page.evaluate(() => (window.open = (u) => ((window.__opened = u), null)));
     await act('[data-action="privacy"]');
-    await sleep(200);
-    if (!(await page.$eval('#toasts', (e) => e.textContent)).includes('появится')) bad('«Конфиденциальность» did nothing');
+    const policy = await page.evaluate(async () => {
+      const html = await (await fetch(window.__opened ?? 'nothing')).text();
+      return { url: window.__opened, there: html.includes('<section id="ru"') && html.includes('delete-account.html#ru') };
+    });
+    if (policy.url !== 'privacy.html#ru' || !policy.there) bad(`«Конфиденциальность» opens ${JSON.stringify(policy)}`);
+    if (await page.$('[data-action="ad-privacy"]')) bad('ad settings are offered where there are no ads');
     // the language: the game reopens in it, on the same tab
     for (const [lang, title] of [['en', 'Profile'], ['uk', 'Профіль'], ['ru', 'Профиль']]) {
       await page.$eval(`[data-action="lang"][data-id="${lang}"]`, (e) => e.scrollIntoView({ block: 'center' }));
@@ -3509,6 +3577,19 @@ async function checkCat(browser, vw, vh, tag, safe) {
     }
     await tab('profile');
     await tip('profile:1', true);
+    // Б25: scrolled away, the ring does not stay over the header; scrolled back, the tip is there again
+    const scrolled = await page.evaluate(async () => {
+      const list = document.querySelector('#screen-body'), up = () => !document.querySelector('#cat-ring').classList.contains('hidden');
+      const until = async (want) => {
+        for (let t = 0; t < 50 && up() !== want; t++) await new Promise((r) => setTimeout(r, 100));
+        return up() === want;
+      };
+      list.scrollTop = list.scrollHeight;
+      const gone = await until(false);
+      list.scrollTop = 0;
+      return { gone, back: await until(true) };
+    });
+    if (!scrolled.gone || !scrolled.back) bad(`the ring when its element is scrolled away: ${JSON.stringify(scrolled)}`);
     // leaving a screen takes its tip away; coming back is quiet
     await tab('collection');
     await quiet('collection');

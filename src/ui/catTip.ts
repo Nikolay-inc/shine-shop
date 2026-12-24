@@ -55,7 +55,11 @@ export class CatTip {
         const at = `${Math.round(r.left)},${Math.round(r.top)}`;
         // on a busy phone a sheet stands below the screen for a moment before it starts to slide in
         const app = this.root.getBoundingClientRect();
-        if (at === was && r.top < app.bottom && r.bottom > app.top) {
+        // scrolled away by the player: the ring does not stay behind over the header; it is back with the element
+        if (!this.inView(el, r)) {
+          this.box.classList.add('hidden');
+          this.ring.classList.add('hidden');
+        } else if (at === was && r.top < app.bottom && r.bottom > app.top) {
           this.box.classList.remove('hidden');
           this.ring.classList.remove('hidden');
         }
@@ -100,6 +104,16 @@ export class CatTip {
       if (/auto|scroll/.test(st.overflowY)) a.scrollTop += by(r.top, r.bottom, b.top, b.bottom);
       if (/auto|scroll/.test(st.overflowX)) a.scrollLeft += by(r.left, r.right, b.left, b.right);
     }
+  }
+
+  /** At least a strip of the element shows in every list it scrolls in. */
+  private inView(el: HTMLElement, r: DOMRect) {
+    for (let a = el.parentElement; a && a !== this.root; a = a.parentElement) {
+      if (!/auto|scroll/.test(getComputedStyle(a).overflowY)) continue;
+      const b = a.getBoundingClientRect();
+      if (Math.min(r.bottom, b.bottom) - Math.max(r.top, b.top) < Math.min(12, r.height / 2)) return false;
+    }
+    return true;
   }
 
   /** The element if the player can see it: shown, and not under a window or a sheet. */

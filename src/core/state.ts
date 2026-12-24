@@ -1,6 +1,7 @@
 // Game state and pure actions (mutate state, return what happened). No Three.js, no DOM.
 import { DISPLAY_PLACES_MAX, FURNITURE_MAX_TIER, displayPlaceOpen, furnitureById, furnitureCost, hallOpen, shopBonuses, tierOf, type FurnitureCost, type ShopBonuses } from './shop';
-import { BOOST_MUL, COLLECTIONS, DAILY_FROM, DAY_ITEM_FROM, DAY_ITEM_SHINE_MUL, WEEKLY_EVERY, WEEKLY_FROM, WEEKLY_REPEAT_SHINE, type ItemLayers, DAILY_REWARDS, DAILY_SKIN_SHINE, DISPLAY_COINS_PER_HOUR, DISPLAY_SHINE_PER_HOUR, GOLDEN_EVERY, HELPERS, ITEMS, ORDER_WAIT_SECONDS, POLISH_FROM, SHINE_GOLDEN, SHINE_POLISH_BONUS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId } from './config';
+import { BOOST_MUL, COLLECTIONS, DAILY_FROM, DAY_ITEM_FROM, DAY_ITEM_SHINE_MUL, WEEKLY_EVERY, WEEKLY_FROM, WEEKLY_REPEAT_SHINE, type ItemLayers, DAILY_REWARDS, DAILY_SKIN_SHINE, DISPLAY_COINS_PER_HOUR, DISPLAY_SHINE_PER_HOUR, GOLDEN_EVERY, HELPERS, ITEMS, ORDER_WAIT_SECONDS, POLISH_FROM, SHINE_GOLDEN, SHINE_POLISH_BONUS, SKINS, SPECIAL_TOOLS, TOOLS, type CollectionId, type ItemDef, type RarityId, OFFLINE_WINDOW_SECONDS,
+} from './config';
 import {
   collectionCoins, collectionItems, collectionShine, itemShine, helperById, helperCost, helperCycle, helperRate, itemById, itemPrice, nextLockedItem,
   canPolish, introItemAt, offlineCapSeconds, offlineItems, totalHelperRate, rarityById, leveledTool, toolLevelCost, offlineEarnings, pickItem, unlockedItems, polishedPrice, rollRarity, specialAvailable, toolById,
@@ -721,6 +722,16 @@ export function tickHelpers(s: GameState, dt: number): readonly { id: string; co
  * Adds the helpers' income for an away period to the pending offline reward (not to the coins yet).
  * Several gaps before the player collects add up. Returns the pending reward, or null if there is nothing.
  */
+/**
+ * The game is opened again: a break shorter than OFFLINE_WINDOW_SECONDS (a reload, a new language) is paid quietly, as
+ * a hidden tab is; a longer one waits in the return window.
+ */
+export function creditReturn(s: GameState, secondsAway: number): void {
+  if (secondsAway >= OFFLINE_WINDOW_SECONDS) return void addPendingOffline(s, secondsAway);
+  tickHelpers(s, secondsAway);
+  tickDisplay(s, secondsAway);
+}
+
 export function addPendingOffline(s: GameState, secondsAway: number): PendingOffline | null {
   const cap = offlineCap(s);
   const t = Math.max(0, Math.min(secondsAway, cap));

@@ -122,7 +122,7 @@ describe('ad counters in the save', () => {
 /** AdMob as the game sees it: a test decides what every load and show ends with. */
 class FakePlugin implements AdMobPlugin {
   calls: string[] = [];
-  consent: { status: string; isConsentFormAvailable?: boolean; canRequestAds: boolean } = { status: 'NOT_REQUIRED', canRequestAds: true };
+  consent: { status: string; isConsentFormAvailable?: boolean; canRequestAds: boolean; privacyOptionsRequirementStatus?: string } = { status: 'NOT_REQUIRED', canRequestAds: true };
   afterForm = true;
   loads = true;
   hang = false;
@@ -137,6 +137,7 @@ class FakePlugin implements AdMobPlugin {
   }
   requestConsentInfo = async () => (this.calls.push('consent'), this.consent);
   showConsentForm = async () => (this.calls.push('form'), { canRequestAds: this.afterForm });
+  showPrivacyOptionsForm = async () => void this.calls.push('options');
   requestTrackingAuthorization = async () => void this.calls.push('att');
   initialize = async () => void this.calls.push('init');
   prepareRewardVideoAd = (o: { adId: string }) => this.prepare(`video ${o.adId}`);
@@ -178,6 +179,20 @@ describe('AdMob in the store app', () => {
     p.afterForm = false;
     expect(await done(ads().rewarded())).toBe('failed');
     expect(p.calls).toEqual(['consent', 'form']);
+  });
+  it('the answer about ads can be changed later — only where Google asks for the button', async () => {
+    const a = ads();
+    expect(a.privacyOptions).toBe(false);
+    await done(a.start());
+    expect(a.privacyOptions).toBe(false);
+    p.consent = { status: 'OBTAINED', canRequestAds: true, privacyOptionsRequirementStatus: 'REQUIRED' };
+    const b = ads();
+    await done(b.start());
+    expect(b.privacyOptions).toBe(true);
+    await b.openPrivacy!();
+    expect(p.calls.at(-1)).toBe('options');
+    p.showPrivacyOptionsForm = () => Promise.reject(new Error('no form'));
+    await expect(b.openPrivacy!()).resolves.toBeUndefined();
   });
   it('no answer about consent (no network): goes on after a while', async () => {
     p.requestConsentInfo = () => new Promise(() => {});
