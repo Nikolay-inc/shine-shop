@@ -179,6 +179,25 @@ describe('the native projects', () => {
     expect(read('ios/App/App/AppDelegate.swift')).toMatch(/class SceneDelegate: UIResponder, UIWindowSceneDelegate/);
   });
 
+  it('iOS 27: the page answers the questions of the bridge itself and does not wait for the system (Б26)', () => {
+    expect(read('ios/App/App/Base.lproj/Main.storyboard')).toMatch(/customClass="GameViewController" customModule="App"/);
+    const js = /answers = """\n([\s\S]*?)\n {4}"""/.exec(read('ios/App/App/AppDelegate.swift'))![1];
+    const asked: string[] = [];
+    const win = { prompt: (t: string) => (asked.push(t), 'system') };
+    new Function('window', js)(win);
+    // what Capacitor's bridge asks before the first line of the page: it must not reach the system
+    const bridge = read('node_modules/@capacitor/ios/Capacitor/Capacitor/assets/native-bridge.js');
+    const types = ['CapacitorCookies.isEnabled', 'CapacitorHttp'];
+    for (const type of types) {
+      expect(bridge).toContain(`type: '${type}'`);
+      expect(win.prompt(JSON.stringify({ type }))).toBe('false');
+    }
+    expect(bridge.match(/type: 'Capacitor[\w.]+'/g)!.length).toBe(4); // and get / set of the cookies, which are off
+    expect(asked).toEqual([]);
+    expect(win.prompt('hello')).toBe('system');
+    expect(read('capacitor.config.ts')).not.toMatch(/CapacitorCookies|CapacitorHttp/); // off, as the page answers
+  });
+
   it('the question about tracking is in every language; test products are the ones of the game', () => {
     for (const l of ['en', 'ru', 'uk']) expect(read(`ios/App/App/${l}.lproj/InfoPlist.strings`)).toMatch(/"NSUserTrackingUsageDescription" = ".{20,}";/);
     const products = (JSON.parse(read('ios/App/ShineShop.storekit')) as { products: { productID: string }[] }).products.map((p) => p.productID);

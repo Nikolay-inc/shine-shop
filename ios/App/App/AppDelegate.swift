@@ -1,11 +1,12 @@
 import UIKit
+import WebKit
 import Capacitor
 import Sentry
 
 // How the app starts.
 //
 // UIScene: iOS 27 does not launch an app built with its SDK (Xcode 27) without the scene life cycle — it closes right
-// away. The window with CAPBridgeViewController (Main.storyboard) belongs to SceneDelegate, by
+// away. The window with GameViewController (Main.storyboard) belongs to SceneDelegate, by
 // UIApplicationSceneManifest in Info.plist; links go from the scene to Capacitor.
 //
 // Sentry: the native SDK starts here, before the web view, to catch the crashes of the start too. The DSN, the version
@@ -88,6 +89,32 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         options[.annotation] = context.options.annotation
         options[.openInPlace] = context.options.openInPlace
         _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: context.url, options: options)
+    }
+}
+
+/// The game's web view (Main.storyboard).
+///
+/// While the page loads, Capacitor's bridge asks with a synchronous `prompt()` whether CapacitorCookies and CapacitorHttp
+/// are on. On iOS 27.2 the answer sometimes never comes: the page stands still before its first line and the splash
+/// screen stays for good. The game uses neither, so the page answers itself; this script goes in before the bridge.
+class GameViewController: CAPBridgeViewController {
+
+    private static let answers = """
+    (function () {
+      var ask = window.prompt;
+      window.prompt = function (text, value) {
+        try {
+          var type = JSON.parse(text).type;
+          if (type === 'CapacitorCookies.isEnabled' || type === 'CapacitorHttp') return 'false';
+        } catch (e) {}
+        return ask.call(window, text, value);
+      };
+    })();
+    """
+
+    override func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
+        configuration.userContentController.addUserScript(WKUserScript(source: Self.answers, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        return super.webView(with: frame, configuration: configuration)
     }
 }
 
