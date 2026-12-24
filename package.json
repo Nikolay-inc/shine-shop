@@ -22,7 +22,10 @@
     "postinstall": "patch-package",
     "version:bump": "tsx scripts/app-version.ts",
     "icons": "tsx scripts/make-icons.ts",
-    "store-shots": "tsx scripts/store-shots.ts"
+    "store-shots": "tsx scripts/store-shots.ts",
+    "ios:check": "tsx scripts/ios-check.ts",
+    "android:check": "tsx scripts/android-check.ts",
+    "android:bundle": "tsx scripts/android-bundle.ts"
   },
   "dependencies": {
     "@capacitor-community/admob": "7.2.0",

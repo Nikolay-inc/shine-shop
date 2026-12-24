@@ -38,6 +38,8 @@ npm run build:app # сборка для приложения: номер сбо�
 npm run cap:sync  # build:app и копия в ios/ и android/
 npm run icons     # иконка и заставка iOS / Android, иконки для сторов (artifacts/store)
 npm run store-shots  # кадры для App Store и Google Play: 5 сцен × 3 языка × Android и iPhone, обложка Play → artifacts/store
+npm run ios:check / android:check   # готова ли сборка к TestFlight / закрытому тесту; `-- --store` — к выпуску
+npm run android:bundle  # подписанный AAB для Google Play; `-- --try` — release APK с отладочной подписью, для проверки
 npm run weight    # после build: стартовая загрузка < 15 МБ, весь dist < 40 МБ (в CI)
 npm run i18n-check  # переводы: ключи/формы/нет русского в коде + Chrome: все листы и окна на qps, en, uk (375×667)
 npm run e2e       # после build: vite preview на свободном порту → shots --check → остановка сервера
@@ -783,6 +785,10 @@ e2e: экранные координаты и радиус предмета, ф�
     когда её требует закон (`ads.privacyOptions`).
   - Снимок «после» — без вспышки финиша (Б23), пауза короче минуты — без окна возвращения (`creditReturn`, Б22), названия в
     альбоме — `checkAlbumNames` в `i18n-check` (Б24).
+- Выпуск (11.3): `docs/release-checklist.md`. Правила — `scripts/releaseChecks.ts` (чистые, тесты `tests/release.test.ts`), печатают
+  `ios-check.ts` (ещё запускает Release на чистых симуляторах iPhone и iPad и ждёт экран игры, а не заставку, — `launch-check.ts`; приложение
+  только для iPhone, на iPad оно в окне-телефоне) и `android-check.ts` (ещё смотрит
+  внутрь AAB). Бета: тестовая реклама, `VITE_SENTRY_ENV=testflight` / `closed-test`; стор: `VITE_ADMOB_TEST=0`, `production`, без отладочного меню.
 - `scripts/perf.mjs` — замер кадров и сборок мусора за 30 с чистки (A/B до и после изменений); `--size=430x932` — другой экран.
 - `scripts/sim.ts` — симуляция темпа (4.3: 2 часа; `simulate(seed, duration)` отдаёт покупки, карточки `{t, id, n}`
   и срез каждые 10 минут; `cardGaps` — самая долгая пауза между карточками в первый час, цель ≤ 240 с на 90 % сидов).

@@ -381,7 +381,8 @@ dirtMaterial.ts), Р.3 цвета, шрифты, компоненты (style.css
 
 - [x] **11.1** Capacitor iOS и Android, WebGL в WebView
 - [x] **11.2** Иконка, заставка, кадры для стора, политика конфиденциальности
-- [ ] **11.3** Чек-лист релиза и закрытая бета
+- [ ] **11.3** Чек-лист релиза и закрытая бета — чек-лист, `ios:check`, `android:check` и `android:bundle` готовы; бета ждёт аккаунтов и
+  ключей ([release-checklist.md](release-checklist.md), раздел 1)
 
 ```text
 Этап 11 «Приложение и релиз» по плану docs/PLAN.md. Работай по разделу «Работа по плану» в CLAUDE.md, подшаги по порядку. Образец — Nikolay-inc/glowtrail: capacitor.config.ts, app-build.json, scripts/ (build:app, cap:sync, ios:check, android:check, android:bundle, store-shots, icons), site/privacy.html, docs/release-checklist.md. Bundle id и название — из раздела «Решения перед стартом».
