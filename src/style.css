@@ -4729,6 +4729,9 @@ ul.events code {
   text-align: left;
   white-space: normal;
 }
+.app-settings {
+  margin-bottom: 14px;
+}
 .stat-switch .lbl {
   min-width: 0;
 }

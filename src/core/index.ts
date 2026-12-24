@@ -20,3 +20,4 @@ export * from './cloudSave';
 export * from './remote';
 export * from './ads';
 export * from './purchases';
+export * from './reminder';

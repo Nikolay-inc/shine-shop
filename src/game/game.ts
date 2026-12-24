@@ -4,9 +4,12 @@ import {
   AUTO_FINISH, EventLog, ITEMS, LAYERS, PlayClock, SKINS, SaveService, SessionTracker, buyHelper, buySkin, buyTool,
   addPendingOffline, collectPendingOffline, OFFLINE_AD_MUL, SELL_AD_MUL, interstitialDecision, recordInterstitial, recordRewarded, remoteValues, rewardedOffered, boostsLeft, type AdPlace, PRODUCTS, STARTER_FROM, applyOwned, creditPurchase, starterDue, type ProductKey, type StoreOwned, completeItem, collectionItems, type CollectionId, type CollectionReward, currentPrice, currentShine, spendShine, isCleaningActive, itemById, itemLayers, layerRate, sellCurrent,
   sanitizeName, nameAllowed, defaultProfile, goals, TOUR_IDS, TOOLS, toolPrice, giftOrder, tourLeft, tourTip, type TourId, themeItems, weekOf, weeklyTheme, WEEKLY_ITEMS, WEEKLY_THEMES, type RarityId, currentDef, startDayItem, syncTodayState, type DecorKind, type WeeklyTick, claimDaily, dailyOpen, dailyReady, dailyStatus, syncDaily, dayOf, BOOST_MUL, peekNextItem, startNextItem, tickHelpers, tickDisplay, tickOrders, matchingOrders, giveToOrder, completeOrder, reputationTier, CUSTOMERS, REP_TIER_SHINE, placeDecor, HALL_DECOR, type HallId, putOnDisplay, sellDisplay, currentDisplayItem, displayOpen, suggestPlace, activeTool, upgradeTool, helperIncome, upgradeFurniture, furnitureById, tierOf, hallOpen, FURNITURE, FURNITURE_MAX_TIER, adaptPixelRatio, newQualityState, resetQuality, type Credit,
-  type EventType, type GameEvent, type GameState, type ItemDef, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
+  type EventType, type GameEvent, type GameState, type ItemDef, type KV, type SaveData, type SessionEvent, type ToolDef, TIP_GOAL, TIP_HAND, TIP_HELPERS, TIP_SHOP, TIP_SHOP_START,
   introKey, introTip, layerById, needsIntro, preloadItems, PUTTY, POLISH_MAX_BONUS, basePrice, canPolish, polishedPrice, setPolish, type Gesture, type IntroId, type LayerId,
+  reminderAt,
 } from '../core';
+import { appShell, type Haptic } from '../app/shell';
+import { Reminder } from '../app/reminder';
 import { Sound } from '../audio/sound';
 import { supportUrl } from '../feedback';
 import { createAds, type FakeAds, type RewardedResult } from '../monetization/ads';
@@ -39,7 +42,8 @@ import { Stage, startViewDir } from './stage';
 type Phase = 'loading' | 'clean' | 'finishing' | 'choose' | 'polish' | 'sold';
 
 
-export function safeStorage(): Storage | null {
+export function safeStorage(): KV | null {
+  if (appShell.kv) return appShell.kv;
   try {
     const k = '__shine_probe';
     localStorage.setItem(k, '1');
@@ -78,6 +82,8 @@ export class Game {
   private cleaner = new Cleaner();
   private fx!: Fx;
   private sound = new Sound();
+  private reminder = new Reminder(appShell.notifications, appShell.platform === 'android');
+  private peelTicks = 0;
   private ui!: Ui;
   private input!: Input;
   private factory = new ItemFactory();
@@ -193,7 +199,8 @@ export class Game {
       zoomBy: (f) => this.stage.setZoom(this.stage.zoom * f),
     });
     // unlock audio on the very first touch anywhere (autoplay policy)
-    this.root.addEventListener('pointerdown', () => this.sound.unlock(), { capture: true });
+    // Safari counts only the end of a touch as the player's own action
+    for (const type of ['pointerdown', 'pointerup']) this.root.addEventListener(type, () => this.sound.unlock(), { capture: true });
     this.sound.setMuted(this.data.profile.muted);
     this.sound.setVolume(this.data.profile.sound);
     this.sound.setMusicVolume(this.data.profile.music);
@@ -219,6 +226,10 @@ export class Game {
     window.addEventListener('pageshow', (e) => {
       if (e.persisted) this.onShow(); // restored from bfcache after pagehide
     });
+    // the app: a system window over the game (a call, the notification centre) does not hide the page
+    appShell.onActive?.((active) => (active ? !document.hidden && this.onShow() : this.onHide()));
+    appShell.onBack?.(() => this.back());
+    if (data.profile.reminder) void this.reminder.clear();
 
     this.ui.refresh();
     await this.factory.init();
@@ -237,6 +248,7 @@ export class Game {
     await this.loadCurrent();
     this.clock.start(performance.now());
     requestAnimationFrame(this.frame);
+    requestAnimationFrame(() => requestAnimationFrame(() => appShell.ready?.())); // the first frame is on the screen
     (window as unknown as { __shine: Game }).__shine = this; // debug / e2e hook (before any waiting window)
     if (new URLSearchParams(location.search).get('debug') === 'uv') void this.showUvReport();
     if (DEBUG_MENU && safeStorage()?.getItem(OVERLAY_KEY)) this.overlay = true;
@@ -245,6 +257,7 @@ export class Game {
     this.account.onChange = () => this.ui.refreshAccount();
     void this.account.resume().catch(() => undefined); // no network for the client itself: a guest until the next start
     await this.askConsent();
+    await appShell.whenActive?.();
     void this.ads.start();
     void this.startStore();
     await this.offerOffline();
@@ -459,6 +472,26 @@ export class Game {
     if (!this.telemetry.askConsent) return;
     const answer = await this.ui.askConsent();
     if (answer) this.setAnalytics(answer);
+  }
+
+  /** The switches of the app in the profile; null — not in the app. */
+  private appSettings() {
+    const p = this.data.profile;
+    return { vibration: appShell.haptic ? p.vibration : null, reminder: this.reminder.available ? p.reminder : null };
+  }
+
+  private async setAppSetting(kind: 'vibration' | 'reminder', on: boolean) {
+    const p = this.data.profile;
+    if (kind === 'vibration') {
+      p.vibration = on;
+      if (on) this.haptic('off');
+    } else {
+      // the system asks only now, when the player has chosen it
+      p.reminder = on && (await this.reminder.allow());
+      if (on && !p.reminder) this.ui.toast(t('reminder.denied'));
+      if (!on) void this.reminder.clear();
+    }
+    this.save();
   }
 
   private setAnalytics(choice: 'yes' | 'no') {
@@ -797,7 +830,7 @@ export class Game {
     this.phase = 'clean';
     if (!this.benching) await this.introduceNew(def);
     // warm up upcoming models in the background
-    for (const it of preloadItems(this.state.restored)) this.factory.preload(it);
+    this.factory.preload(preloadItems(this.state.restored));
   }
 
   /**
@@ -1021,12 +1054,14 @@ export class Game {
       this.fx.flap = f;
       if (this.peelT <= 0 && distPx > 0.5) {
         this.sound.peel(Math.min(1, distPx / 14));
+        if (++this.peelTicks % 2) this.haptic('peel'); // ten a second at most: a phone cannot do more
         this.peelT = 0.05;
       }
     } else {
       this.fx.flap = null;
       this.fx.paper(x, y);
       this.sound.peelDone();
+      this.haptic('off');
     }
   }
 
@@ -1253,6 +1288,11 @@ export class Game {
     return this.visibleCrackPx();
   }
 
+  /** e2e (11.1): prepared items and models in memory. */
+  debugKept() {
+    return this.factory.kept;
+  }
+
   /** e2e (4.1): model keys the game may fetch now — the preload window and the item on the stand. */
   debugPreloadModels(): string[] {
     const cur = this.state.current ? itemById(this.state.current.itemId) : null;
@@ -1454,7 +1494,10 @@ export class Game {
     const center = this.stage.toScreen(this.stage.pivot.position);
     // the finish (README «Движение и звук»): sparks → the chime → the window with rays and confetti
     this.fx.sparkle(center.x, center.y, this.itemRadiusPx(), c.golden);
-    setTimeout(() => this.sound.chime(c.golden), 280);
+    setTimeout(() => {
+      this.sound.chime(c.golden);
+      this.haptic('finish');
+    }, 280);
     this.save();
     await wait(1250);
     // from item POLISH_FROM: «Отполировать · до +30 %» in the before/after window (Р.5); the first time its «Новое» card
@@ -2296,6 +2339,8 @@ export class Game {
       isMuted: () => this.data.profile.muted,
       analyticsOn: () => (this.telemetry.available ? this.telemetry.on : null),
       setAnalytics: (on) => this.setAnalytics(on ? 'yes' : 'no'),
+      appSettings: () => this.appSettings(),
+      setAppSetting: (kind, on) => this.setAppSetting(kind, on),
       statsText: () => this.statsText(),
       resetProgress: () => {
         this.resetting = true;
@@ -2691,16 +2736,34 @@ export class Game {
     this.sound.hide();
     this.save();
     this.cloudHide();
+    this.setReminder();
   }
 
   private onShow() {
     if (this.resetting) return;
+    if (this.data.profile.reminder) void this.reminder.clear();
     resetQuality(this.quality);
     this.qWin.hidden = true; // the window spanning the hidden period does not count
     this.sound.show();
     this.credit(this.clock.show(performance.now()));
     this.logSessions(this.sessions.show(gameNow()));
     this.save();
+  }
+
+  /** «The helpers have earned the maximum» for a player who is leaving. */
+  private setReminder() {
+    const at = this.data.profile.reminder ? reminderAt(this.state, Date.now()) : null;
+    if (at !== null) void this.reminder.set(at);
+  }
+
+  private haptic(kind: Haptic) {
+    if (this.data.profile.vibration) appShell.haptic?.(kind);
+  }
+
+  /** «Back» of Android: the window → the sheet → the workshop → out of the app. */
+  private back() {
+    if (this.adOn || this.paying || this.benching) return;
+    if (!this.ui.back()) appShell.minimize?.();
   }
 
   private onPageHide() {

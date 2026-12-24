@@ -44,6 +44,9 @@ export interface Profile {
   tipsSeen: string[];
   /** Anonymous statistics (9.1): the player's own answer; '' — not asked yet or never needed. */
   analytics: AnalyticsChoice;
+  /** The app only (11.1): vibration, and the notification «the helpers have earned the maximum» — off by default. */
+  vibration: boolean;
+  reminder: boolean;
   /** What was paid for (10.2): outlives a reset of the progress. */
   purchases: Purchases;
 }
@@ -51,7 +54,7 @@ export interface Profile {
 export type AnalyticsChoice = '' | 'yes' | 'no';
 
 export function defaultProfile(): Profile {
-  return { name: '', avatar: AVATARS[0], lang: null, sound: 1, music: 0.5, muted: false, tipsSeen: [], analytics: '', purchases: emptyPurchases() };
+  return { name: '', avatar: AVATARS[0], lang: null, sound: 1, music: 0.5, muted: false, tipsSeen: [], analytics: '', vibration: true, reminder: false, purchases: emptyPurchases() };
 }
 
 const vol = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : d);
@@ -70,6 +73,8 @@ export function normalizeProfile(p: Partial<Profile> | undefined): Profile {
     muted: typeof p.muted === 'boolean' ? p.muted : d.muted,
     tipsSeen: Array.isArray(p.tipsSeen) ? [...new Set(p.tipsSeen.filter((x): x is string => typeof x === 'string'))] : [],
     analytics: p.analytics === 'yes' || p.analytics === 'no' ? p.analytics : '',
+    vibration: p.vibration !== false,
+    reminder: p.reminder === true,
     purchases: normalizePurchases(p.purchases),
   };
 }

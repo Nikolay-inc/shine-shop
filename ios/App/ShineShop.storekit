@@ -1,0 +1,142 @@
+{
+  "identifier": "5A1E5A0F",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "3.99",
+      "familyShareable": false,
+      "internalID": "6750000000",
+      "localizations": [
+        {
+          "description": "No ads between items.",
+          "displayName": "No Ads",
+          "locale": "en_US"
+        },
+        {
+          "description": "Без рекламы между предметами.",
+          "displayName": "Без рекламы",
+          "locale": "ru"
+        },
+        {
+          "description": "Без реклами між предметами.",
+          "displayName": "Без реклами",
+          "locale": "uk"
+        }
+      ],
+      "productID": "com.severgames.shineshop.noads",
+      "referenceName": "No Ads",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "6750000001",
+      "localizations": [
+        {
+          "description": "No ads, coins, shine and the Royal skin.",
+          "displayName": "Starter Pack",
+          "locale": "en_US"
+        },
+        {
+          "description": "Без рекламы, монеты, блеск и скин «Королевский».",
+          "displayName": "Стартовый набор",
+          "locale": "ru"
+        },
+        {
+          "description": "Без реклами, монети, блиск і скін «Королівський».",
+          "displayName": "Стартовий набір",
+          "locale": "uk"
+        }
+      ],
+      "productID": "com.severgames.shineshop.starter",
+      "referenceName": "Starter Pack",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "1.99",
+      "familyShareable": false,
+      "internalID": "6750000002",
+      "localizations": [
+        {
+          "description": "Shine for the shop.",
+          "displayName": "200 Shine",
+          "locale": "en_US"
+        },
+        {
+          "description": "Блеск для лавки.",
+          "displayName": "200 блеска",
+          "locale": "ru"
+        },
+        {
+          "description": "Блиск для крамниці.",
+          "displayName": "200 блиску",
+          "locale": "uk"
+        }
+      ],
+      "productID": "com.severgames.shineshop.shine_s",
+      "referenceName": "200 Shine",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "6750000003",
+      "localizations": [
+        {
+          "description": "Shine for the shop.",
+          "displayName": "650 Shine",
+          "locale": "en_US"
+        },
+        {
+          "description": "Блеск для лавки.",
+          "displayName": "650 блеска",
+          "locale": "ru"
+        },
+        {
+          "description": "Блиск для крамниці.",
+          "displayName": "650 блиску",
+          "locale": "uk"
+        }
+      ],
+      "productID": "com.severgames.shineshop.shine_m",
+      "referenceName": "650 Shine",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "9.99",
+      "familyShareable": false,
+      "internalID": "6750000004",
+      "localizations": [
+        {
+          "description": "Shine for the shop.",
+          "displayName": "1500 Shine",
+          "locale": "en_US"
+        },
+        {
+          "description": "Блеск для лавки.",
+          "displayName": "1500 блеска",
+          "locale": "ru"
+        },
+        {
+          "description": "Блиск для крамниці.",
+          "displayName": "1500 блиску",
+          "locale": "uk"
+        }
+      ],
+      "productID": "com.severgames.shineshop.shine_l",
+      "referenceName": "1500 Shine",
+      "type": "Consumable"
+    }
+  ],
+  "settings": {
+    "_failTransactionsEnabled": false,
+    "_locale": "en_US",
+    "_storefront": "USA",
+    "_storeKitErrors": []
+  },
+  "subscriptionGroups": [],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}

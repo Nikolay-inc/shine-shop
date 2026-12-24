@@ -96,6 +96,11 @@ export class Modal {
     return new Promise((resolve) => (this.resolve = resolve));
   }
 
+  /** «Back» of Android: the cross, if the window has one. */
+  dismiss() {
+    if (this.closable) this.close(null);
+  }
+
   close(result: string | null = null) {
     if (!this.isOpen) return;
     this.root.classList.add('hidden');

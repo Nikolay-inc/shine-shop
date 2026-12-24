@@ -52,7 +52,7 @@ export class Sound {
   /** Must be called from a user gesture (autoplay policy). */
   unlock() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended' && this.awake) void this.ctx.resume();
+      this.wake();
       return;
     }
     const ctx = this.createContext();
@@ -139,7 +139,7 @@ export class Sound {
     if (!this.ctx) return;
     this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, 0.05);
     if (m) void this.ctx.suspend();
-    else if (this.awake) void this.ctx.resume();
+    else this.wake();
   }
 
   /** Tab hidden: silence the scrub / laser hum and suspend the whole context (workshop ambience too). */
@@ -152,7 +152,7 @@ export class Sound {
   /** Tab visible again: resume if sound is on. */
   show() {
     this.hidden = false;
-    if (this.ctx && this.awake && this.ctx.state === 'suspended') void this.ctx.resume();
+    this.wake();
   }
 
   /** An ad plays its own sound over the game (10.1): ours is silent until it is closed. */
@@ -161,9 +161,17 @@ export class Sound {
     this.scrub(0);
     if (!this.ctx) return;
     if (on) void this.ctx.suspend();
-    else if (this.awake) void this.ctx.resume();
+    else this.wake();
   }
   private held = false;
+
+  /**
+   * Not only 'suspended': iOS calls it 'interrupted' after a call, an alarm or the background, and may refuse to resume
+   * without a touch — then the next touch does it (unlock).
+   */
+  private wake() {
+    if (this.ctx && this.awake && this.ctx.state !== 'running') void Promise.resolve(this.ctx.resume()).catch(() => undefined);
+  }
 
   private get awake() {
     return !this.muted && !this.hidden && !this.held;

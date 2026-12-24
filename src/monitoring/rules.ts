@@ -14,11 +14,12 @@ export function sentryDsn(env: Env = import.meta.env, test = (globalThis as { __
 export const SENTRY_ENVS = ['development', 'web', 'testflight', 'closed-test', 'production'] as const;
 export type SentryEnv = (typeof SENTRY_ENVS)[number];
 
-/** The app's builds say what they are with VITE_SENTRY_ENV (stage 11); a site without it is `web`. */
-export function sentryEnvironment(env: Env = import.meta.env): SentryEnv {
-  if (env.DEV) return 'development';
+/** The app's builds say what they are with VITE_SENTRY_ENV; without it they are for testers. A site is `web`. */
+export function sentryEnvironment(env: Env = import.meta.env, app: { platform?: string; debug?: boolean } = {}): SentryEnv {
+  if (env.DEV || app.debug) return 'development';
   const v = text(env, 'VITE_SENTRY_ENV') as SentryEnv;
-  return SENTRY_ENVS.includes(v) ? v : 'web';
+  if (SENTRY_ENVS.includes(v)) return v;
+  return app.platform === 'ios' ? 'testflight' : app.platform ? 'closed-test' : 'web';
 }
 
 export const sentryRelease = (version: string) => `shine-shop@${version}`;

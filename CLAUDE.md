@@ -34,6 +34,8 @@ npm run verify    # обе с проверкой (exit 1: покупки реж�
 npm run build     # tsc + vite build (в CI: --base=/<repo>/)
 npm run models    # скачать и сжать модели Poly Haven в public/models (нужна сеть)
 node scripts/fetch-models.mjs --search [--only id,…] [--no-measure]  # кандидаты из API Poly Haven с проверкой бюджета
+npm run build:app # сборка для приложения: номер сборки +1, tsc, vite --mode app → dist-app
+npm run cap:sync  # build:app и копия в ios/ и android/
 npm run weight    # после build: стартовая загрузка < 15 МБ, весь dist < 40 МБ (в CI)
 npm run i18n-check  # переводы: ключи/формы/нет русского в коде + Chrome: все листы и окна на qps, en, uk (375×667)
 npm run e2e       # после build: vite preview на свободном порту → shots --check → остановка сервера
@@ -743,6 +745,25 @@ e2e: экранные координаты и радиус предмета, ф�
     `SkinDef.pack`: за монеты не продаётся, без магазина в «Скинах» не виден.
   - События `purchase {product, price, currency}` (в Firebase цена — `value`) и `purchase_fail {product, why}`.
   - Тесты — `tests/purchases.test.ts`, e2e — `checkStore`; `debugStore({result, price, empty, offline} | 'off')`.
+- Приложение (11.1): Capacitor 7, `com.severgames.shineshop`, папки `ios/` (SPM, без CocoaPods) и `android/`; сборка — `vite build
+  --mode app` в `dist-app` (модели внутри бандла). Плагины — только в `src/app/native.ts`, он попадает только в сборку app: на сайте
+  Capacitor нет. Он до старта игры заполняет `appShell` (`src/app/shell.ts`), игра знает только его; чего там нет, того нет и в игре.
+  Подмена для e2e — `window.__shineShell`.
+  - Сохранение — `safeStorage()`: в приложении Preferences (`src/app/prefs.ts`: читается в память при старте, запись сразу), на сайте
+    localStorage; туда же — связь с облаком и вход в аккаунт.
+  - Жизненный цикл: `onActive` → `onHide` / `onShow` (звук, часы, сохранение); «Назад» на Android — `Game.back`: окно → лист →
+    мастерская → свернуть; окно без крестика не закрывается. `Sound.wake` будит и `suspended`, и `interrupted` (iOS после фона).
+  - Вибрация — `Game.haptic`: `peel` (отклеивание, ≤ 10 в секунду), `off`, `finish`; `profile.vibration`. Напоминание —
+    `src/core/reminder.ts` (когда: кап офлайна, ночью 22–9 ждёт утра) и `src/app/reminder.ts` (одно уведомление: ставится при уходе,
+    снимается при возврате); `profile.reminder` выключен, система спрашивается, только когда игрок включает. Оба — в профиле приложения.
+  - Память: `ItemFactory` держит `KEEP_ITEMS` (6) подготовленных предметов и модели `preload`, остальное освобождает (`trim`): все 60
+    занимали 1,29 ГБ, теперь ~400 МБ. Проверка — `checkPerf`.
+  - Firebase и Sentry — нативные (`src/analytics/native.ts`, `src/monitoring/sentry.ts`): Firebase включён, только если при сборке лежал его
+    файл конфигурации (`__APP_FIREBASE__`), иначе вопроса о согласии нет. Нативный Sentry стартует до веб-страницы (`AppDelegate.swift`,
+    `NativeSentry.java`, настройки — `capacitor.config.ts` → `ShineShopNative`). `@sentry/browser` — ровно той версии, которую требует
+    `@sentry/capacitor`. Правки плагинов — `patches/` (ставит `postinstall`).
+  - Номер сборки — `app-build.json`, `npm run build:app` прибавляет 1 и пишет его в проект Xcode; версия — `package.json`.
+  - Тесты — `tests/app.test.ts` (и сами проекты: id, версии, ориентация, товары), e2e — `checkApp`.
 - `scripts/perf.mjs` — замер кадров и сборок мусора за 30 с чистки (A/B до и после изменений); `--size=430x932` — другой экран.
 - `scripts/sim.ts` — симуляция темпа (4.3: 2 часа; `simulate(seed, duration)` отдаёт покупки, карточки `{t, id, n}`
   и срез каждые 10 минут; `cardGaps` — самая долгая пауза между карточками в первый час, цель ≤ 240 с на 90 % сидов).

@@ -44,6 +44,8 @@ export interface GameCard {
   coins: number;
 }
 
+export type AppSetting = 'vibration' | 'reminder';
+
 export interface UiActions {
   /** The gift in the header: the daily reward (7.1). */
   openDaily(): void;
@@ -64,6 +66,9 @@ export interface UiActions {
   isMuted(): boolean;
   /** Statistics (9.1); null — a build without them: no switch. */
   analyticsOn(): boolean | null;
+  /** Vibration and the reminder (11.1); null — there is no such thing here (the site). */
+  appSettings(): Record<AppSetting, boolean | null>;
+  setAppSetting(kind: AppSetting, on: boolean): Promise<void>;
   setAnalytics(on: boolean): void;
   /** The player's card (8.1): name, portrait, language, volumes. */
   profile(): Readonly<Profile>;
@@ -1523,6 +1528,16 @@ export class Ui {
     this.a.sheetChanged(false);
   }
 
+  /** «Back» of Android: one step towards the workshop; false — the player is there already. */
+  back(): boolean {
+    if (this.modal.isOpen) this.modal.dismiss();
+    else if (this.sheet) this.closeSheet();
+    else if ($('#store', this.root).classList.contains('decor')) this.exitDecor();
+    else if (this.tab !== 'workshop') this.setTab('workshop');
+    else return false;
+    return true;
+  }
+
   /** Re-renders the collection screen if it is in front (e.g. when a silhouette becomes ready). */
   rerenderCollection() {
     if (this.tab === 'collection') this.renderScreen(true);
@@ -1737,6 +1752,7 @@ export class Ui {
       ${this.accountHtml()}
       <h3>${t('profile.volume')}</h3><div class="card volumes">${vol('sound')}${vol('music')}</div>
       <h3>${t('profile.language')}</h3><div class="pill-tabs langs" role="radiogroup" aria-label="${t('profile.language')}">${langs}</div>
+      ${this.appSettingsHtml()}
       ${this.analyticsHtml()}
       <div class="profile-links">
         <button class="btn wide" data-action="support"><span class="ico">${ICONS.mail}</span>${t('profile.support')}</button>
@@ -1744,6 +1760,18 @@ export class Ui {
       </div>
       <h3>${t('sheet.stats')}</h3>${this.statsHtml()}
       <button class="version-line" data-action="version">${t(APP_BUILD ? 'profile.version_build' : 'profile.version', { version: APP_VERSION, build: String(APP_BUILD) })}</button>`;
+  }
+
+  /** What only a phone's app has (11.1). */
+  private appSettingsHtml(): string {
+    const now = this.a.appSettings();
+    const row = (kind: AppSetting, text: string) => {
+      const on = now[kind];
+      if (on === null) return '';
+      return `<button class="btn set-row stat-switch${on ? ' mint' : ''}" role="switch" aria-checked="${on}" data-action="app-setting" data-id="${kind}"><span class="lbl">${text}</span><b>${t(on ? 'settings.on' : 'settings.off')}</b></button>`;
+    };
+    const rows = row('vibration', t('profile.vibration')) + row('reminder', `${t('reminder.switch')}<small>${t('reminder.switch_text')}</small>`);
+    return rows && `<div class="app-settings">${rows}</div>`;
   }
 
   /** «Помогать улучшать игру»: the player's answer about statistics can be changed at any time (9.1). */
@@ -2443,6 +2471,12 @@ export class Ui {
       case 'support':
         this.a.support();
         break;
+      case 'app-setting': {
+        const kind = b.dataset.id as AppSetting;
+        const box = b.parentElement!;
+        void this.a.setAppSetting(kind, !this.a.appSettings()[kind]).then(() => box.isConnected && (box.outerHTML = this.appSettingsHtml()));
+        break;
+      }
       case 'analytics':
         this.a.setAnalytics(!this.a.analyticsOn());
         b.outerHTML = this.analyticsHtml();

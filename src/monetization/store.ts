@@ -3,7 +3,7 @@
 // What a purchase gives is decided by src/core/purchases.ts.
 import { PERMANENT, PRODUCT_KEYS, type ProductKey, type StoreOwned } from '../core';
 import { NO_ADS_ENTITLEMENT, productId, revenueCatKey } from './config';
-import { appShell } from './shell';
+import { appShell } from '../app/shell';
 
 export interface StoreProduct {
   key: ProductKey;

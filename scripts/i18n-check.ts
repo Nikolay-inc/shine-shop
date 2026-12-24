@@ -68,7 +68,8 @@ async function contrast(page: Page): Promise<string[]> {
   // what lies on top of a text is found with elementFromPoint, so every element must take the hit for a moment
   const hits = await page.addStyleTag({ content: '#app, #app *:not(#cat-ring) { pointer-events: auto !important; } #cat-ring { pointer-events: none !important; }' });
   // looping animations (pulses) stop where they are: the boxes and the screenshot must show the same moment
-  const still = await page.addStyleTag({ content: '#app *, #app *::before, #app *::after { animation-play-state: paused !important; }' });
+  // a coin on its way to the counter passes over the number for a moment: not a background to read on
+  const still = await page.addStyleTag({ content: '#app *, #app *::before, #app *::after { animation-play-state: paused !important; } .fly-ico { visibility: hidden !important; }' });
   let runs: TextRun[] = await page.evaluate(() => {
     const out: TextRun[] = [];
     const nodes: { n: Text; x: number; y: number }[] = [];
@@ -129,7 +130,11 @@ async function contrast(page: Page): Promise<string[]> {
     return out;
   });
   await hits.evaluate((n) => n.remove());
-  if (!runs.length) return [];
+  if (!runs.length) {
+    // (left in the page, it would stop every later animation, and the next audit waits for them to end)
+    await still.evaluate((n) => n.remove());
+    return []; // the portraits: pictures under a gradient title
+  }
   const hide = await page.addStyleTag({ content: '#app, #app * { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; caret-color: transparent !important; }' });
   await sleep(50);
   const png = (await page.screenshot({ encoding: 'base64' })) as string;
@@ -304,6 +309,12 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
   page.on('console', (m) => m.type() === 'error' && out.push(`[${lang}] console: ${m.text()}`));
   await page.emulate({ viewport: { width: 375, height: 667, deviceScaleFactor: T > 1 ? 1 : 2, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
   await page.evaluateOnNewDocument(() => localStorage.clear());
+  // the app (11.1): its switches in the profile, texts of the reminder
+  // (a string: tsx would add its own helper to a named function, and the page does not have it)
+  await page.evaluateOnNewDocument(`{
+    const no = async () => ({ display: 'denied' });
+    window.__shineShell = { haptic() {}, notifications: { checkPermissions: no, requestPermissions: no, createChannel: no, schedule: no, cancel: no } };
+  }`);
   const q = `lang=${lang}&daily=off&tips=off&ads=off&store=off${T > 1 ? '&quality=low' : ''}`;
   await page.goto(`${url}${url.includes('?') ? '&' : '?'}${q}`, { waitUntil: 'load', timeout: 60_000 * T });
   await page.waitForFunction(() => (window as any).__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
@@ -540,11 +551,15 @@ async function checkLocale(browser: Browser, url: string, lang: string): Promise
     g.data.profile.name = 'Максимиліана Щу';
     g.ui.renderScreen(true);
   });
-  for (const sel of ['.player-card', '.langs', '.version-line']) {
+  for (const sel of ['.player-card', '.langs', '.app-settings', '.version-line']) {
     await page.$eval(`#screen-body ${sel}`, (e) => e.scrollIntoView({ block: 'center' }));
     await sleep(200);
     out.push(...(await audit(page, `${lang} profile ${sel}`)));
   }
+  await page.$eval('[data-action="app-setting"][data-id="reminder"]', (e) => (e as HTMLElement).click());
+  await page.waitForSelector('#toasts > *', { visible: true });
+  await sleep(300);
+  out.push(...(await audit(page, `${lang} reminder denied`)));
   await page.evaluate(() => void (window as any).__shine.ui.askName());
   await page.waitForSelector('#name-input', { visible: true });
   await page.$eval('#name-input', (e) => {

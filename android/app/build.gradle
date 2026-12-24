@@ -1,0 +1,142 @@
+import groovy.json.JsonSlurper
+
+apply plugin: 'com.android.application'
+
+// versionName comes from package.json, versionCode from app-build.json (scripts/app-version.ts, shared with iOS).
+def projectRoot = rootProject.file('..')
+def appVersion = new JsonSlurper().parse(new File(projectRoot, 'package.json')).version as String
+def appBuildFile = new File(projectRoot, 'app-build.json')
+def appBuild = appBuildFile.exists() ? (new JsonSlurper().parse(appBuildFile).build as int) : 1
+
+// A variable of the app build, read like Vite does in the mode app: the environment, .env.app.local, .env.app, .env.local, .env.
+def appEnv = { String key ->
+    def fromEnv = System.getenv(key)
+    if (fromEnv?.trim()) return fromEnv.trim()
+    for (name in ['.env.app.local', '.env.app', '.env.local', '.env']) {
+        def f = new File(projectRoot, name)
+        if (!f.exists()) continue
+        def line = f.readLines('UTF-8').find { it.startsWith("${key}=") }
+        def value = line?.substring(key.length() + 1)?.trim()?.replaceAll(/^["']|["']$/, '')
+        if (value) return value
+    }
+    return ''
+}
+
+// The AdMob app id: ADMOB_ANDROID_APP_ID of .env.app; until then the public test id of Google.
+def googleTestAdmobApp = 'ca-app-pub-3940256099942544~3347511713'
+def admobAppId = appEnv('ADMOB_ANDROID_APP_ID') ?: googleTestAdmobApp
+
+// The upload key of Google Play: android/keystore.properties and android/keystore/ (never in git).
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) keystorePropsFile.withInputStream { keystoreProps.load(it) }
+def canSign = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].every { keystoreProps[it] } &&
+    rootProject.file(keystoreProps['storeFile']).exists()
+
+android {
+    namespace "com.severgames.shineshop"
+    compileSdk rootProject.ext.compileSdkVersion
+    ndkVersion rootProject.ext.ndkVersion
+    defaultConfig {
+        applicationId "com.severgames.shineshop"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode appBuild
+        versionName appVersion
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders = [admobAppId: admobAppId]
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        if (canSign) {
+            release {
+                storeFile rootProject.file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            // R8: a smaller AAB; the mapping goes to Play (inside the AAB) and to Sentry (below).
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Symbols of the native libraries (Sentry NDK) for the crash reports of Play.
+            ndk { debugSymbolLevel 'SYMBOL_TABLE' }
+            if (canSign) signingConfig signingConfigs.release
+        }
+    }
+    packaging {
+        // Native libraries uncompressed and aligned (16 KB pages, Android 15+).
+        jniLibs { useLegacyPackaging false }
+    }
+    buildFeatures { buildConfig true }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+// The Amazon store module of RevenueCat is not needed, and its ProGuard rules switch off the optimisation of the whole app.
+configurations.configureEach {
+    exclude group: 'com.revenuecat.purchases', module: 'purchases-store-amazon'
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.activity:activity:$androidxActivityVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "androidx.webkit:webkit:$androidxWebkitVersion"
+    // The early start of the native Sentry in MainActivity.
+    implementation "io.sentry:sentry-android:$sentryAndroidVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+// Firebase: google-services.json is put here by the developer (never in git); without it the app has no statistics.
+if (file('google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
+} else {
+    logger.lifecycle('no google-services.json: the build is without Firebase')
+}
+
+// Sentry: the R8 mapping and native symbols go up with a release build when the token, organisation and project are set.
+def sentryToken = appEnv('SENTRY_AUTH_TOKEN')
+def sentryOrg = appEnv('SENTRY_ORG')
+def sentryProject = appEnv('SENTRY_PROJECT')
+if (sentryToken && sentryOrg && sentryProject) {
+    apply plugin: 'io.sentry.android.gradle'
+    sentry {
+        org = sentryOrg
+        projectName = sentryProject
+        authToken = sentryToken
+        def sentryUrl = appEnv('SENTRY_URL')
+        if (sentryUrl) url = sentryUrl
+        autoUploadProguardMapping = true
+        uploadNativeSymbols = true
+        includeNativeSources = false
+        includeSourceContext = false
+        includeDependenciesReport = false
+        telemetry = false
+        // The SDK is already linked (the same version as in @sentry/capacitor).
+        autoInstallation { enabled = false }
+        tracingInstrumentation { enabled = false }
+    }
+} else {
+    logger.info('Sentry: the mapping is not uploaded without SENTRY_AUTH_TOKEN, SENTRY_ORG and SENTRY_PROJECT')
+}

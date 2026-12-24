@@ -35,8 +35,8 @@ export function startMonitoring(dsn = sentryDsn(), load: () => Promise<Sdk> = ()
   on = true;
   listen(true);
   return load()
-    .then((s) => {
-      s.start(dsn, () => tags());
+    .then(async (s) => {
+      await s.start(dsn, () => tags());
       sdk = s;
       for (const f of waiting) f(s);
     })

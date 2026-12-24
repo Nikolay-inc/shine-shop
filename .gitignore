@@ -6,3 +6,10 @@ dist
 # ключи Supabase и прочее окружение (supabase/README.md)
 .env
 .env.*
+# the app (stage 11): its web build, keys and config files of Firebase, what the checks leave
+dist-app
+artifacts
+android/app/google-services.json
+android/keystore.properties
+android/keystore/
+ios/App/App/GoogleService-Info.plist

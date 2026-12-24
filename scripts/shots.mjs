@@ -2661,6 +2661,114 @@ async function checkSentry(browser) {
  * 9.3: the overlay shows live numbers and lets touches through; preparing an item compiles no shader a second time and
  * reads the GPU back at most twice; the benchmark measures five items and the shop and leaves the save as it was.
  */
+// the store app (11.1) on a stand-in of its plugins (`__shineShell`): the save in the system storage, vibration, the
+// reminder, «Back» of Android; on the site none of its switches is shown
+async function checkApp(browser, vw, vh, tag, safe) {
+  const bad = (m) => failures.push(`[${tag} app] ${m}`);
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000 * T);
+    page.on('console', (m) => m.type() === 'error' && errors.push(`[${tag} app] ${m.text()}`));
+    page.on('pageerror', (e) => errors.push(`[${tag} app] ${e.message}`));
+    await page.emulate({ viewport: { width: vw, height: vh, deviceScaleFactor: DPR, isMobile: true, hasTouch: true }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148' });
+    const url = URL_ + (safe ? '&safe=47,34' : '');
+    const clean = () => page.waitForFunction(() => window.__shine?.debugInfo().phase === 'clean', { timeout: 60_000 * T });
+    await page.goto(url, { waitUntil: 'load', timeout: 60_000 * T });
+    await clean();
+    await page.evaluate(() => window.__shine.ui.setTab('profile'));
+    if (await page.$('[data-action="app-setting"]')) bad('the switches of the app are shown on the site');
+
+    await page.evaluateOnNewDocument(() => {
+      const calls = (window.__calls = []), disk = 'app-disk:';
+      window.__allow = false;
+      window.__shineShell = {
+        haptic: (k) => calls.push(k),
+        kv: { getItem: (k) => localStorage.getItem(disk + k), setItem: (k, v) => localStorage.setItem(disk + k, v), removeItem: (k) => localStorage.removeItem(disk + k) },
+        notifications: {
+          checkPermissions: async () => ({ display: window.__allow ? 'granted' : 'prompt' }),
+          requestPermissions: async () => (calls.push('ask'), { display: window.__allow ? 'granted' : 'denied' }),
+          createChannel: async () => {},
+          schedule: async (o) => void calls.push(`set ${Math.round((o.notifications[0].schedule.at - Date.now()) / 3_600_000)}`),
+          cancel: async () => void calls.push('cancel'),
+        },
+        onActive: (cb) => (window.__active = cb),
+        onBack: (cb) => (window.__back = cb),
+        minimize: () => calls.push('minimize'),
+        ready: () => calls.push('ready'),
+      };
+    });
+    await page.goto(url, { waitUntil: 'load', timeout: 60_000 * T });
+    await clean();
+    const calls = () => page.evaluate(() => window.__calls.splice(0));
+    await page.waitForFunction(() => window.__calls.includes('ready')).catch(() => bad('the splash screen never goes'));
+    if (await page.evaluate(() => !localStorage.getItem('app-disk:shine-shop/save') && (window.__shine.save(), !localStorage.getItem('app-disk:shine-shop/save')))) bad('the save is not in the system storage');
+    await calls();
+
+    // the switches in the profile
+    const flip = async (id) => {
+      await page.$eval(`[data-action="app-setting"][data-id="${id}"]`, (e) => e.scrollIntoView({ block: 'center' }));
+      await sleep(150);
+      await page.click(`[data-action="app-setting"][data-id="${id}"]`);
+      await sleep(200);
+      return page.$eval(`[data-action="app-setting"][data-id="${id}"]`, (e) => e.getAttribute('aria-checked'));
+    };
+    await page.evaluate(() => window.__shine.ui.setTab('profile'));
+    await page.waitForSelector('.app-settings');
+    await smallText(page, `${tag} app switches`);
+    const broken = await brokenText(page, '.app-settings .btn');
+    if (broken.length) bad(`switches: ${broken.join('; ')}`);
+    if ((await flip('reminder')) !== 'false') bad('the reminder is on although the system refused');
+    if (!(await page.$eval('#toasts', (e) => e.textContent)).includes('уведомления')) bad('nothing tells why the reminder stays off');
+    await page.evaluate(() => (window.__allow = true));
+    if ((await flip('reminder')) !== 'true') bad('the reminder does not switch on');
+    if ((await calls()).filter((c) => c === 'ask').length !== 1) bad('the system must be asked once: when the player switches the reminder on');
+    await page.evaluate(() => {
+      window.__shine.state.helpers.bench = 1;
+      window.__active(false);
+    });
+    await sleep(100);
+    const left = await calls();
+    if (!left.some((c) => /^set (\d+)$/.test(c) && Number(c.slice(4)) >= 2)) bad(`leaving the app sets no reminder at the offline cap: ${left.join()}`);
+    await page.evaluate(() => window.__active(true));
+    await sleep(100);
+    if (!(await calls()).includes('cancel')) bad('the reminder stays after the player is back');
+
+    // «Back»: the window → the sheet → the workshop → out
+    const back = async () => {
+      await page.evaluate(() => window.__back());
+      await sleep(200);
+      return page.evaluate(() => ({ modal: window.__shine.ui.modalOpen, sheet: !document.querySelector('#sheet').classList.contains('hidden'), tab: window.__shine.debugInfo().tab }));
+    };
+    if ((await back()).tab !== 'workshop') bad('«Back» on a tab does not lead to the workshop');
+    await page.evaluate(() => window.__shine.ui.openSheet('shop'));
+    if ((await back()).sheet) bad('«Back» does not close a sheet');
+    if ((await calls()).includes('minimize')) bad('«Back» put the app away with something still open');
+    await page.click('#btn-settings').catch(() => bad('no settings button'));
+    await sleep(300);
+    if ((await back()).modal) bad('«Back» does not close a window');
+    await back();
+    if (!(await calls()).includes('minimize')) bad('«Back» in the workshop does not put the app away');
+
+    // vibration at the finish; nothing with the switch off; the window «до/после» is not lost by «Back»
+    const finish = async () => {
+      await page.evaluate(() => window.__shine.debugCleanAll());
+      await page.waitForSelector('#sell-btn', { visible: true, timeout: 60_000 * T });
+      return calls();
+    };
+    if (!(await finish()).includes('finish')) bad('no vibration at the finish');
+    if (!(await back()).modal) bad('«Back» closes the before/after window: the item would be stuck');
+    await page.click('#sell-btn');
+    await page.waitForFunction(() => window.__shine.debugInfo().phase === 'clean' && !window.__shine.state.current.done, { timeout: 60_000 * T });
+    await page.evaluate(() => (window.__shine.data.profile.vibration = false));
+    if ((await finish()).includes('finish')) bad('it vibrates with the switch off');
+  } catch (e) {
+    bad(e.message);
+  } finally {
+    await context.close();
+  }
+}
+
 async function checkPerf(browser) {
   const bad = (m) => failures.push(`[perf] ${m}`);
   const context = await browser.createBrowserContext();
@@ -2703,6 +2811,20 @@ async function checkPerf(browser) {
       delete gl.readPixels;
       return out;
     });
+    // memory (11.1): every item that was on the stand stayed in memory, 1.3 GB for all 60 — phones close such an app
+    const kept = await page.evaluate(async () => {
+      const g = window.__shine, seen = [];
+      for (const id of g.debugItemIds().slice(8, 22)) {
+        g.state.current = { itemId: id, rarity: 'common', golden: false, n: 7, done: false };
+        await g.loadCurrent();
+        seen.push({ ...g.debugKept(), textures: g.stage.renderer.info.memory.textures });
+      }
+      return seen;
+    });
+    const last = kept.at(-1);
+    if (last.items > 6 || last.models > 14) bad(`${last.items} prepared items and ${last.models} models stay in memory`);
+    // 26…37 over 36 items in a row, depending on the six in memory; without the limit it grew by 3 with every item
+    if (last.textures > 44) bad(`textures pile up: ${kept.map((k) => k.textures).join(' ')}`);
     if (work.again.links) bad(`${work.again.links} shader programs are compiled again for items that were already on the stand`);
     if (work.again.reads || work.reads > 2) bad(`readbacks from the GPU: ${work.reads} for a new item, ${work.again.reads} for a known one`);
 
@@ -3876,7 +3998,7 @@ if (isMain) {
       step('account checked', true); await checkMusic(browser, 375, 667, '375x667');
       step('music checked', true); await checkTelemetry(browser, 375, 667, '375x667', false);
       step('statistics checked', true); await checkSentry(browser);
-      step('error reports checked'); await checkStore(browser, 375, 667, '375x667', false);
+      step('error reports checked'); await checkStore(browser, 375, 667, '375x667', false); await checkApp(browser, 375, 667, '375x667', false);
       step('purchases checked', true);
     }
     if (on('wide')) {
@@ -3890,7 +4012,7 @@ if (isMain) {
       step('statistics checked'); await checkNoWebgl();
       step('no-webgl checked'); await checkPerf(browser);
       step('performance tools checked'); await checkAds(browser, 430, 932, '430x932', true);
-      step('ads checked'); await checkStore(browser, 430, 932, '430x932', true);
+      step('ads checked'); await checkStore(browser, 430, 932, '430x932', true); await checkApp(browser, 430, 932, '430x932', true);
       step('purchases checked'); await checkV1Save(browser);
       step('v1 save checked'); await checkReducedMotion(browser);
       step('reduced motion checked', true);

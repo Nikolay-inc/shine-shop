@@ -1,0 +1,17 @@
+diff --git a/node_modules/@capacitor-community/admob/ios/Sources/AdMobPlugin/AdMobPlugin.swift b/node_modules/@capacitor-community/admob/ios/Sources/AdMobPlugin/AdMobPlugin.swift
+index 529fbaa..3e29164 100644
+--- a/node_modules/@capacitor-community/admob/ios/Sources/AdMobPlugin/AdMobPlugin.swift
++++ b/node_modules/@capacitor-community/admob/ios/Sources/AdMobPlugin/AdMobPlugin.swift
+@@ -39,6 +39,12 @@ public class AdMobPlugin: CAPPlugin, CAPBridgedPlugin {
+     private let adRewardInterstitialExecutor = AdRewardInterstitialExecutor()
+     private let consentExecutor = ConsentExecutor()
+ 
++    // Shine Shop: the consent form (UMP) comes before initialize(), so its executor needs the plugin right away;
++    // otherwise showConsentForm rejects with "No ViewController" until the ads are started.
++    override public func load() {
++        self.consentExecutor.plugin = self
++    }
++
+     /**
+      * Enable SKAdNetwork to track conversions
+      * https://developers.google.com/admob/ios/ios14

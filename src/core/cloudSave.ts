@@ -83,7 +83,7 @@ export function planSync(local: SaveData, cloud: CloudSave | null, link: CloudLi
 
 const union = <T>(a: readonly T[], b: readonly T[]): T[] => [...new Set([...a, ...b])];
 
-/** The device keeps its own language, volume and answer about statistics; tips seen anywhere are seen, a «no» to
+/** The device keeps its own language, volume, vibration, reminder and answer about statistics; tips seen anywhere are seen, a «no» to
  *  statistics said anywhere holds where nobody has asked yet. */
 function mergeProfile(local: Profile, first: Profile, second: Profile): Profile {
   return {

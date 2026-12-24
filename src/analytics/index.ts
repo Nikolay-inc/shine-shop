@@ -3,6 +3,7 @@
 // player's «yes» where the law asks for it (EU / EEA, UK, Switzerland); entries made while the window waits for the
 // answer are kept in memory and go away with a «no». Setup and the list of keys — docs/ANALYTICS.md.
 import { applyRemote, type AnalyticsChoice, type GameEvent } from '../core';
+import { appShell } from '../app/shell';
 import { firebaseConfig } from './config';
 import { analyticsAllowed, consentDue, consentRegion, firebaseEvent, type EventParams } from './events';
 
@@ -98,12 +99,13 @@ export class Telemetry {
 }
 
 export function createTelemetry(choice: AnalyticsChoice): Telemetry {
-  const cfg = firebaseConfig();
+  const cfg = appShell.platform ? null : firebaseConfig();
+  const load = appShell.firebase ?? (cfg && (() => import('./firebase').then((m) => m.webBackend(cfg))));
   let zone: string | undefined;
   try {
     zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   } catch {
     /* hidden: the languages decide */
   }
-  return new Telemetry(cfg && (() => import('./firebase').then((m) => m.webBackend(cfg))), consentRegion(zone, navigator.languages ?? [navigator.language]), choice);
+  return new Telemetry(load, consentRegion(zone, navigator.languages ?? [navigator.language]), choice);
 }

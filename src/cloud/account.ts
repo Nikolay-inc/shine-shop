@@ -74,7 +74,7 @@ export class Account {
     const { createClient } = await import('@supabase/supabase-js');
     // codes are typed in, no link ever comes back to the page's address
     if (this.client) return this.client; // a second caller was faster
-    this.client = createClient(c.url, c.key, { auth: { storageKey: AUTH_KEY, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
+    this.client = createClient(c.url, c.key, { auth: { storage: this.kv ?? undefined, storageKey: AUTH_KEY, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
     this.client.auth.onAuthStateChange((event) => {
       if (event !== 'SIGNED_OUT' || !this.user) return; // the server ended the session (or the account is gone)
       this.user = null;

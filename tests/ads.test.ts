@@ -5,7 +5,7 @@ import {
 } from '../src/core';
 import { AD_LOAD_TIMEOUT_MS, AD_RELOAD_MS, admobAds, CONSENT_TIMEOUT_MS, createAds, type AdMobPlugin } from '../src/monetization/ads';
 import { adUnits, TEST_UNITS } from '../src/monetization/config';
-import { appShell } from '../src/monetization/shell';
+import { appShell } from '../src/app/shell';
 
 const C = REMOTE_ADS;
 const DAY = '2026-12-23';

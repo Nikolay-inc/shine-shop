@@ -125,4 +125,7 @@ export function applyRemote(raw: Record<string, unknown>): RemoteValues {
   return current;
 }
 
+/** Everything that can be set in the console. */
+export const REMOTE_KEYS = [...Object.keys(REMOTE_NUMBERS), ...Object.keys(REMOTE_ADS)];
+
 export const remoteValues = (): RemoteValues => current;

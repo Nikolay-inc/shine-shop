@@ -1,0 +1,2 @@
+/* The question of iOS about tracking (ads). */
+"NSUserTrackingUsageDescription" = "This lets us show ads that are more relevant to you. The game works the same either way.";

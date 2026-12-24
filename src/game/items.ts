@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import type { ItemDef } from '../core';
+import { itemById, type ItemDef } from '../core';
 import { buildProcedural } from './procedural';
 import { instantiate, prepareTemplate, type ItemTemplate, type PreparedItem } from './itemPrep';
 import { isConnectionError, isMemoryError, reportModel } from '../monitoring';
@@ -11,10 +11,18 @@ interface Manifest {
   models: Record<string, { file: string; polyhaven?: string; url?: string }>;
 }
 
+/**
+ * Prepared items kept in memory, the latest used: the one on the pedestal, the next one, the album's window and a few
+ * recent ones. All 60 together are 1.3 GB — the phone closes such an app (11.1).
+ */
+export const KEEP_ITEMS = 6;
+
 export class ItemFactory {
   private manifest: Manifest['models'] = {};
   private cache = new Map<string, Promise<THREE.Object3D | null>>();
   private templates = new Map<string, ItemTemplate>();
+  /** Models of the items that come next (`preload`): loaded, not prepared. */
+  private wanted = new Set<string>();
   private sizes = new Map<string, { sizeCm: number; radiusCm: number }>();
   private loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   private base = import.meta.env.BASE_URL;
@@ -42,9 +50,37 @@ export class ItemFactory {
     return !!def.model && !!this.manifest[def.model];
   }
 
-  /** Starts loading a model in the background (no-op for procedural items). */
-  preload(def: ItemDef) {
-    if (this.hasModel(def)) void this.load(def.model!);
+  /** Starts loading the models of these items in the background; the models wanted before may go (`trim`). */
+  preload(defs: ItemDef[]) {
+    this.wanted = new Set(defs.filter((d) => this.hasModel(d)).map((d) => d.model!));
+    for (const key of this.wanted) void this.load(key);
+  }
+
+  /** What is in memory (e2e). */
+  get kept() {
+    return { items: this.templates.size, models: this.cache.size };
+  }
+
+  /**
+   * Lets the oldest prepared items go, and the models nobody needs. If one of them is still on the screen, nothing breaks:
+   * three.js uploads its geometry and textures again.
+   */
+  private trim() {
+    for (const [id, t] of this.templates) {
+      if (this.templates.size <= KEEP_ITEMS) break;
+      this.templates.delete(id);
+      for (const { geo, mat } of t.geos) {
+        geo.disposeBoundsTree?.();
+        geo.dispose();
+        disposeMaterial(mat);
+      }
+    }
+    const used = new Set([...this.templates.keys()].map((id) => itemById(id).model));
+    for (const [key, loading] of this.cache) {
+      if (used.has(key) || this.wanted.has(key)) continue;
+      this.cache.delete(key);
+      void loading.then((scene) => scene?.traverse((o) => disposeMesh(o as THREE.Mesh)));
+    }
   }
 
   /** The benchmark (9.3): the model is downloaded, but the item is prepared from the beginning. */
@@ -88,6 +124,8 @@ export class ItemFactory {
       const cm = src ? t.sizeUnits * 100 : def.sizeCm;
       this.sizes.set(def.id, { sizeCm: Math.max(1, Math.round(cm)), radiusCm: (cm * t.radiusUnits) / (t.sizeUnits || 1) });
     }
+    if (this.templates.delete(def.id)) this.templates.set(def.id, t); // the latest used is the last one
+    this.trim();
     const sz = this.sizes.get(def.id) ?? { sizeCm, radiusCm: sizeCm * 0.6 };
     return { item: instantiate(t), ...sz };
   }
@@ -103,6 +141,17 @@ export class ItemFactory {
     for (const p of t.geos) group.add(new THREE.Mesh(p.geo, p.mat));
     return { group, box: t.box };
   }
+}
+
+function disposeMesh(m: THREE.Mesh) {
+  if (!m.isMesh) return;
+  m.geometry.dispose();
+  (Array.isArray(m.material) ? m.material : [m.material]).forEach(disposeMaterial);
+}
+
+function disposeMaterial(mat: THREE.Material) {
+  for (const v of Object.values(mat)) if ((v as THREE.Texture | null)?.isTexture) (v as THREE.Texture).dispose();
+  mat.dispose();
 }
 
 /** One piece of a set (e.g. the teapot + its lid from the tea set), keeping world transforms. */

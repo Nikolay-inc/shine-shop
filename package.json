@@ -16,22 +16,50 @@
     "shots": "node scripts/shots.mjs",
     "i18n-check": "tsx scripts/i18n-check.ts",
     "weight": "tsx scripts/weight.ts",
-    "sprites": "node scripts/sprites.mjs"
+    "sprites": "node scripts/sprites.mjs",
+    "build:app": "npm run version:bump && tsc --noEmit && vite build --mode app",
+    "cap:sync": "npm run build:app && cap sync",
+    "postinstall": "patch-package",
+    "version:bump": "tsx scripts/app-version.ts"
   },
   "dependencies": {
-    "@sentry/browser": "11.29.0",
+    "@capacitor-community/admob": "7.2.0",
+    "@capacitor-firebase/analytics": "7.5.0",
+    "@capacitor-firebase/remote-config": "7.5.0",
+    "@capacitor/android": "7.6.10",
+    "@capacitor/app": "7.1.2",
+    "@capacitor/core": "7.6.10",
+    "@capacitor/haptics": "7.0.5",
+    "@capacitor/ios": "7.6.10",
+    "@capacitor/local-notifications": "7.0.7",
+    "@capacitor/preferences": "7.0.4",
+    "@capacitor/splash-screen": "7.0.5",
+    "@capacitor/status-bar": "7.0.6",
+    "@revenuecat/purchases-capacitor": "11.3.3",
+    "@sentry/browser": "10.76.2",
+    "@sentry/capacitor": "4.6.0",
     "@supabase/supabase-js": "2.118.0",
     "firebase": "13.5.1",
     "three": "^0.170.0",
     "three-mesh-bvh": "^0.8.3"
   },
   "devDependencies": {
+    "@capacitor/cli": "7.6.10",
     "@gltf-transform/cli": "^4.1.1",
     "@types/three": "^0.170.0",
+    "patch-package": "8.0.1",
     "puppeteer-core": "^23.10.4",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
     "vite": "^5.4.11",
     "vitest": "^2.1.8"
+  },
+  "overrides": {
+    "@capacitor-firebase/analytics": {
+      "firebase": "$firebase"
+    },
+    "@capacitor-firebase/remote-config": {
+      "firebase": "$firebase"
+    }
   }
 }

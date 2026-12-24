@@ -2,7 +2,7 @@
 // browser, a 2-second stand-in on the dev server (?ads=off — without it, ?ads=fail — a video that never loads).
 // When to show anything is decided by the rules in src/core/ads.ts.
 import { adsTestMode, adUnits, type AdUnits, type AppPlatform } from './config';
-import { appShell } from './shell';
+import { appShell } from '../app/shell';
 
 /** rewarded — watched to the end; dismissed — closed earlier; failed — did not load or did not start. */
 export type RewardedResult = 'rewarded' | 'dismissed' | 'failed';
